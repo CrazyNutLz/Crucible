@@ -1,0 +1,75 @@
+import net.minecraftforge.cauldron.configuration.ConfigBase;
+import net.minecraftforge.cauldron.configuration.WorldConfig;
+import net.minecraftforge.cauldron.configuration.WorldSaveBatch;
+import org.bukkit.configuration.file.YamlConfiguration;
+import java.io.File;
+
+public final class BatchTest {
+    static final class Config extends ConfigBase {
+        int value, saved, calls;
+        Config(String name) { super(name, name); }
+        public void load() {}
+        protected void addCommands() {}
+        public void save() { saved = value; calls++; }
+        // Identical values must not collapse distinct configs.
+        public int hashCode() { return 1; }
+        public boolean equals(Object other) { return other instanceof Config; }
+    }
+
+    static void check(boolean ok) {
+        if (!ok) throw new AssertionError();
+    }
+
+    static void fileRoundTrip() {
+        ConfigBase real = new ConfigBase("roundtrip.yml", "test") {
+            public void load() {}
+            protected void addCommands() {}
+        };
+        try (WorldSaveBatch batch = new WorldSaveBatch(true)) {
+            WorldConfig first = new WorldConfig("first", real);
+            first.set("world-settings.first.flag", true);
+            batch.save(first);
+            WorldConfig last = new WorldConfig("last", real);
+            last.set("world-settings.last.number", 42);
+            last.set("world-settings.first.flag", false);
+            batch.save(last);
+            batch.complete();
+        }
+        YamlConfiguration result = YamlConfiguration.loadConfiguration(new File("roundtrip.yml"));
+        check(result.isBoolean("world-settings.first.flag") && !result.getBoolean("world-settings.first.flag"));
+        check(result.getInt("world-settings.last.number") == 42);
+    }
+
+    public static void main(String[] args) {
+        boolean enabled = Boolean.parseBoolean(System.getProperty("nut.mergeWorldConfigs", "true"));
+        Config[] configs = {new Config("a"), new Config("b"), new Config("c")};
+        for (boolean silent : new boolean[]{true, true, false}) {
+            for (Config c : configs) c.calls = 0;
+            boolean merged = enabled && silent;
+            try (WorldSaveBatch batch = new WorldSaveBatch(silent)) {
+                batch.save(null);
+                for (int i = 1; i <= 261; i++) {
+                    batch.worldSaved(i, WorldSaveBatch.now(), WorldSaveBatch.now());
+                    for (Config c : configs) {
+                        c.value = i;
+                        batch.save(new WorldConfig("world" + i, c));
+                        check(c.calls == (merged ? 0 : i));
+                    }
+                }
+                batch.complete();
+            }
+            for (Config c : configs) check(c.calls == (merged ? 1 : 261) && c.saved == 261);
+        }
+        RuntimeException failure = new RuntimeException("later world failed");
+        Config first = new Config("first");
+        try (WorldSaveBatch batch = new WorldSaveBatch(true)) {
+            first.value = 42;
+            batch.save(new WorldConfig("first", first));
+            throw failure;
+        } catch (RuntimeException ex) {
+            check(ex == failure && first.calls == 1 && first.saved == 42);
+        }
+        fileRoundTrip();
+        System.out.println("PASS merge=" + enabled);
+    }
+}

@@ -1,0 +1,84 @@
+package net.minecraftforge.cauldron.configuration;
+
+import java.util.ArrayList;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Locale;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
+/** One synchronous saveAllWorlds pass. Never keep world or config references across ticks. */
+public final class WorldSaveBatch implements AutoCloseable {
+    private static final Logger LOG = LogManager.getLogger("NutSave");
+    private static final boolean TIMINGS = Boolean.parseBoolean(System.getProperty("nut.saveTimings", "true"));
+    private static final boolean MERGE = Boolean.parseBoolean(System.getProperty("nut.mergeWorldConfigs", "true"));
+
+    private final long started = now();
+    private final boolean merge;
+    private final IdentityHashMap<ConfigBase, Boolean> seen = new IdentityHashMap<>();
+    private final List<ConfigBase> pending = new ArrayList<>(3);
+    private int worlds, requests, attempts, slowestDimension;
+    private long chunks, events, configs, slowest;
+    private boolean complete;
+
+    public WorldSaveBatch(boolean silent) {
+        // Crucible uses a silent pass for periodic saves. Keep verbose shutdown saves inline.
+        merge = silent && MERGE;
+    }
+
+    public static long now() {
+        return TIMINGS ? System.nanoTime() : 0L;
+    }
+
+    public static void playersSaved(long start) {
+        if (TIMINGS) LOG.info(String.format(Locale.ROOT, "[NutSave] playersMs=%.3f", (now() - start) / 1e6));
+    }
+
+    public void worldSaved(int dimension, long start, long afterChunks) {
+        long end = now();
+        chunks += afterChunks - start;
+        events += end - afterChunks;
+        if (++worlds == 1 || end - start > slowest) {
+            slowest = end - start;
+            slowestDimension = dimension;
+        }
+    }
+
+    public void save(WorldConfig wrapper) {
+        if (wrapper == null) return;
+        ++requests;
+        if (merge) {
+            // Different worlds share the backing YAML. Keep first-seen order and flush the
+            // live object after the final WorldSaveEvent, including changes by listeners.
+            ConfigBase base = wrapper.baseConfig;
+            if (seen.put(base, Boolean.TRUE) == null) pending.add(base);
+        } else {
+            long start = now();
+            ++attempts;
+            wrapper.save();
+            configs += now() - start;
+        }
+    }
+
+    public void complete() {
+        complete = true;
+    }
+
+    @Override
+    public void close() {
+        // Also flush earlier worlds when a later chunk save or listener throws.
+        long start = now();
+        for (ConfigBase base : pending) {
+            ++attempts;
+            base.save();
+        }
+        if (!TIMINGS) return;
+        long end = now();
+        if (merge) configs += end - start;
+        LOG.info(String.format(Locale.ROOT,
+                "[NutSave] merged=%s complete=%s worlds=%d chunksMs=%.3f eventsMs=%.3f configMs=%.3f "
+                + "requests=%d attempts=%d slowestDim=%s slowestMs=%.3f worldPassMs=%.3f",
+                merge, complete, worlds, chunks / 1e6, events / 1e6, configs / 1e6, requests, attempts,
+                worlds == 0 ? "-" : Integer.toString(slowestDimension), slowest / 1e6, (end - started) / 1e6));
+    }
+}

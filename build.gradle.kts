@@ -79,7 +79,7 @@ group = "io.github.cruciblemc"
 
 val crucibleVersion = "5.4" // TODO: Not hardcode
 version = if (gitInfo("branch") != "master") {
-    "${extra["mcVersion"]}-${gitInfo("branch")}-${gitInfo("hash")}"
+    "${extra["mcVersion"]}-${gitInfo("branch").replace('/', '-')}-nut-1.0.0-${gitInfo("hash")}"
 } else {
     "${extra["mcVersion"]}-$crucibleVersion"
 }
