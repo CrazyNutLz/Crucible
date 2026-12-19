@@ -158,6 +158,26 @@ def snapshot(folder, sample, args):
     return saved
 
 
+def verify_end(folder, sample):
+    """Run after exit only. The End must retain its last unload checkpoint and an intact backup."""
+    days = re.findall(r"NutProbe unloadSave=DIM1 waitMs=[\d.]+ day=(\d+)", sample)
+    if not days:
+        return
+    root = folder / "World"
+    original = unpack(root / "level.dat")
+    _, items = parse_items(original)
+    registry = metadata(original, items)[b"FML"]
+    for path in [root / "DIM1/level.dat", root / "DIM1/level.dat_old"]:
+        if path.name.endswith("_old") and not path.exists():
+            require("NutProbe armedEnd " not in sample, "missing End backup after bulk save")
+            continue
+        data = metadata(unpack(path), items)
+        require(data[b"FML"] == registry and data[b"Data"][b"LevelName"] == b"DIM1", path)
+        if path.name == "level.dat":
+            require(data[b"Data"][b"DayTime"] == int(days[-1]), "stale End metadata")
+    print("verified End unload DayTime", days[-1], "backup", (root / "DIM1/level.dat_old").is_file())
+
+
 def launch(folder, args):
     flags = ["-Dnut.lab.root=" + str(folder), "-Dnut.lab.seed=" + str(not args.base).lower(),
              "-Dnut.lab.dimensions=" + str(args.dimensions), "-Dnut.gzipWorkers=" + str(args.workers),
@@ -215,15 +235,19 @@ def launch(folder, args):
             raise RuntimeError("Not observed: " + needle + " in " + str(output))
         try:
             wait_for("NutProbe ready", 600)
-            sample = wait_for("NutProbe round=%d " % args.rounds, 120 + args.period * args.rounds / 5)
-            # Inspect the automatic output separately. The later stop uses the
-            # original per-world FML path and could otherwise hide a regression.
-            saved = snapshot(folder, sample, args)
-            send("save-all")
-            wait_for("CONSOLE: Save complete.", 120)
-            if args.in_flight:
-                send("nutnext")
-                wait_for("NutProbe processing=" + str(args.dimensions * args.machines), 10, .025)
+            if args.unload_scenario == "stop":
+                sample = wait_for("[NutUnload] dim=1 action=defer", 120 + args.period / 5)
+                require("NutProbe stallQueuedMs=" in sample and "NutProbe stallFinishedMs=" not in sample, "late stop")
+            else:
+                sample = wait_for("NutProbe round=%d " % args.rounds, 120 + args.period * args.rounds / 5)
+                # Inspect the automatic output separately. The later stop uses the
+                # original per-world FML path and could otherwise hide a regression.
+                saved = snapshot(folder, sample, args)
+                send("save-all")
+                wait_for("CONSOLE: Save complete.", 120)
+                if args.in_flight:
+                    send("nutnext")
+                    wait_for("NutProbe processing=" + str(args.dimensions * args.machines), 10, .025)
         finally:
             if proc.poll() is None:
                 try:
@@ -242,8 +266,23 @@ def launch(folder, args):
                   "Error handling file saving", "Exception in thread", "Exception ticking world"):
         require(error not in result, error + " in " + str(output))
     require("Forge Mod Loader has successfully loaded" in result and "Done (" in result, output)
-    if args.stall_ms:
-        elapsed, = re.findall(r"NutProbe stallFinishedMs=([\d.]+)", sample)
+    verify_end(folder, sample)
+    if args.unload_scenario == "stop":
+        require(result.index("Stopping server") < result.index("NutProbe stallFinishedMs=")
+                < result.index("Unloading dimension 1\n") and result.count("Unloading dimension 1\n") == 1,
+                "shutdown skipped drain or duplicated unload")
+        require("NutProbe endUnload " not in result and "merged=false complete=true" in result, "wrong shutdown path")
+        worlds, = re.findall(r"\[NutSave\] merged=false complete=true worlds=(\d+)", result)
+        files = list((folder / "World").rglob("level.dat"))
+        require(len(files) >= int(worlds) and folder / "World/DIM1/level.dat" in files, "incomplete shutdown")
+        compare((args.base or folder) / "World/level.dat", files)
+        region_check.verify(folder)
+        print("PASS pending stop, MOD hashes unchanged", folder)
+        return
+    if args.stall_ms or args.unload_scenario == "overlap":
+        elapsed = "0"
+        if args.stall_ms:
+            elapsed, = re.findall(r"NutProbe stallFinishedMs=([\d.]+)", sample)
         wait, = re.findall(r"NutProbe unloadSave=DIM1 waitMs=([\d.]+)", sample)
         (ticks, gap, wall), = re.findall(r"NutProbe stallResult ticks=(\d+) maxGapMs=([\d.]+) wallMs=([\d.]+)", sample)
         require(float(elapsed) >= args.stall_ms - 5 and sample.count("NutProbe stallResult") == 1, "incomplete delay")
@@ -252,7 +291,12 @@ def launch(folder, args):
                 < sample.index("NutProbe stallQueuedMs=") < sample.index("NutProbe round=2 "), "unmatched trigger")
         dim = "[NutUnload] dim=1 action="
         print("End stall ms", elapsed, "ticks during wait", ticks, "longest gap ms", gap, "unload ms", wait, "wall ms", wall)
-        if args.unload_delay_ticks == 0:
+        if args.unload_scenario == "overlap":
+            require("completed=true chunks=0" in sample and "NutProbe stallFinishedMs=" not in sample, "synthetic delay")
+        elif args.unload_scenario == "direct":
+            require("NutProbe directEnd removed=true" in sample and int(ticks) == 1
+                    and "completed=false chunks=0" in sample and float(wait) >= args.stall_ms - 1000, "direct unload changed")
+        elif args.unload_delay_ticks == 0:
             require(int(ticks) == 0 and float(wait) >= args.stall_ms - 100, "did not reproduce blocking unload")
         elif args.unload_scenario == "limit":
             require(dim + "limit ticks=" + str(args.unload_delay_ticks) + " " in sample
@@ -336,7 +380,8 @@ if __name__ == "__main__":
     parser.add_argument("--flush-probe", action="store_true", help="time a synchronous flush after the first autosave")
     parser.add_argument("--stall-ms", type=int, default=0, help="lab only, delay one queued callback at last End chunk")
     parser.add_argument("--unload-delay-ticks", type=int, default=0, help="maximum deferral of empty automatic unload")
-    parser.add_argument("--unload-scenario", default="auto", choices=("auto", "reactivate", "veto", "limit"))
+    parser.add_argument("--unload-scenario", default="auto",
+                        choices=("auto", "reactivate", "veto", "limit", "stop", "direct", "overlap"))
     parser.add_argument("--probe-priority", action="store_true", help="test normal writer priority during that flush only")
     parser.add_argument("--alternate-priority", action="store_true", help="alternate diagnostic priority on successive flushes")
     parser.add_argument("--pulse-priority", action="store_true", help="alternate priority each second during a diagnostic flush")
@@ -353,7 +398,9 @@ if __name__ == "__main__":
     args = parser.parse_args()
     require(0 <= args.stall_ms <= 45000 and 0 <= args.unload_delay_ticks <= 1200, "invalid delay")
     require(not args.stall_ms or not args.flush_probe, "independent probes only")
-    require(args.unload_scenario == "auto" or (args.unload_delay_ticks and args.stall_ms), "missing delay or scheduling")
+    require(args.unload_scenario == "auto" or (args.unload_scenario == "overlap" and not args.stall_ms)
+            or (args.unload_scenario != "overlap" and args.unload_delay_ticks and args.stall_ms), "invalid scenario")
+    require(args.unload_scenario != "stop" or (not args.machines and not args.in_flight), "stop uses inventory fixture")
     require(not args.parallel_chunks or args.workers > 0, "parallel chunks needs workers")
     require(not (args.probe_priority or args.alternate_priority) or args.flush_probe, "priority test requires --flush-probe")
     require(not args.pulse_priority or (args.flush_probe and args.workers and not args.probe_priority), "invalid pulse probe")

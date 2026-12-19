@@ -52,7 +52,8 @@ public final class InventoryProbe extends JavaPlugin implements Listener, Runnab
         }
         Bukkit.getPluginManager().registerEvents(this, this);
         int delay = Integer.getInteger("nut.lab.stallMs", 0);
-        if (delay > 0) unloadProbe = new UnloadProbe(this, delay);
+        if (delay > 0 || "overlap".equals(System.getProperty("nut.lab.unloadScenario")))
+            unloadProbe = new UnloadProbe(this, delay);
         Bukkit.getScheduler().runTaskLater(this, this, 20L);
     }
 
@@ -179,7 +180,7 @@ public final class InventoryProbe extends JavaPlugin implements Listener, Runnab
         if (unloading.remove(event.getWorld())) {
             if (unloadProbe != null) unloadProbe.saved(event.getWorld());
             getLogger().info("NutProbe unloadSave=" + event.getWorld().getName()
-                    + " waitMs=" + (System.nanoTime() - unloadStart) / 1e6);
+                    + " waitMs=" + (System.nanoTime() - unloadStart) / 1e6 + " day=" + event.getWorld().getFullTime());
             return;
         }
         // The script may still be waiting for the very last asynchronous

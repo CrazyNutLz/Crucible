@@ -35,6 +35,7 @@ with tempfile.TemporaryDirectory() as temp:
                     "-cp", dev_cp, "-d", temp, *sorted((root / "nut/tests/dev").glob("*Test.java"))],
                    cwd=temp, check=True)
     run_test("ChunkRangeTest", *(["bench"] if len(sys.argv) > 3 else []), classpath=dev_cp)
+    run_test("FlushTest", classpath=dev_cp + os.pathsep + str(next(libs.rglob("jopt-simple-4.5.jar"))))
     for mode in ("true", "false"):
         run_test("FileQueueTest", flags=["-Dnut.notifyIO=" + mode], classpath=dev_cp)
     run_test("cpw.mods.fml.common.registry.ItemDataTest", flags=["-Dnut.packItemData=true", "-Dnut.saveTimings=false"],

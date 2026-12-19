@@ -66,9 +66,15 @@ final class UnloadProbe implements Listener, Runnable {
         World world = event.getWorld();
         if (started != 0 || !world.getName().equals("DIM1") || world.getLoadedChunks().length != 1) return;
         try {
-            if (!Bukkit.isPrimaryThread() || delay < 1 || delay > 45000) throw new IllegalStateException();
+            if (!Bukkit.isPrimaryThread() || delay < 0 || delay > 45000) throw new IllegalStateException();
             x = event.getChunk().getX();
             z = event.getChunk().getZ();
+            if (delay == 0) {
+                started = last = finished = System.nanoTime();
+                plugin.getLogger().info("NutProbe stallQueuedMs=0");
+                Bukkit.getScheduler().runTaskTimer(plugin, this, 1L, 1L);
+                return;
+            }
             ClassLoader loader = Bukkit.getServer().getClass().getClassLoader();
             Class<?> type = Class.forName("net.minecraft.world.storage.IThreadedFileIO", true, loader);
             Class<?> queue = Class.forName("net.minecraft.world.storage.ThreadedFileIOBase", true, loader);
@@ -129,7 +135,13 @@ final class UnloadProbe implements Listener, Runnable {
         longest = Math.max(longest, now - last);
         last = now;
         if (finished == 0) ticks++;
-        if (scenario.equals("reactivate") && ticks >= 2 && !reloaded || vetoed && !reloaded) {
+        if (scenario.equals("direct") && ticks == 1) {
+            boolean removed = Bukkit.unloadWorld("DIM1", true);
+            if (!removed || finished == 0) plugin.getLogger().severe("NutProbe FAILED direct unload");
+            plugin.getLogger().info("NutProbe directEnd removed=" + removed);
+            return;
+        }
+        if (!reloaded && (scenario.equals("reactivate") && ticks >= 2 || vetoed)) {
             World world = Bukkit.getWorld("DIM1");
             if (world == null || !world.loadChunk(x, z, false)) {
                 plugin.getLogger().severe("NutProbe FAILED End reactivation");
