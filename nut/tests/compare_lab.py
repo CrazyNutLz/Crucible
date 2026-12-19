@@ -1,0 +1,56 @@
+"""Compare matched, completed pack labs. Ignore startup and shutdown windows."""
+import hashlib
+from pathlib import Path
+import re
+import statistics
+import sys
+
+
+def read(folder):
+    def field(name, fallback=""):
+        f = folder / name
+        return f.read_text().strip() if f.exists() else fallback
+
+    if not field(".passed") or field(".passed") != field(".isolated"):
+        raise ValueError(f"{folder} is not a completed pack lab")
+    text = (folder / "console.txt").read_text("utf8", errors="replace")
+    sample = text.split("CONSOLE: Forcing save")[0]
+    checkpoints = list(re.finditer(r"NutProbe round=\d+ events=\d+ unique=\d+", sample))
+    if not checkpoints:
+        raise ValueError(f"No completed rounds in {folder}")
+    sample = sample[:checkpoints[-1].end()]
+    def rows(prefix):
+        return [dict(re.findall(r"(\w+)=([^\s]+)", line)) for line in sample.splitlines() if prefix in line][1:]
+
+    saves = rows("[NutSave] merged=true")
+    ticks = rows("[NutTick] ticks=")
+    if not saves or len(saves) != len(ticks) or any(t["saves"] != "1" for t in ticks):
+        raise ValueError("Use one tick report per autosave with at least 100 ticks per window")
+    identity = (
+        hashlib.sha256((folder / "World/uid.dat").read_bytes()).digest(),
+        field(".passed"), field(".machines", "0"), field(".products", "1"),
+        [t["ticks"] for t in ticks], [r["worlds"] for r in saves],
+        re.findall(r"NutProbe GT machines=(\d+) id=(\d+) inputs=(\d+) running=(\d+) outputs=(\d+) EU=(\d+)", sample)
+    )
+    fields = {}
+    for batch, keys in [(saves, ("worldPassMs", "levelMs", "fmlMs", "chunkProviderMs", "configMs")),
+                        (ticks, ("meanMs", "ordinaryMs", "medianMs", "p95Ms", "p99Ms", "saveTickMs"))]:
+        for key in keys:
+            fields[key] = statistics.median(float(row[key]) for row in batch)
+    fields["maximumTickMs"] = max(float(row["peakMs"]) for row in ticks)
+    fields["allTicksMeanMs"] = statistics.mean(float(row["meanMs"]) for row in ticks)
+    print(folder.name, "worlds", identity[5], "worldPassMs", [float(s["worldPassMs"]) for s in saves])
+    return identity, fields
+
+
+if __name__ == "__main__":
+    a, b = [Path(name) for name in sys.argv[1:]]
+    left, baseline = read(a)
+    right, candidate = read(b)
+    if left != right:
+        raise ValueError("World identity, workload, recipe outcomes, tick windows or active dimension counts differ")
+    print("Excluding the first window. Medians of window values except for maximumTickMs and allTicksMeanMs.")
+    for key, old in baseline.items():
+        new = candidate[key]
+        change = f"{(new / old - 1) * 100:+.1f}%" if old else "n/a"
+        print(f"{key:18} {old:10.4f} {new:10.4f} {change:>8}")

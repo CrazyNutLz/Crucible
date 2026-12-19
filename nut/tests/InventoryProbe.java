@@ -34,6 +34,7 @@ public final class InventoryProbe extends JavaPlugin implements Listener, Runnab
     private final boolean unique = Boolean.getBoolean("nut.lab.unique");
     private MachineProbe gt;
     private boolean second;
+    private long unloadStart;
 
     @Override public void onEnable() {
         try {
@@ -98,16 +99,50 @@ public final class InventoryProbe extends JavaPlugin implements Listener, Runnab
     }
 
     @EventHandler(ignoreCancelled = true) public void unload(WorldUnloadEvent event) {
+        unloadStart = System.nanoTime();
         unloading.add(event.getWorld());
+    }
+
+    // Controlled reproduction of the synchronous flush used by CraftServer
+    // during dimension unload. Never applied to an ordinary benchmark.
+    private void flushProbe(boolean finalDrain) throws Exception {
+        World level = Bukkit.getWorlds().get(0);
+        Object handle = level.getClass().getMethod("getHandle").invoke(level);
+        Thread writer = null;
+        int priority = 0;
+        if (!finalDrain && Boolean.getBoolean("nut.lab.priority")) {
+            for (Thread thread : Thread.getAllStackTraces().keySet()) {
+                if (thread.getName().equals("File IO Thread")) {
+                    writer = thread;
+                    priority = thread.getPriority();
+                    thread.setPriority(Thread.NORM_PRIORITY);
+                    getLogger().info("NutProbe temporary writer priority=" + thread.getPriority());
+                    break;
+                }
+            }
+            if (writer == null) throw new IllegalStateException("File writer missing");
+        }
+        try {
+            long start = System.nanoTime();
+            getLogger().info(finalDrain ? "NutProbe drainStart" : "NutProbe flushStart");
+            handle.getClass().getMethod("func_73041_k").invoke(handle);
+            getLogger().info((finalDrain ? "NutProbe drainMs=" : "NutProbe flushMs=") + (System.nanoTime() - start) / 1e6);
+        } finally {
+            if (writer != null) writer.setPriority(priority);
+        }
     }
 
     @EventHandler public void save(WorldSaveEvent event) {
         if (!Bukkit.isPrimaryThread()) throw new IllegalStateException("off-thread event");
         if (unloading.remove(event.getWorld())) {
-            getLogger().info("NutProbe unloadSave=" + event.getWorld().getName());
+            getLogger().info("NutProbe unloadSave=" + event.getWorld().getName()
+                    + " waitMs=" + (System.nanoTime() - unloadStart) / 1e6);
             return;
         }
-        if (!ready) return;
+        // The script may still be waiting for the very last asynchronous
+        // writes when the next autosave starts. That extra window can extend
+        // beyond vanilla's 1200-tick playerless sleep. It is not a test batch.
+        if (!ready || rounds >= expectedRounds) return;
         names.add(event.getWorld().getName());
         if (rounds + 1 == expectedRounds && (event.getWorld().getName().equals("World")
                 || event.getWorld().getName().startsWith("PERSONAL_DIM_"))) {
@@ -153,8 +188,14 @@ public final class InventoryProbe extends JavaPlugin implements Listener, Runnab
             } else {
                 // Individual unloads also issue a save event. Only a bulk round includes the overworld.
                 if (names.contains(Bukkit.getWorlds().get(0).getName())) {
-                    if (checkpoint.length() > 0) getLogger().info("NutProbe checkpoint ms=" + System.currentTimeMillis() + checkpoint);
+                    if (checkpoint.length() > 0) {
+                        getLogger().info("NutProbe checkpoint ms=" + System.currentTimeMillis() + checkpoint);
+                        // The final sample has already ended. Only signal Python
+                        // when the original writer is done rotating level.dat.
+                        flushProbe(true);
+                    }
                     getLogger().info("NutProbe round=" + (++rounds) + " events=" + count + " unique=" + names.size());
+                    if (rounds == 1 && Boolean.getBoolean("nut.lab.flush")) flushProbe(false);
                 } else {
                     getLogger().info("NutProbe unload events=" + count + " unique=" + names.size());
                 }

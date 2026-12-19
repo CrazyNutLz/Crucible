@@ -125,6 +125,8 @@ def snapshot(folder, sample, args):
     metadata. File timestamps measure observation only, never fsync durability.
     """
     start = time.monotonic()
+    drained, = re.findall(r"NutProbe drainMs=([\d.]+)", sample)
+    print("post-sample final flush ms", drained)
     line, = [line for line in sample.splitlines() if "NutProbe checkpoint " in line]
     after_tick = int(re.search(r"checkpoint ms=(\d+)", line).group(1))
     clocks = dict(re.findall(r" (World|PERSONAL_DIM_\d+)=(\d+)", line))
@@ -136,24 +138,17 @@ def snapshot(folder, sample, args):
     last_write = 0
     for name, ticks in clocks.items():
         file = live / name / "level.dat" if name != "World" else live / "level.dat"
-        while True:
-            try:
-                # Hodgepodge may still be rotating level.dat on its writer thread.
-                data = file.read_bytes()
-                stamp = file.stat().st_mtime_ns
-                root = metadata(unpack_bytes(data), items)
-                # This CraftWorld.getFullTime() calls World.getWorldTime().
-                # PersonalSpace offsets daylight separately from total ticks.
-                current = root[b"Data"][b"DayTime"]
-                if current == int(ticks):
-                    (saved / (name + ".dat")).write_bytes(data)
-                    last_write = max(last_write, stamp)
-                    break
-                require(current < int(ticks), f"missed checkpoint in {name}: {current}, wanted {ticks}")
-            except (FileNotFoundError, PermissionError):
-                pass
-            require(time.monotonic() - start < 30, f"stale level.dat in {name}: expected {ticks}")
-            time.sleep(.05)
+        # Never poll a rotating file on Windows. The plugin drains the writer
+        # after the final measured tick and before signaling this snapshot.
+        data = file.read_bytes()
+        stamp = file.stat().st_mtime_ns
+        root = metadata(unpack_bytes(data), items)
+        # This CraftWorld.getFullTime() calls World.getWorldTime().
+        # PersonalSpace offsets daylight separately from total ticks.
+        current = root[b"Data"][b"DayTime"]
+        require(current == int(ticks), f"missed checkpoint in {name}: {current}, wanted {ticks}")
+        (saved / (name + ".dat")).write_bytes(data)
+        last_write = max(last_write, stamp)
     for f in live.rglob("level.dat"):
         if f.parent.name not in clocks:
             shutil.copyfile(f, saved / (f.parent.name + ".dat"))
@@ -168,6 +163,8 @@ def launch(folder, args):
              "-Dnut.lab.machines=" + str(args.machines), "-Dnut.lab.rounds=" + str(args.rounds),
              "-Dnut.lab.inflight=" + str(args.in_flight).lower(), "-Dnut.lab.resume=" + str(args.resume).lower(),
              "-Dnut.lab.products=" + str(args.products),
+             "-Dnut.lab.priority=" + str(args.probe_priority).lower(),
+             "-Dnut.lab.flush=" + str(args.flush_probe).lower(),
              "-Dnut.lab.sustain=" + str(args.sustain).lower(), "-Dnut.lab.refilled=" + str(args.refilled).lower(),
              "-Dnut.parallelChunks=" + str(args.parallel_chunks).lower(),
              "-Dnut.lab.unique=" + str((folder / ".unique").is_file()).lower(),
@@ -202,7 +199,9 @@ def launch(folder, args):
             until = time.monotonic() + seconds
             while time.monotonic() < until:
                 s = log()
-                if "NutProbe FAILED" in s or "Encountered an unexpected exception" in s or proc.poll() is not None:
+                if "NutProbe FAILED" in s:
+                    raise RuntimeError(next(line for line in s.splitlines() if "NutProbe FAILED" in line))
+                if "Encountered an unexpected exception" in s or proc.poll() is not None:
                     break
                 if needle in s:
                     return s
@@ -237,6 +236,9 @@ def launch(folder, args):
                   "Error handling file saving", "Exception in thread", "Exception ticking world"):
         require(error not in result, error + " in " + str(output))
     require("Forge Mod Loader has successfully loaded" in result and "Done (" in result, output)
+    if args.flush_probe:
+        elapsed, = re.findall(r"NutProbe flushMs=([\d.]+)", sample)
+        print("explicit flush after first autosave ms", elapsed)
     rows = [dict(re.findall(r"(\w+)=([^\s]+)", line)) for line in sample.splitlines() if "[NutSave] merged=true" in line]
     probes = re.findall(r"NutProbe round=\d+ events=(\d+) unique=(\d+)", sample)
     require(len(probes) == len(rows) == args.rounds, (len(probes), len(rows)))
@@ -293,6 +295,8 @@ if __name__ == "__main__":
     parser.add_argument("--machines", type=int, default=0, help="GT LV electric furnaces per synthetic private world")
     parser.add_argument("--in-flight", action="store_true", help="stop during a second furnace recipe, then retest with --base")
     parser.add_argument("--sustain", action="store_true", help="refill each furnace after every verified batch")
+    parser.add_argument("--flush-probe", action="store_true", help="time a synchronous flush after the first autosave")
+    parser.add_argument("--probe-priority", action="store_true", help="test normal writer priority during that flush only")
     parser.add_argument("--seed", type=int, default=38927)
     parser.add_argument("--base", type=Path, help="copy the World of a successful earlier pack lab run")
     parser.add_argument("--workers", type=int, choices=range(5), default=0)
@@ -305,6 +309,7 @@ if __name__ == "__main__":
     parser.add_argument("--compact", action="store_true", help="keep only each test marker's chunk loaded")
     args = parser.parse_args()
     require(not args.parallel_chunks or args.workers > 0, "parallel chunks needs workers")
+    require(not args.probe_priority or args.flush_probe, "priority test requires --flush-probe")
     require(0 <= args.dimensions <= 256 and args.rounds >= 3 and args.period >= 60, "invalid scenario")
     require(args.dimensions <= 32 or args.compact, "use --compact above 32 synthetic dimensions")
     require(0 <= args.machines <= 2048 and args.machines * args.dimensions <= 8192, "invalid GT load")
