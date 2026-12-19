@@ -1,7 +1,6 @@
 --- ../src-base/minecraft/net/minecraft/nbt/CompressedStreamTools.java
 +++ ../src-work/minecraft/net/minecraft/nbt/CompressedStreamTools.java
-@@ -43,6 +43,11 @@
- 
+@@ -44,3 +44,8 @@
      public static void writeCompressed(NBTTagCompound p_74799_0_, OutputStream p_74799_1_) throws IOException
      {
 +        if (io.github.crucible.nut.ParallelGzip.enabledFor(p_74799_1_))
@@ -10,5 +9,3 @@
 +            return;
 +        }
          DataOutputStream dataoutputstream = new DataOutputStream(new BufferedOutputStream(new GZIPOutputStream(p_74799_1_)));
- 
-         try

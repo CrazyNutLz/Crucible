@@ -305,7 +305,9 @@
 +            this.tileentityConfig = new TileEntityWorldConfig(p_i45369_2_, MinecraftServer.getServer().tileEntityConfig);
 +            this.sushchestvoConfig = new SushchestvoWorldConfig(p_i45369_2_, MinecraftServer.getServer().sushchestvoConfig);
 +            // Cauldron end
-+            this.worldInfo = p_i45369_1_.loadWorldInfo(); // Spigot
++            this.saveHandler = p_i45369_1_;
++            this.theProfiler = p_i45369_5_;
++            this.worldInfo = p_i45369_1_.loadWorldInfo(); // Lighting hooks capture the profiler here.
 +            this.generator = gen;
 +            this.world = new CraftWorld((WorldServer) this, gen, env);
 +            this.ticksPerAnimalSpawns = this.getServer().getTicksPerAnimalSpawns(); // CraftBukkit
@@ -320,8 +322,6 @@
 +            this.spawnPeacefulMobs = true;
 +            this.collidingBoundingBoxes = new ArrayList();
 +            this.lightUpdateBlockList = new int[32768];
-+            this.saveHandler = p_i45369_1_;
-+            this.theProfiler = p_i45369_5_;
 +            // Cauldron start
 +            // Provides a solution for different worlds getting different copies of the same data, potentially rewriting the data or causing race conditions/stale data
 +            // Buildcraft has suffered from the issue this fixes.  If you load the same data from two different worlds they can get two different copies of the same object, thus the last saved gets final say.
