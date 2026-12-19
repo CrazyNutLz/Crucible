@@ -51,9 +51,13 @@ def activity_row(start, end, workers):
     jobs = a["compressionJobs"]
     busy = a["busyNs"]
     concurrent = a["workerNs"] / busy
+    # An interval with two workers and a producer belongs to both counters.
+    # Use their union once for the fraction of busy time with parallel work.
+    both = a["jointNs"] + a["multiNs"] - a["overlapNs"]
     return (f"  tasks={jobs} peakEver={peak} avgWhileBusy={concurrent:.3f}"
             f" busyMs={busy / 1e6:.2f} multiMs={a['multiNs'] / 1e6:.2f}"
             f" jointMs={a['jointNs'] / 1e6:.2f} overlapMs={a['overlapNs'] / 1e6:.2f}"
+            f" bothMs={both / 1e6:.2f} overlapPctOfBusy={100 * a['overlapNs'] / busy:.2f}"
             f" meanQueueUs={a['queuedNs'] / (1000 * jobs):.2f}"
             f" waits={a['compressionWaits']} waitMs={a['waitNs'] / 1e6:.2f}")
 
@@ -96,7 +100,8 @@ def sample(folder, skip, compression=False, toggle=None):
         return int(end[key]) - int(start[key])
 
     name = f"{workers} {'parallel' if parallel else 'serial'}"
-    row = (f"{folder.name} {name:10} {timing['worldPassMs']:8.2f} {timing['medianMs']:8.3f} "
+    row = (f"{folder.name} {name:10} {timing['worldPassMs']:8.2f} {timing['saveTickMs']:8.2f} "
+           f"{timing['medianMs']:8.3f} "
            f"{timing['p95Ms']:8.3f} {timing['p99Ms']:8.3f} {timing['maximumTickMs']:8.1f} "
            f"{len(observed)}/{total} {median:>11} {float(drain):9.1f} "
            f"{delta('gzipBlocksTotal'):6} {delta('zlibBlocksTotal'):6} "
@@ -151,6 +156,8 @@ if __name__ == "__main__":
     modes.add_argument("--compression", action="store_true", help="vary only shared metadata blocks and codec reuse")
     parser.add_argument("--skip", type=int, default=2, help="windows to exclude from timing, including the unload")
     args = parser.parse_args()
+    if len({p.resolve() for p in args.labs}) != len(args.labs):
+        parser.error("Use each independent run only once")
     if args.skip < 0:
         parser.error("--skip must be non-negative")
     if args.toggle:
@@ -162,7 +169,10 @@ if __name__ == "__main__":
     if any(key != samples[0][0] for key, row in samples):
         parser.error("Mismatched build, base, recipe, settings, tick windows or active worlds")
     print("Medians in ms except peak tick, idle count and final explicit drain. Worker counters include all rounds.")
-    print("lab                n chunks       save   median      p95      p99     peak idle observed_ms   drainMs   gzip   zlib fallbacks")
+    print("Percentiles exclude saves. worldPass is just the world phase. saveTick includes the entire saving tick.")
+    if any("avgWhileBusy=" in row for _, row in samples):
+        print("Raw DEFLATE wall time only. overlap = multi + joint - both. Its denominator is worker busy time, not total runtime.")
+    print("lab               n chunks    worldPass saveTick   median      p95      p99     peak idle observed_ms   drainMs   gzip   zlib fallbacks")
     if args.compression or args.toggle:
         print("Extra columns include shared/pool, shared jobs, writes, main MiB/CPU ms, writer MiB/CPU ms and GC count/time ms")
     for _, row in samples:

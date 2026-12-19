@@ -27,6 +27,17 @@ class WorkerReportTest(unittest.TestCase):
                 self.assertIn(f"avgWhileBusy={(total - 1000) / 100:.3f}", row)
                 self.assertIn("meanQueueUs=0.20", row)
 
+    def test_overlap_excludes_double_counting(self):
+        a, b = snapshots()
+        for k in ("busyNs", "multiNs", "jointNs", "overlapNs", "workerNs", "producerNs"):
+            b[k] = a[k] + (b[k] - a[k]) * 1000000
+        row = activity_row(a, b, 2)
+        self.assertIn("bothMs=8.00 overlapPctOfBusy=72.00", row)
+        for union, both in ((60, 20), (80, 0)):
+            b["overlapNs"] = a["overlapNs"] + union * 1000000
+            row = activity_row(a, b, 2)
+            self.assertIn(f"bothMs={both:.2f} overlapPctOfBusy={union:.2f}", row)
+
     def test_inconsistent(self):
         a, b = snapshots()
         for key, value in [("point", "ready"), ("compressionPeak", 3), ("compressionPeak", 1),
