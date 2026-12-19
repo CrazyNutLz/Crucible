@@ -335,6 +335,11 @@ public class FMLControlledNamespacedRegistry<I> extends RegistryNamespaced {
 
     public char nutDiscriminator() { return discriminator; }
 
+    public int nutMatchOrder(String[] names, int[] ids, int count)
+    {
+        return net.minecraft.util.NutRegistryCheck.check(this, superType, names, ids, count);
+    }
+
     public void serializeInto(Map<String, Integer> idMapping) // for saving
     {
         for (I thing : this.typeSafeIterable())

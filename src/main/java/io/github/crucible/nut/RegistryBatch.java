@@ -19,6 +19,7 @@ import java.util.Map;
  * for each world. A count or hash alone is unsafe even within one tick.
  */
 public final class RegistryBatch {
+    private static final boolean DIRECT = Boolean.getBoolean("nut.directRegistryCheck");
     private NutItemData.Image image;
     private Order<Block> blocks;
     private Order<Item> items;
@@ -53,14 +54,15 @@ public final class RegistryBatch {
     }
 
     public String stats() {
-        return "itemDataHits=" + hits + " itemDataInvalidations=" + invalidations;
+        return "itemDataHits=" + hits + " itemDataInvalidations=" + invalidations
+                + " directRegistryChecks=" + (blocks == null || items == null ? 0 : blocks.direct + items.direct);
     }
 
     private static final class Order<T> {
         final char prefix;
         final String[] names;
         final int[] ids;
-        int size;
+        int size, direct;
         boolean valid;
 
         Order(FMLControlledNamespacedRegistry<T> registry, Map<String, Integer> remaining) {
@@ -79,6 +81,13 @@ public final class RegistryBatch {
 
         boolean matches(FMLControlledNamespacedRegistry<T> registry) {
             if (registry.nutDiscriminator() != prefix) return false;
+            if (DIRECT && registry.getClass() == FMLControlledNamespacedRegistry.class) {
+                int match = registry.nutMatchOrder(names, ids, size);
+                if (match >= 0) {
+                    ++direct;
+                    return match == 1;
+                }
+            }
             int i = 0;
             for (T entry : registry.typeSafeIterable()) {
                 if (i == size || ids[i] != registry.getId(entry) || !names[i].equals(registry.getNameForObject(entry)))
