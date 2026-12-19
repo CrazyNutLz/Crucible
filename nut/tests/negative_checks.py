@@ -19,6 +19,26 @@ def expect_failure(name, read):
     raise AssertionError(f"Corruption accepted: {name}")
 
 
+def check_extended():
+    # Forge uses a 255 marker and a length prefix, including the extra sector
+    # on an exact size boundary. Verify both sides and an overlapping alias.
+    for size in (256 * 4096 - 5, 256 * 4096 - 4, 256 * 4096 - 3):
+        length = (size + 4) // 4096 + 1
+        data = bytearray((length + 3) * 4096)
+        struct.pack_into(">II", data, 0, (2 << 8) | 255, ((2 + length) << 8) | 1)
+        struct.pack_into(">IB", data, 8192, size, 2)
+        struct.pack_into(">IB", data, (2 + length) * 4096, 9, 2)
+        def scan():
+            return list(region_check.layout(data, "synthetic"))
+        if [row[2] for row in scan()] != [length, 1]:
+            raise AssertionError("incorrect extended span")
+        struct.pack_into(">I", data, 4, ((1 + length) << 8) | 1)
+        expect_failure("overlap in extended range", scan)
+        struct.pack_into(">I", data, 4, 0)
+        del data[-8192:]
+        expect_failure("truncated extended range", scan)
+
+
 def check_cycles(source, scratch):
     """Mix separately valid files from successive releases of a single world."""
     from types import SimpleNamespace
@@ -105,6 +125,7 @@ def check(source):
     build = Path(__file__).resolve().parents[2] / "build"
     if source.parent != build or not source.name.startswith("nut-pack-") or not (source / ".passed").is_file():
         raise ValueError("Use a completed, stopped pack lab")
+    check_extended()
     if (source / ".industrial").is_file():
         check_industrial(source)
     world = source / "World"

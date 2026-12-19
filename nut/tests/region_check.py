@@ -60,12 +60,8 @@ class NBT:
         return root
 
 
-def chunks(path, decoder=NBT):
-    match = re.fullmatch(r"r\.(-?\d+)\.(-?\d+)\.mca", path.name)
-    if not match:
-        raise ValueError(path)
-    rx, rz = map(int, match.groups())
-    buf = path.read_bytes()
+def layout(buf, path):
+    """Use the same extended-sector marker and boundary rule as Crucible."""
     if len(buf) < 8192 or len(buf) % 4096:
         raise ValueError(f"Invalid region length {path}")
     used = {0, 1}
@@ -73,14 +69,29 @@ def chunks(path, decoder=NBT):
         if not entry:
             continue
         sector, length = entry >> 8, entry & 255
+        start = sector * 4096
+        if not length or not 2 <= sector < 0x800000 or start + 5 > len(buf):
+            raise ValueError(f"Invalid location {path} index {i}")
+        size, method = struct.unpack_from(">IB", buf, start)
+        if length == 255:
+            length = (size + 4) // 4096 + 1
         span = range(sector, sector + length)
-        if not length or (sector + length) * 4096 > len(buf) or not used.isdisjoint(span):
+        if (sector + length) * 4096 > len(buf) or not used.isdisjoint(span):
             raise ValueError(f"Overlapping or invalid sectors {path} index {i}")
         used.update(span)
-        start = sector * 4096
-        size, method = struct.unpack_from(">IB", buf, start)
         if size <= 1 or size + 4 > length * 4096 or method not in (1, 2):
             raise ValueError(f"Bad chunk header {path} index {i}")
+        yield i, sector, length, size, method
+
+
+def chunks(path, decoder=NBT):
+    match = re.fullmatch(r"r\.(-?\d+)\.(-?\d+)\.mca", path.name)
+    if not match:
+        raise ValueError(path)
+    rx, rz = map(int, match.groups())
+    buf = path.read_bytes()
+    for i, sector, length, size, method in layout(buf, path):
+        start = sector * 4096
         d = zlib.decompressobj(31 if method == 1 else 15)
         raw = d.decompress(buf[start + 5:start + 4 + size], 32 * 1024 * 1024)
         if not d.eof or d.unused_data or d.unconsumed_tail:

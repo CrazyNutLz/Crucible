@@ -1,6 +1,13 @@
 package nut.test;
 
+import java.io.DataOutputStream;
 import java.io.File;
+import java.io.IOException;
+import java.io.RandomAccessFile;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.lang.management.ManagementFactory;
 import java.lang.management.ThreadInfo;
 import java.lang.management.ThreadMXBean;
@@ -151,6 +158,79 @@ public final class InventoryProbe extends JavaPlugin implements Listener, Runnab
         }
     }
 
+    private World rejecting;
+
+    // After the timed window, use a brand new scratch file in one isolated
+    // world's region directory. Never replace a live .mca or a cache entry.
+    private void checkFailedRegion() throws Exception {
+        World world = Bukkit.getWorld("PERSONAL_DIM_1100");
+        Path root = new File(System.getProperty("nut.lab.root")).toPath().toRealPath();
+        Path region = root.resolve("World/PERSONAL_DIM_1100/region");
+        if (!Boolean.getBoolean("nut.stageRegionWrites") || !root.getFileName().toString().startsWith("nut-pack-")
+                || !Files.isRegularFile(root.resolve(".isolated")) || !region.toRealPath().equals(region)
+                || !world.getWorldFolder().toPath().toRealPath().equals(region.getParent()))
+            throw new IllegalStateException("unexpected staged write test path");
+        ClassLoader loader = Bukkit.getServer().getClass().getClassLoader();
+        Class<?> type = Class.forName("net.minecraft.world.chunk.storage.RegionFile", true, loader);
+        Field data = null;
+        Method output = null;
+        for (Field f : type.getDeclaredFields()) {
+            if (f.getType() == RandomAccessFile.class) data = f;
+        }
+        for (Method m : type.getDeclaredMethods()) {
+            if (m.getReturnType() == DataOutputStream.class
+                    && java.util.Arrays.equals(m.getParameterTypes(), new Class<?>[]{int.class, int.class}))
+                output = m;
+        }
+        if (data == null || output == null) throw new IllegalStateException("missing region writer");
+        data.setAccessible(true);
+        Path path = Files.createTempFile(region, "nut-stage-fault-", ".tmp");
+        try {
+            Object writer = type.getConstructor(File.class).newInstance(path.toFile());
+            ((RandomAccessFile) data.get(writer)).close();
+            try (RandomAccessFile fault = new RandomAccessFile(path.toFile(), "rw") {
+                @Override public void write(byte[] b, int off, int count) throws IOException {
+                    if (getFilePointer() == 8197 && count > 32) {
+                        super.write(b, off, 32);
+                        throw new IOException("lab partial data");
+                    }
+                    super.write(b, off, count);
+                }
+            }) {
+                data.set(writer, fault);
+                boolean caught = false;
+                try (DataOutputStream out = (DataOutputStream) output.invoke(writer, 0, 0)) {
+                    byte[] bytes = new byte[1888];
+                    new java.util.Random(23).nextBytes(bytes);
+                    out.write(bytes);
+                } catch (IOException expected) {
+                    if (!(expected.getCause() instanceof IOException)
+                            || !"lab partial data".equals(expected.getCause().getMessage())) throw expected;
+                    caught = true;
+                }
+                if (!caught || fault.length() != 8229) throw new IllegalStateException("wrong fault position");
+                fault.seek(0);
+                if (fault.readInt() != 0) throw new IllegalStateException("published incomplete scratch data");
+            }
+        } finally {
+            Files.delete(path);
+        }
+        rejecting = world;
+        try {
+            if (Bukkit.unloadWorld(world, true) || Bukkit.getWorld(world.getName()) != world)
+                throw new IllegalStateException("detached world after staged write failure");
+        } finally {
+            rejecting = null;
+        }
+        Method mayDetach = Class.forName("io.github.crucible.nut.RegionCommit", true, loader)
+                .getMethod("mayDetach", File.class);
+        if (!Boolean.TRUE.equals(mayDetach.invoke(null, Bukkit.getWorlds().get(0).getWorldFolder()))
+                || !Boolean.FALSE.equals(mayDetach.invoke(null, world.getWorldFolder())))
+            throw new IllegalStateException("failure attached to wrong directory");
+        check(false);
+        getLogger().info("NutProbe rejectedStage retained=true other=true" + regionStats());
+    }
+
     @EventHandler public void keepMarker(ChunkUnloadEvent event) {
         if (cycle != null && cycle.releasing(event.getWorld())) return;
         // Avoid loading a 25 x 25 spawn square in each of hundreds of test dimensions.
@@ -159,6 +239,7 @@ public final class InventoryProbe extends JavaPlugin implements Listener, Runnab
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true) public void unload(WorldUnloadEvent event) {
+        if (rejecting == event.getWorld()) return;
         if (unloadProbe != null && (unloadProbe.lockTest || unloadProbe.pendingListenerRead(event.getWorld()))) return;
         unloadStart = System.nanoTime();
         unloading.add(event.getWorld());
@@ -284,6 +365,7 @@ public final class InventoryProbe extends JavaPlugin implements Listener, Runnab
 
     @EventHandler public void save(WorldSaveEvent event) {
         if (!Bukkit.isPrimaryThread()) throw new IllegalStateException("off-thread event");
+        if (rejecting == event.getWorld()) getLogger().severe("NutProbe FAILED save event after staged fault");
         if (unloadProbe != null && unloadProbe.lockTest && event.getWorld().getName().equals("DIM1"))
             getLogger().severe("NutProbe FAILED save event after rejected lock check");
         if (unloading.remove(event.getWorld())) {
@@ -393,6 +475,7 @@ public final class InventoryProbe extends JavaPlugin implements Listener, Runnab
                         if (Boolean.getBoolean("nut.lab.cpuReport")) {
                             compressionCounters("drained");
                             sampleThreads();
+                            if (Boolean.getBoolean("nut.lab.stageFailure")) checkFailedRegion();
                         }
                     }
                     getLogger().info("NutProbe round=" + (++rounds) + " events=" + count + " unique=" + names.size());

@@ -358,6 +358,8 @@ def launch(folder, args):
         flags.append("-Dnut.bulkRegionHeaders=true")
     if args.stage_regions:
         flags.append("-Dnut.stageRegionWrites=true")
+    if args.stage_failure:
+        flags.append("-Dnut.lab.stageFailure=true")
     if args.reserve_tile_tags:
         flags.append("-Dnut.reserveTileTags=true")
     if args.direct_tag_write:
@@ -448,6 +450,15 @@ def launch(folder, args):
     result = log()
     require(proc.returncode == 0 and "Stopping server" in result and "Unloading dimension" in result, output)
     audit = result
+    if args.stage_failure:
+        expected = "Refusing unload after staged Anvil failure in dimension 1100"
+        caught = re.findall(r"NutProbe rejectedStage retained=true other=true [^\n]*stageFailed=(\d+)", sample)
+        require(caught == ["1"] and result.count(expected) == 1
+                and sample.index("NutProbe regions point=drained") < sample.index(expected)
+                < sample.index("NutProbe rejectedStage"), "missing staged failure guard")
+        require(not list(folder.glob("World/**/nut-stage-fault-*.tmp")), "scratch test file left behind")
+        audit = result.replace(expected, "", 1)
+        print("verified post-drain scratch write failure, retained dimension and independent guard")
     if args.unload_scenario == "savefail":
         expected = "Failed to save world DIM1 while unloading it."
         require(result.count(expected) == 1 and "Failed to check session lock for world " in result
@@ -819,6 +830,7 @@ if __name__ == "__main__":
     parser.add_argument("--region-timings", action="store_true", help="time region opens at ready and drain")
     parser.add_argument("--bulk-region-headers", action="store_true", help="read both Anvil header tables together")
     parser.add_argument("--stage-regions", action="store_true", help="stage new sectors before changing Anvil locations")
+    parser.add_argument("--stage-failure", action="store_true", help="inject a short write to a scratch file after drain")
     parser.add_argument("--reserve-tile-tags", action="store_true", help="pre-size exact GT machine NBT maps")
     parser.add_argument("--direct-tag-write", action="store_true", help="iterate plain NBT map entries once")
     parser.add_argument("--compact-index", action="store_true", help="retire empty Thermos buckets and test replacements")
@@ -854,6 +866,9 @@ if __name__ == "__main__":
     require(not args.region_timings or args.cpu_report, "region timings need CPU report")
     require(not args.stage_regions or (args.region_timings and args.bulk_region_headers),
             "staged region test requires --region-timings --bulk-region-headers")
+    require(not args.stage_failure or (args.stage_regions and args.dimensions and not args.cycle_worlds
+            and not args.in_flight and not args.industrial_lines and args.unload_scenario in ("auto", "overlap")
+            and not args.stall_ms), "staged failure needs an independent staged run with personal dimensions")
     require(not args.worker_timings or args.cpu_report and args.workers, "worker timings need CPU report and workers")
     require(not (args.shared_checksums or args.compact_gzip_buffers) or args.shared_list_blocks,
             "shared metadata tests require shared list blocks")
