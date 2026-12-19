@@ -1,5 +1,6 @@
 package net.minecraftforge.cauldron.configuration;
 
+import io.github.crucible.nut.ParallelGzip;
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -12,18 +13,37 @@ public final class WorldSaveBatch implements AutoCloseable {
     private static final Logger LOG = LogManager.getLogger("NutSave");
     private static final boolean TIMINGS = Boolean.parseBoolean(System.getProperty("nut.saveTimings", "true"));
     private static final boolean MERGE = Boolean.parseBoolean(System.getProperty("nut.mergeWorldConfigs", "true"));
+    private static final ThreadLocal<WorldSaveBatch> CURRENT = new ThreadLocal<>();
 
+    private final WorldSaveBatch previous = CURRENT.get();
     private final long started = now();
     private final boolean merge;
     private final IdentityHashMap<ConfigBase, Boolean> seen = new IdentityHashMap<>();
     private final List<ConfigBase> pending = new ArrayList<>(3);
     private int worlds, requests, attempts, slowestDimension;
     private long chunks, events, configs, slowest;
+    private long level, chunkProvider, fml;
     private boolean complete;
 
     public WorldSaveBatch(boolean silent) {
         // Crucible uses a silent pass for periodic saves. Keep verbose shutdown saves inline.
         merge = silent && MERGE;
+        CURRENT.set(this);
+    }
+
+    public static void levelSaved(long start) {
+        WorldSaveBatch batch = CURRENT.get();
+        if (TIMINGS && batch != null) batch.level += now() - start;
+    }
+
+    public static void chunksSaved(long start) {
+        WorldSaveBatch batch = CURRENT.get();
+        if (TIMINGS && batch != null) batch.chunkProvider += now() - start;
+    }
+
+    public static void fmlSaved(long start) {
+        WorldSaveBatch batch = CURRENT.get();
+        if (TIMINGS && batch != null) batch.fml += now() - start;
     }
 
     public static long now() {
@@ -66,6 +86,8 @@ public final class WorldSaveBatch implements AutoCloseable {
 
     @Override
     public void close() {
+        if (previous == null) CURRENT.remove();
+        else CURRENT.set(previous);
         // Also flush earlier worlds when a later chunk save or listener throws.
         long start = now();
         for (ConfigBase base : pending) {
@@ -77,8 +99,10 @@ public final class WorldSaveBatch implements AutoCloseable {
         if (merge) configs += end - start;
         LOG.info(String.format(Locale.ROOT,
                 "[NutSave] merged=%s complete=%s worlds=%d chunksMs=%.3f eventsMs=%.3f configMs=%.3f "
-                + "requests=%d attempts=%d slowestDim=%s slowestMs=%.3f worldPassMs=%.3f",
+                + "requests=%d attempts=%d slowestDim=%s slowestMs=%.3f worldPassMs=%.3f "
+                + "levelMs=%.3f fmlMs=%.3f chunkProviderMs=%.3f otherWorldMs=%.3f %s",
                 merge, complete, worlds, chunks / 1e6, events / 1e6, configs / 1e6, requests, attempts,
-                worlds == 0 ? "-" : Integer.toString(slowestDimension), slowest / 1e6, (end - started) / 1e6));
+                worlds == 0 ? "-" : Integer.toString(slowestDimension), slowest / 1e6, (end - started) / 1e6,
+                level / 1e6, fml / 1e6, chunkProvider / 1e6, (chunks - level - chunkProvider) / 1e6, ParallelGzip.stats()));
     }
 }

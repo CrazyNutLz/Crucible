@@ -666,12 +666,14 @@
              if (chunkposition != null)
              {
                  i = chunkposition.chunkPosX;
-@@ -799,14 +1084,18 @@
+@@ -799,14 +1084,22 @@
                  p_73044_2_.displayProgressMessage("Saving level");
              }
  
 +            timings.worldSaveLevel.startTiming(); //Crucible
++            long nutStart = net.minecraftforge.cauldron.configuration.WorldSaveBatch.now();
              this.saveLevel();
++            net.minecraftforge.cauldron.configuration.WorldSaveBatch.levelSaved(nutStart);
 +            timings.worldSaveLevel.stopTiming(); //Crucible
  
              if (p_73044_2_ != null)
@@ -680,12 +682,14 @@
              }
  
 +            timings.worldSaveChunks.startTiming(); //Crucible
++            nutStart = net.minecraftforge.cauldron.configuration.WorldSaveBatch.now();
              this.chunkProvider.saveChunks(p_73044_1_, p_73044_2_);
++            net.minecraftforge.cauldron.configuration.WorldSaveBatch.chunksSaved(nutStart);
 +            timings.worldSaveChunks.stopTiming(); //Crucible
              MinecraftForge.EVENT_BUS.post(new WorldEvent.Save(this));
              ArrayList arraylist = Lists.newArrayList(this.theChunkProviderServer.func_152380_a());
              Iterator iterator = arraylist.iterator();
-@@ -876,6 +1165,20 @@
+@@ -876,6 +1169,20 @@
  
      public boolean addWeatherEffect(Entity p_72942_1_)
      {
@@ -706,7 +710,7 @@
          if (super.addWeatherEffect(p_72942_1_))
          {
              this.mcServer.getConfigurationManager().sendToAllNear(p_72942_1_.posX, p_72942_1_.posY, p_72942_1_.posZ, 512.0D, this.provider.dimensionId, new S2CPacketSpawnGlobalEntity(p_72942_1_));
-@@ -894,13 +1197,24 @@
+@@ -894,13 +1201,24 @@
  
      public Explosion newExplosion(Entity p_72885_1_, double p_72885_2_, double p_72885_4_, double p_72885_6_, float p_72885_8_, boolean p_72885_9_, boolean p_72885_10_)
      {
@@ -732,7 +736,7 @@
          if (!p_72885_10_)
          {
              explosion.affectedBlockPositions.clear();
-@@ -977,7 +1291,8 @@
+@@ -977,7 +1295,8 @@
      {
          boolean flag = this.isRaining();
          super.updateWeather();
@@ -742,7 +746,7 @@
          if (this.prevRainingStrength != this.rainingStrength)
          {
              this.mcServer.getConfigurationManager().sendPacketToAllPlayersInDimension(new S2BPacketChangeGameState(7, this.rainingStrength), this.provider.dimensionId);
-@@ -987,11 +1302,9 @@
+@@ -987,11 +1306,9 @@
          {
              this.mcServer.getConfigurationManager().sendPacketToAllPlayersInDimension(new S2BPacketChangeGameState(8, this.thunderingStrength), this.provider.dimensionId);
          }
@@ -756,7 +760,7 @@
          if (flag != this.isRaining())
          {
              if (flag)
-@@ -1006,6 +1319,33 @@
+@@ -1006,6 +1323,33 @@
              this.mcServer.getConfigurationManager().sendPacketToAllPlayersInDimension(new S2BPacketChangeGameState(7, this.rainingStrength), this.provider.dimensionId);
              this.mcServer.getConfigurationManager().sendPacketToAllPlayersInDimension(new S2BPacketChangeGameState(8, this.thunderingStrength), this.provider.dimensionId);
          }
@@ -790,7 +794,7 @@
      }
  
      protected int func_152379_p()
-@@ -1069,4 +1409,53 @@
+@@ -1069,4 +1413,53 @@
                  this();
              }
          }

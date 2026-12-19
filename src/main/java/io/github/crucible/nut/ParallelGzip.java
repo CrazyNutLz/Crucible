@@ -1,0 +1,216 @@
+package io.github.crucible.nut;
+
+import java.io.BufferedOutputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.DataOutputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.util.ArrayDeque;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.zip.CRC32;
+import java.util.zip.Deflater;
+import java.util.zip.GZIPOutputStream;
+
+/**
+ * One gzip member, multiple independent raw DEFLATE blocks. Only the producer
+ * touches NBT, CRC and the destination. Workers own sealed byte buffers. They
+ * cannot publish a file, reorder writes or hold up an earlier save in a queue.
+ */
+public final class ParallelGzip extends OutputStream {
+    static final int BLOCK = 128 * 1024;
+    private static final int WORKERS = Math.max(0, Math.min(4, Integer.getInteger("nut.gzipWorkers", 0)));
+    private static final int WINDOW = WORKERS + 1;
+    private static final byte[] HEADER = {31, (byte) 139, 8, 0, 0, 0, 0, 0, 0, (byte) 255};
+    private static final AtomicLong parallelFiles = new AtomicLong();
+    private static final AtomicLong completed = new AtomicLong();
+    private static final AtomicLong fallbacks = new AtomicLong();
+
+    private static final class Pool {
+        static final AtomicInteger ids = new AtomicInteger();
+        static final ThreadPoolExecutor executor = create();
+
+        static ThreadPoolExecutor create() {
+            ThreadPoolExecutor pool = new ThreadPoolExecutor(WORKERS, WORKERS, 30, TimeUnit.SECONDS,
+                    new ArrayBlockingQueue<Runnable>(WORKERS * 2), task -> {
+                        Thread t = new Thread(task, "Nut-Gzip-" + ids.incrementAndGet());
+                        t.setDaemon(true);
+                        t.setPriority(Thread.NORM_PRIORITY - 1);
+                        return t;
+                    });
+            pool.allowCoreThreadTimeOut(true);
+            return pool;
+        }
+    }
+
+    public static boolean enabledFor(OutputStream target) {
+        // Leave packet buffers and mod-defined wrappers alone.
+        return WORKERS > 0 && target.getClass() == FileOutputStream.class;
+    }
+
+    public static String stats() {
+        return "gzipWorkers=" + WORKERS + " gzipFilesTotal=" + parallelFiles.get()
+                + " gzipBlocksTotal=" + completed.get() + " gzipFallbacksTotal=" + fallbacks.get();
+    }
+
+    @FunctionalInterface
+    public interface Encoder {
+        void write(DataOutputStream data) throws IOException;
+    }
+
+    /** Same ownership contract as CompressedStreamTools.writeCompressed. */
+    public static void writeFile(OutputStream target, Encoder encoder) throws IOException {
+        try (OutputStream out = target) {
+            if (WORKERS == 0) {
+                try (DataOutputStream data = new DataOutputStream(new BufferedOutputStream(new GZIPOutputStream(out)))) {
+                    encoder.write(data);
+                }
+                return;
+            }
+            ParallelGzip gzip = new ParallelGzip(out);
+            try {
+                DataOutputStream data = new DataOutputStream(new BufferedOutputStream(gzip));
+                encoder.write(data);
+                data.flush();
+                gzip.finish();
+            } finally {
+                if (gzip.pending != null) {
+                    for (Part part : gzip.pending) part.cancel();
+                }
+            }
+        }
+    }
+
+    private static final class Block extends ByteArrayOutputStream {
+        Block(int initialSize) { super(initialSize); }
+
+        void checksum(CRC32 crc) { crc.update(buf, 0, count); }
+
+        byte[] deflate(boolean last) throws IOException {
+            Deflater zip = new Deflater(Deflater.DEFAULT_COMPRESSION, true);
+            try {
+                zip.setInput(buf, 0, count);
+                if (last) zip.finish();
+                ByteArrayOutputStream result = new ByteArrayOutputStream(16384);
+                byte[] temp = new byte[16384];
+                for (;;) {
+                    // A non-final SYNC_FLUSH drains all output and ends on a byte
+                    // boundary. A fresh deflater cannot reference earlier blocks.
+                    int n = last ? zip.deflate(temp) : zip.deflate(temp, 0, temp.length, Deflater.SYNC_FLUSH);
+                    result.write(temp, 0, n);
+                    if (last ? zip.finished() : zip.needsInput() && n < temp.length) break;
+                    if (n == 0) throw new IOException("Deflater made no progress");
+                }
+                if (zip.getBytesRead() != count) throw new IOException("Unconsumed DEFLATE input");
+                return result.toByteArray();
+            } finally {
+                zip.end();
+            }
+        }
+    }
+
+    private static final class Part {
+        final Block block;
+        Future<byte[]> future;
+
+        Part(Block block) {
+            this.block = block;
+            try {
+                future = Pool.executor.submit(() -> block.deflate(false));
+            } catch (RejectedExecutionException full) {
+                // The caller compresses this block in order. Never grow the queue.
+            }
+        }
+
+        void cancel() {
+            if (future != null) future.cancel(false);
+        }
+
+        byte[] bytes() throws IOException {
+            if (future != null) {
+                try {
+                    byte[] bytes = future.get(2, TimeUnit.SECONDS);
+                    completed.incrementAndGet();
+                    return bytes;
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                } catch (TimeoutException | ExecutionException failed) {
+                    if (failed.getCause() instanceof Error) throw (Error) failed.getCause();
+                }
+                cancel();
+            }
+            fallbacks.incrementAndGet();
+            return block.deflate(false);
+        }
+    }
+
+    private final OutputStream target;
+    private Block current = new Block(8192);
+    private ArrayDeque<Part> pending;
+    private CRC32 crc;
+    private long size;
+
+    private ParallelGzip(OutputStream target) {
+        this.target = target;
+    }
+
+    @Override public void write(int b) throws IOException {
+        if (current.size() == BLOCK) dispatch();
+        current.write(b);
+    }
+
+    @Override public void write(byte[] input, int off, int len) throws IOException {
+        if (off < 0 || len < 0 || off > input.length - len) throw new IndexOutOfBoundsException();
+        while (len > 0) {
+            if (current.size() == BLOCK) dispatch();
+            int n = Math.min(BLOCK - current.size(), len);
+            current.write(input, off, n);
+            off += n;
+            len -= n;
+        }
+    }
+
+    private void dispatch() throws IOException {
+        if (pending == null) {
+            pending = new ArrayDeque<>(WINDOW);
+            crc = new CRC32();
+            target.write(HEADER);
+        }
+        if (pending.size() >= WINDOW) target.write(pending.removeFirst().bytes());
+        current.checksum(crc);
+        size += current.size();
+        pending.addLast(new Part(current));
+        current = new Block(BLOCK);
+    }
+
+    private void finish() throws IOException {
+        if (pending == null) {
+            try (GZIPOutputStream small = new GZIPOutputStream(target, 8192)) {
+                current.writeTo(small);
+            }
+            return;
+        }
+        current.checksum(crc);
+        size += current.size();
+        // Keep the producer busy with the tail while earlier blocks run in parallel.
+        byte[] last = current.deflate(true);
+        while (!pending.isEmpty()) target.write(pending.removeFirst().bytes());
+        target.write(last);
+        byte[] trailer = new byte[8];
+        long crc32 = crc.getValue();
+        for (int i = 0; i < 4; i++) {
+            trailer[i] = (byte) (crc32 >>> (8 * i));
+            trailer[i + 4] = (byte) (size >>> (8 * i));
+        }
+        target.write(trailer);
+        parallelFiles.incrementAndGet();
+    }
+}

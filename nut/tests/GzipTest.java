@@ -1,0 +1,152 @@
+package io.github.crucible.nut;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.nio.file.Files;
+import java.util.Arrays;
+import java.util.Random;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.zip.GZIPInputStream;
+import java.util.zip.Inflater;
+
+public final class GzipTest {
+    static int block = ParallelGzip.BLOCK;
+
+    static byte[] encode(byte[] bytes, boolean split) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        Thread owner = Thread.currentThread();
+        ParallelGzip.writeFile(out, data -> {
+            if (Thread.currentThread() != owner) throw new AssertionError("Encoder changed thread");
+            if (!split) {
+                data.write(bytes);
+                return;
+            }
+            Random random = new Random(bytes.length);
+            for (int p = 0; p < bytes.length;) {
+                data.write(bytes[p++]);
+                int n = Math.min(random.nextInt(24000), bytes.length - p);
+                data.write(bytes, p, n);
+                p += n;
+            }
+        });
+        return out.toByteArray();
+    }
+
+    static void verify(byte[] source, byte[] packed) throws Exception {
+        // Check for one valid raw stream followed by exactly one CRC/ISIZE.
+        Inflater raw = new Inflater(true);
+        try {
+            raw.setInput(packed, 10, packed.length - 10);
+            byte[] buf = new byte[8191];
+            while (!raw.finished()) {
+                int n = raw.inflate(buf);
+                if (!raw.finished() && n == 0) throw new AssertionError("stalled inflater");
+            }
+            if (raw.getBytesWritten() != source.length || raw.getRemaining() != 8) throw new AssertionError("member");
+        } finally {
+            raw.end();
+        }
+        ByteArrayOutputStream restored = new ByteArrayOutputStream();
+        try (GZIPInputStream in = new GZIPInputStream(new ByteArrayInputStream(packed))) {
+            byte[] buf = new byte[16384];
+            for (int n; (n = in.read(buf)) >= 0;) restored.write(buf, 0, n);
+        }
+        if (!Arrays.equals(source, restored.toByteArray())) throw new AssertionError("mismatch");
+    }
+
+    static void contention() throws Exception {
+        int clients = 8;
+        AtomicReference<Throwable> error = new AtomicReference<>();
+        CountDownLatch start = new CountDownLatch(1);
+        Thread[] threads = new Thread[clients];
+        for (int i = 0; i < clients; i++) {
+            Random random = new Random(322 + i);
+            threads[i] = new Thread(() -> {
+                try {
+                    start.await();
+                    for (int j = 0; j < 5; j++) {
+                        byte[] bytes = new byte[block * 7 + random.nextInt(block)];
+                        random.nextBytes(bytes);
+                        verify(bytes, encode(bytes, true));
+                    }
+                } catch (Throwable t) {
+                    error.compareAndSet(null, t);
+                }
+            });
+            threads[i].start();
+        }
+        start.countDown();
+        for (Thread t : threads) t.join();
+        if (error.get() != null) throw new AssertionError(error.get());
+    }
+
+    static void failures() throws Exception {
+        final Thread owner = Thread.currentThread();
+        class BadDisk extends OutputStream {
+            int count;
+            boolean closed;
+            public void write(int b) throws IOException {
+                if (Thread.currentThread() != owner) throw new AssertionError("write thread");
+                if (++count == 31) throw new IOException("disk full");
+            }
+            public void close() { closed = true; }
+        }
+        byte[] source = new byte[block * 7];
+        BadDisk bad = new BadDisk();
+        try {
+            ParallelGzip.writeFile(bad, data -> data.write(source));
+            throw new AssertionError("lost write failure");
+        } catch (IOException expected) {
+            if (!bad.closed || !"disk full".equals(expected.getMessage())) throw expected;
+        }
+        try {
+            ParallelGzip.writeFile(new ByteArrayOutputStream(), data -> {
+                data.write(source);
+                throw new IOException("encoder failed");
+            });
+            throw new AssertionError("lost encoder failure");
+        } catch (IOException expected) {
+            if (!"encoder failed".equals(expected.getMessage())) throw expected;
+        }
+        Thread.currentThread().interrupt();
+        byte[] packed = encode(source, false);
+        if (!Thread.interrupted()) throw new AssertionError("interrupt status lost");
+        verify(source, packed);
+    }
+
+    public static void main(String[] args) throws Exception {
+        if (ParallelGzip.enabledFor(new ByteArrayOutputStream())) throw new AssertionError("memory stream");
+        File f = File.createTempFile("nut-gzip", ".dat");
+        try {
+            try (FileOutputStream stream = new FileOutputStream(f)) {
+                if (ParallelGzip.enabledFor(stream) != (Integer.getInteger("nut.gzipWorkers", 0) > 0))
+                    throw new AssertionError("file switch");
+            }
+        } finally {
+            Files.delete(f.toPath());
+        }
+        Random r = new Random(162783);
+        int tests = 0;
+        for (int size : new int[]{0, 1, 8191, 8192, 8193, block-1, block, block+1, 2*block, 3*block+1, 41*block-1}) {
+            byte[] bytes = new byte[size];
+            for (int kind = 0; kind < 3; kind++) {
+                if (kind == 1) r.nextBytes(bytes);
+                if (kind == 2) for (int i = 0; i < size; i += 3) bytes[i] = 0;
+                verify(bytes, encode(bytes, false));
+                verify(bytes, encode(bytes, true));
+                tests += 2;
+            }
+        }
+        failures();
+        contention();
+        String stats = ParallelGzip.stats();
+        if (Integer.getInteger("nut.gzipWorkers", 0) > 0 && (stats.contains("gzipBlocksTotal=0 ")
+                || stats.endsWith("gzipFallbacksTotal=0"))) throw new AssertionError("missing coverage " + stats);
+        System.out.println("PASS: " + tests + " cases, failures, interrupt, 40 concurrent round trips. " + stats);
+    }
+}

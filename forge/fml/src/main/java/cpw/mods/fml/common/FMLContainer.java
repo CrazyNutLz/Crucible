@@ -92,6 +92,7 @@ public class FMLContainer extends DummyModContainer implements WorldAccessContai
     @Override
     public NBTTagCompound getDataForWriting(SaveHandler handler, WorldInfo info)
     {
+        long start = net.minecraftforge.cauldron.configuration.WorldSaveBatch.now();
         NBTTagCompound fmlData = new NBTTagCompound();
         NBTTagList list = new NBTTagList();
         for (ModContainer mc : Loader.instance().getActiveModList())
@@ -153,6 +154,7 @@ public class FMLContainer extends DummyModContainer implements WorldAccessContai
             itemSubstitutionsList.appendTag(tag);
         }
         fmlData.setTag("ItemSubstitutions", itemSubstitutionsList);
+        net.minecraftforge.cauldron.configuration.WorldSaveBatch.fmlSaved(start);
         return fmlData;
     }
 
