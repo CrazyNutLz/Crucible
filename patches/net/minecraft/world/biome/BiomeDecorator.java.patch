@@ -103,17 +103,17 @@
          this.generateOres();
          int i;
 @@ -158,9 +204,39 @@
-             i1 = this.field_76815_a.func_72976_f(k, l);
-             WorldGenAbstractTree worldgenabstracttree = p_150513_1_.func_150567_a(this.field_76813_b);
--            worldgenabstracttree.func_76487_a(1.0D, 1.0D, 1.0D);
+             i1 = this.currentWorld.getHeightValue(k, l);
+             WorldGenAbstractTree worldgenabstracttree = p_150513_1_.func_150567_a(this.randomGenerator);
+-            worldgenabstracttree.setScale(1.0D, 1.0D, 1.0D);
 -
--            if (worldgenabstracttree.func_76484_a(this.field_76815_a, this.field_76813_b, k, i1, l))
+-            if (worldgenabstracttree.generate(this.currentWorld, this.randomGenerator, k, i1, l))
 +            // A nested chunk can select the exact same stateful generator while
 +            // generating leaves. Its return hook clears the outer world reference.
 +            WorldGenAbstractTree outer = nutActiveMagicTree;
 +            if (worldgenabstracttree == outer && outer != null)
              {
--                worldgenabstracttree.func_150524_b(this.field_76815_a, this.field_76813_b, k, i1, l);
+-                worldgenabstracttree.func_150524_b(this.currentWorld, this.randomGenerator, k, i1, l);
 +                try
 +                {
 +                    // BiomeGenMagicalForest constructs this generator with notify=false.
@@ -135,10 +135,10 @@
 +            }
 +            try
 +            {
-+                worldgenabstracttree.func_76487_a(1.0D, 1.0D, 1.0D);
-+                if (worldgenabstracttree.func_76484_a(this.field_76815_a, this.field_76813_b, k, i1, l))
++                worldgenabstracttree.setScale(1.0D, 1.0D, 1.0D);
++                if (worldgenabstracttree.generate(this.currentWorld, this.randomGenerator, k, i1, l))
 +                {
-+                    worldgenabstracttree.func_150524_b(this.field_76815_a, this.field_76813_b, k, i1, l);
++                    worldgenabstracttree.func_150524_b(this.currentWorld, this.randomGenerator, k, i1, l);
 +                }
 +            }
 +            finally
