@@ -60,7 +60,7 @@ class NBT:
         return root
 
 
-def chunks(path):
+def chunks(path, decoder=NBT):
     match = re.fullmatch(r"r\.(-?\d+)\.(-?\d+)\.mca", path.name)
     if not match:
         raise ValueError(path)
@@ -85,7 +85,7 @@ def chunks(path):
         raw = d.decompress(buf[start + 5:start + 4 + size], 32 * 1024 * 1024)
         if not d.eof or d.unused_data or d.unconsumed_tail:
             raise ValueError(f"Bad compressed chunk {path} index {i}")
-        tag = NBT(raw).root()[b"Level"]
+        tag = decoder(raw).root()[b"Level"]
         x, z = rx * 32 + i % 32, rz * 32 + i // 32
         if (tag[b"xPos"], tag[b"zPos"]) != (x, z):
             raise ValueError(f"Misplaced chunk {path} index {i}")
