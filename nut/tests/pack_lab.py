@@ -273,6 +273,16 @@ def launch(folder, args):
                       "-Dnut.profileGT=true"])
     if args.pack_lists:
         flags.append("-Dnut.packSaveLists=true")
+    if args.shared_list_blocks:
+        flags.append("-Dnut.sharedListBlocks=true")
+    if args.reuse_deflaters:
+        flags.append("-Dnut.reuseDeflaters=true")
+    if args.compact_index:
+        flags.append("-Dnut.compactChunkIndex=true")
+    if args.fast_intervals:
+        flags.append("-Dnut.fastIntervals=true")
+    if args.single_ticket:
+        flags.append("-Dnut.singleTicketLookup=true")
     if args.direct_registry:
         flags.append("-Dnut.directRegistryCheck=true")
     if args.cpu_report:
@@ -295,7 +305,7 @@ def launch(folder, args):
         # Keep settings local and exclude the absolute lab root. Permit a
         # comparison only when the base, process and other flags agree.
         mods_key = json.dumps(sorted((p.as_posix(), h) for p, h in before.items())).encode()
-        record = {"jar": jar_hash, "mods": hashlib.sha256(mods_key).hexdigest(),
+        record = {"jar": jar_hash, "mods": hashlib.sha256(mods_key).hexdigest(), "metrics": 2,
                   "base": args.base.name if args.base else None, "priority": priority,
                   "jvm": cmd[1:6], "flags": flags[1:]}
         (folder / "writer-run.json").write_text(json.dumps(record, indent=2), encoding="utf8")
@@ -380,6 +390,14 @@ def launch(folder, args):
         print("first observed idle after last save event (round, status, tick samples, ms)", waits)
     if args.cpu_report:
         totals = dict(re.findall(r"NutProbe cpu thread=([\w-]+) ms=([\d.]+)", sample))
+        usage = [dict(re.findall(r"(\w+)=([\w-]+)", line)) for line in sample.splitlines()
+                 if "NutProbe resources point=" in line]
+        for thread in ("Server_thread", "File_IO_Thread"):
+            a, b = [m for m in usage if m["thread"] == thread]
+            require(a["point"] == "ready" and b["point"] == "drained" and a["tid"] == b["tid"]
+                    and all(int(b[k]) >= int(a[k]) >= 0 for k in ("bytes", "cpuNs")), (a, b))
+            print("interval", thread, "allocated MiB", round((int(b["bytes"]) - int(a["bytes"])) / 1048576, 2),
+                  "CPU ms", (int(b["cpuNs"]) - int(a["cpuNs"])) / 1e6)
         require("File_IO_Thread" in totals and "Server_thread" in totals, "isolated CPU counters unavailable")
         workers = [float(t) for name, t in totals.items() if name.startswith("Nut-Gzip-")]
         require(len(workers) <= args.workers, "unexpected worker count")
@@ -392,6 +410,12 @@ def launch(folder, args):
         require(all(count >= 0 for count in delta.values()), "compressor counter reversed")
         completed = delta["gzipBlocksTotal"] + delta["zlibBlocksTotal"]
         require((completed > 0) == bool(args.workers), "no matching completed worker tasks in measured interval")
+        if args.shared_list_blocks:
+            jobs, writes = (int(counters[1][k]) - int(counters[0][k]) for k in
+                            ("gzipSharedJobsTotal", "gzipSharedWritesTotal"))
+            need_writes = 3 * args.rounds * (args.dimensions - 1)
+            require(jobs >= 3 * args.rounds and writes >= max(need_writes, 1), ("shared work", jobs, writes))
+            print("verified shared jobs, writes and reuses", jobs, writes, writes - jobs)
         print("worker blocks between ready and final drain", delta)
         if args.workers and not any(t > 0 for t in workers):
             print("live worker CPU time unavailable or below clock resolution")
@@ -611,6 +635,11 @@ if __name__ == "__main__":
     parser.add_argument("--pack-items", action="store_true")
     parser.add_argument("--profile-stride", type=int, default=0, help="sample one tile per power-of-two group")
     parser.add_argument("--pack-lists", action="store_true", help="check packed mod and fluid list wire bytes")
+    parser.add_argument("--shared-list-blocks", action="store_true", help="precompress sealed lists as shared DEFLATE blocks")
+    parser.add_argument("--reuse-deflaters", action="store_true", help="reuse bounded private compression workspaces")
+    parser.add_argument("--compact-index", action="store_true", help="retire empty Thermos buckets and test replacements")
+    parser.add_argument("--fast-intervals", action="store_true", help="avoid division by one without skipping clock reads")
+    parser.add_argument("--single-ticket", action="store_true", help="one weak-map lookup per persistent ticket query")
     parser.add_argument("--direct-registry", action="store_true", help="verify vanilla slot order, still check names and IDs")
     parser.add_argument("--join-forge-unloads", action="store_true", help="join a later Forge request to an existing wait")
     parser.add_argument("--duplicate-forge", action="store_true", help="also request the waiting dimension through Forge")
@@ -627,6 +656,9 @@ if __name__ == "__main__":
             and not (args.profile_stride & (args.profile_stride - 1)) and 100 <= args.period <= 12000),
             "invalid profile interval or stride")
     require(not args.direct_registry or args.pack_items, "direct check requires packed ItemData")
+    require(not args.reuse_deflaters or args.workers, "compression pool requires workers")
+    require(not args.shared_list_blocks or (args.workers and args.pack_lists and args.pack_items and args.cpu_report),
+            "shared blocks require both packed list paths, workers and CPU telemetry")
     require(not args.pack_unload_items or args.pack_items and args.unload_delay_ticks, "enable pack-items and unload scheduling")
     require(not args.join_forge_unloads or args.unload_delay_ticks, "Forge joining needs an existing delay")
     require(not args.duplicate_forge or (args.join_forge_unloads

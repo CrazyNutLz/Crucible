@@ -8,13 +8,16 @@ import statistics
 from compare_lab import read as tick_windows
 
 
-def sample(folder, skip):
+def sample(folder, skip, compression=False):
     identity, timing = tick_windows(folder, skip)
     record = json.loads((folder / "writer-run.json").read_text("utf8"))
     settings = record["flags"]
     workers, = [int(s.split("=")[1]) for s in settings if s.startswith("-Dnut.gzipWorkers=")]
     parallel = "-Dnut.parallelChunks=true" in settings
-    record["flags"] = [s for s in settings if not s.startswith(("-Dnut.gzipWorkers=", "-Dnut.parallelChunks="))]
+    if compression:
+        record["flags"] = [s for s in settings if not s.startswith(("-Dnut.sharedListBlocks=", "-Dnut.reuseDeflaters="))]
+    else:
+        record["flags"] = [s for s in settings if not s.startswith(("-Dnut.gzipWorkers=", "-Dnut.parallelChunks="))]
     if not record["base"] or "-Dnut.lab.cpuReport=true" not in settings:
         raise ValueError(f"{folder} needs a common seed and CPU report")
     text = (folder / "console.txt").read_text("utf8", errors="replace").split("CONSOLE: Forcing save")[0]
@@ -40,20 +43,36 @@ def sample(folder, skip):
            f"{len(observed)}/{total} {median:>11} {float(drain):9.1f} "
            f"{delta('gzipBlocksTotal'):6} {delta('zlibBlocksTotal'):6} "
            f"{delta('gzipFallbacksTotal') + delta('zlibFallbacksTotal'):4}")
+    if compression:
+        shared = "-Dnut.sharedListBlocks=true" in settings
+        pool = "-Dnut.reuseDeflaters=true" in settings
+        row += f"  {int(shared)}/{int(pool)} {delta('gzipSharedJobsTotal'):5} {delta('gzipSharedWritesTotal'):6}"
+        usage = [dict(re.findall(r"(\w+)=([\w-]+)", line)) for line in text.splitlines()
+                 if "NutProbe resources point=" in line]
+        for thread in ("Server_thread", "File_IO_Thread"):
+            a, b = [m for m in usage if m["thread"] == thread]
+            mb = (int(b["bytes"]) - int(a["bytes"])) / 1048576
+            cpu = (int(b["cpuNs"]) - int(a["cpuNs"])) / 1e6
+            row += f" {mb:8.1f} {cpu:8.1f}"
+        gc = re.findall(r"NutProbe gc point=\w+ collections=(\d+) millis=(\d+)", text)
+        row += f" {int(gc[1][0]) - int(gc[0][0]):3} {int(gc[1][1]) - int(gc[0][1]):5}"
     return (identity, record), row
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("labs", nargs="+", type=Path)
+    parser.add_argument("--compression", action="store_true", help="vary only shared metadata blocks and codec reuse")
     parser.add_argument("--skip", type=int, default=2, help="windows to exclude from timing, including the unload")
     args = parser.parse_args()
     if args.skip < 0:
         parser.error("--skip must be non-negative")
-    samples = [sample(p, args.skip) for p in args.labs]
+    samples = [sample(p, args.skip, args.compression) for p in args.labs]
     if any(key != samples[0][0] for key, row in samples):
         parser.error("Mismatched build, base, recipe, settings, tick windows or active worlds")
     print("Medians in ms except peak tick, idle count and final explicit drain. Worker counters include all rounds.")
     print("lab                n chunks       save   median      p95      p99     peak idle observed_ms   drainMs   gzip   zlib fallbacks")
+    if args.compression:
+        print("Extra columns: shared/pool, shared jobs, writes, main MiB/CPU ms, writer MiB/CPU ms, GC count/time ms")
     for _, row in samples:
         print(row)

@@ -184,6 +184,27 @@ public final class InventoryProbe extends JavaPlugin implements Listener, Runnab
         Object stats = Class.forName("io.github.crucible.nut.ParallelGzip", true,
                 Bukkit.getServer().getClass().getClassLoader()).getMethod("stats").invoke(null);
         getLogger().info("NutProbe compression point=" + point + " " + stats);
+        ThreadMXBean bean = ManagementFactory.getThreadMXBean();
+        if (bean instanceof com.sun.management.ThreadMXBean) {
+            com.sun.management.ThreadMXBean mem = (com.sun.management.ThreadMXBean) bean;
+            if (mem.isThreadAllocatedMemorySupported() && mem.isThreadAllocatedMemoryEnabled()) {
+                for (ThreadInfo thread : bean.getThreadInfo(bean.getAllThreadIds(), 0)) {
+                    if (thread == null) continue;
+                    String name = thread.getThreadName();
+                    if (!name.equals("File IO Thread") && !name.equals("Server thread")) continue;
+                    long id = thread.getThreadId();
+                    getLogger().info("NutProbe resources point=" + point + " thread=" + name.replace(' ', '_')
+                            + " tid=" + id + " bytes=" + mem.getThreadAllocatedBytes(id)
+                            + " cpuNs=" + bean.getThreadCpuTime(id));
+                }
+            }
+        }
+        long collections = 0, millis = 0;
+        for (java.lang.management.GarbageCollectorMXBean gc : ManagementFactory.getGarbageCollectorMXBeans()) {
+            collections += Math.max(0, gc.getCollectionCount());
+            millis += Math.max(0, gc.getCollectionTime());
+        }
+        getLogger().info("NutProbe gc point=" + point + " collections=" + collections + " millis=" + millis);
     }
 
     // Controlled reproduction of the synchronous flush used by CraftServer
