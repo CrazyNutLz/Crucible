@@ -11,7 +11,7 @@ from compare_lab import read as tick_windows
 SWITCHES = ("bulkRegionHeaders", "reuseChunkBytes", "carryRegistry", "directRegistryCheck", "packSaveLists",
             "reuseDeflaters", "compactChunkIndex", "singleTicketLookup", "fastIntervals", "reserveTileTags",
             "directTagWrite", "sharedListBlocks", "packUnloadLists", "sharedChecksums", "compactGzipBuffers",
-            "streamSaveLists", "stageRegionWrites", "compareEmptyTickets")
+            "streamSaveLists", "stageRegionWrites", "compareEmptyTickets", "coalesceGzipWrites")
 
 
 def switch(settings, key):

@@ -45,6 +45,10 @@ with tempfile.TemporaryDirectory() as temp:
                                                         "-Dnut.compactGzipBuffers=" + mode])
         run_test("io.github.crucible.nut.ChunkDeflaterTest",
                  flags=[*extra, "-Dnut.parallelChunks=true", "-Dnut.reuseChunkBytes=true"])
+    for n in (1, 2, 4):
+        run_test("io.github.crucible.nut.CoalescedGzipTest", flags=["-Dnut.gzipWorkers=" + str(n),
+                 "-Dnut.coalesceGzipWrites=true", "-Dnut.sharedListBlocks=true", "-Dnut.sharedChecksums=true",
+                 "-Dnut.compactGzipBuffers=true", "-Dnut.reuseDeflaters=true"])
     dev = root / "eclipse/cauldron/build/libs/cauldron.jar"
     dev_cp = os.pathsep.join(map(str, [dev.resolve(strict=True), temp] + deps[1:] + sorted(libs.rglob("koloboke*.jar"))))
     listener_cp = dev_cp + os.pathsep + str(next(libs.rglob("asm-all-5.0.3.jar")))

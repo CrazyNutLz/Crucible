@@ -19,6 +19,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.zip.Adler32;
 import java.util.zip.CRC32;
 import java.util.zip.Deflater;
@@ -51,6 +52,13 @@ public final class ParallelGzip extends OutputStream {
     private static final AtomicLong sharedWrites = new AtomicLong();
     private static final AtomicLong sharedJobs = new AtomicLong();
     private static final AtomicLong sharedCrcBytes = new AtomicLong();
+    // At most one private gather buffer in the entire process. Concurrent
+    // writers never wait for it and continue using the original writes.
+    private static final AtomicReference<byte[]> GATHER = WORKERS > 0 && Boolean.getBoolean("nut.coalesceGzipWrites")
+            ? new AtomicReference<>(new byte[256 * 1024]) : null;
+    private static final AtomicLong gatheredFiles = new AtomicLong();
+    private static final AtomicLong avoidedWrites = new AtomicLong();
+    private static final AtomicLong busyFiles = new AtomicLong();
 
     private static final class Pool {
         static final AtomicInteger ids = new AtomicInteger();
@@ -82,6 +90,8 @@ public final class ParallelGzip extends OutputStream {
                 + " gzipSharedWritesTotal=" + sharedWrites.get() + " " + ChunkDeflater.stats()
                 + " zlibBlocksTotal=" + regionBlocks.get() + " zlibFallbacksTotal=" + regionFallbacks.get()
                 + (CHECKSUMS ? " gzipCrcBytesTotal=" + sharedCrcBytes.get() : "")
+                + (GATHER == null ? "" : " gzipGatherFilesTotal=" + gatheredFiles.get()
+                        + " gzipAvoidedWritesTotal=" + avoidedWrites.get() + " gzipGatherBusyTotal=" + busyFiles.get())
                 + " gzipFallbacksTotal=" + fallbacks.get() + (ACTIVITY == null ? "" : ACTIVITY.stats());
     }
 
@@ -106,6 +116,8 @@ public final class ParallelGzip extends OutputStream {
                 data.flush();
                 gzip.finish();
             } finally {
+                // Never flush an unfinished gzip member on an exceptional path.
+                gzip.releaseGather();
                 gzip.cancelPending();
             }
         }
@@ -357,6 +369,9 @@ public final class ParallelGzip extends OutputStream {
     }
 
     private final OutputStream target;
+    private final boolean direct;
+    private byte[] gather;
+    private int buffered, pieces, writes;
     private Block current;
     private ArrayDeque<Part> pending;
     private CRC32 checksum;
@@ -365,6 +380,7 @@ public final class ParallelGzip extends OutputStream {
 
     private ParallelGzip(OutputStream target) {
         this.target = target;
+        direct = target.getClass() == FileOutputStream.class || target.getClass() == ByteArrayOutputStream.class;
         current = new Block(SMALL ? 128 : 8192);
     }
 
@@ -389,13 +405,51 @@ public final class ParallelGzip extends OutputStream {
         current = new Block(BLOCK);
     }
 
+    private void output(byte[] bytes) throws IOException {
+        if (gather == null) {
+            // The public encoder can also be used with a custom output in a
+            // plugin. Do not expose HEADER or reusable compressed list bytes.
+            target.write(direct ? bytes : bytes.clone());
+            return;
+        }
+        ++pieces;
+        if (bytes.length > gather.length - buffered) drainGather();
+        if (bytes.length >= gather.length) {
+            target.write(bytes);
+            ++writes;
+        } else {
+            System.arraycopy(bytes, 0, gather, buffered, bytes.length);
+            buffered += bytes.length;
+        }
+    }
+
+    private void drainGather() throws IOException {
+        if (buffered == 0) return;
+        target.write(gather, 0, buffered);
+        buffered = 0;
+        ++writes;
+    }
+
+    private void releaseGather() {
+        if (gather != null) {
+            byte[] leased = gather;
+            gather = null;
+            GATHER.set(leased);
+        }
+    }
+
     private void enqueue(Part part) throws IOException {
         if (pending == null) {
             pending = new ArrayDeque<>(WINDOW);
             checksum = new CRC32();
-            target.write(HEADER);
+            // Exact file streams only. No mod-provided target can retain this array.
+            if (GATHER != null && target.getClass() == FileOutputStream.class) {
+                gather = GATHER.getAndSet(null);
+                if (gather == null) busyFiles.incrementAndGet();
+            }
+            output(HEADER);
         }
-        if (pending.size() >= WINDOW) target.write(pending.removeFirst().bytes(false));
+        if (pending.size() >= WINDOW) output(pending.removeFirst().bytes(false));
         long ready = part.prepared == null ? -1 : part.prepared.ready();
         if (ready < 0) {
             checksum.update(part.buf, part.offset, part.length);
@@ -422,8 +476,8 @@ public final class ParallelGzip extends OutputStream {
         size += current.size();
         // Keep the producer busy with the tail while earlier blocks run in parallel.
         byte[] last = current.finish(checksum);
-        while (!pending.isEmpty()) target.write(pending.removeFirst().bytes(false));
-        target.write(last);
+        while (!pending.isEmpty()) output(pending.removeFirst().bytes(false));
+        output(last);
         byte[] trailer = new byte[8];
         long crc32 = checksum.getValue();
         if (foldedAt != 0) crc32 ^= SharedChecksum.shift(folded, size - foldedAt) & 0xffffffffL;
@@ -431,7 +485,12 @@ public final class ParallelGzip extends OutputStream {
             trailer[i] = (byte) (crc32 >>> (8 * i));
             trailer[i + 4] = (byte) (size >>> (8 * i));
         }
-        target.write(trailer);
+        output(trailer);
+        if (gather != null) {
+            drainGather();
+            gatheredFiles.incrementAndGet();
+            avoidedWrites.addAndGet(pieces - writes);
+        }
         parallelFiles.incrementAndGet();
     }
 }

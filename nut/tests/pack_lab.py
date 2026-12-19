@@ -347,6 +347,8 @@ def launch(folder, args):
         flags.append("-Dnut.workerTimings=true")
     if args.compact_gzip_buffers:
         flags.append("-Dnut.compactGzipBuffers=true")
+    if args.coalesce_gzip_writes:
+        flags.append("-Dnut.coalesceGzipWrites=true")
     if args.shared_checksums:
         flags.append("-Dnut.sharedChecksums=true")
     if args.reuse_chunk_bytes:
@@ -551,6 +553,15 @@ def launch(folder, args):
         require((completed > 0) == bool(args.workers), "no matching completed worker tasks in measured interval")
         if args.shared_list_blocks:
             check_shared_activity(sample, args, counters)
+        if args.coalesce_gzip_writes:
+            fields = ("gzipGatherFilesTotal", "gzipGatherBusyTotal", "gzipAvoidedWritesTotal", "gzipFilesTotal")
+            merged = {k: int(counters[1][k]) - int(counters[0][k]) for k in fields}
+            require(min(merged.values()) >= 0 and merged["gzipGatherFilesTotal"] > 0
+                    and merged["gzipGatherFilesTotal"] + merged["gzipGatherBusyTotal"] <= merged["gzipFilesTotal"]
+                    and merged["gzipAvoidedWritesTotal"] > merged["gzipGatherFilesTotal"], merged)
+            print("verified gathered file writes", merged)
+        else:
+            require("gzipGatherFilesTotal" not in counters[1], "unexpected gathered writes")
         if args.shared_checksums:
             combined = int(counters[1]["gzipCrcBytesTotal"]) - int(counters[0]["gzipCrcBytesTotal"])
             require(combined > 0, "no prepared checksum was used")
@@ -841,6 +852,7 @@ if __name__ == "__main__":
     parser.add_argument("--pack-unload-lists", action="store_true", help="reuse matched group lists during empty-world saves")
     parser.add_argument("--shared-list-blocks", action="store_true", help="precompress sealed lists as shared DEFLATE blocks")
     parser.add_argument("--worker-timings", action="store_true", help="observe compression interval overlap and waits")
+    parser.add_argument("--coalesce-gzip-writes", action="store_true", help="combine completed gzip fragments for file output")
     parser.add_argument("--compact-gzip-buffers", action="store_true", help="smaller private list gap buffers")
     parser.add_argument("--shared-checksums", action="store_true", help="combine CRC of immutable shared payloads")
     parser.add_argument("--reuse-chunk-bytes", action="store_true", help="reuse fully joined Anvil snapshots")
@@ -893,6 +905,7 @@ if __name__ == "__main__":
     require(not args.worker_timings or args.cpu_report and args.workers, "worker timings need CPU report and workers")
     require(not (args.shared_checksums or args.compact_gzip_buffers) or args.shared_list_blocks,
             "shared metadata tests require shared list blocks")
+    require(not args.coalesce_gzip_writes or (args.workers and args.cpu_report), "file gather needs workers and telemetry")
     require(not args.reuse_chunk_bytes or (args.parallel_chunks and args.cpu_report),
             "Anvil snapshot reuse needs chunk compression and CPU counters")
     require(not args.reuse_deflaters or args.workers, "compression pool requires workers")
