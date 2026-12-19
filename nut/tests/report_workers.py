@@ -1,5 +1,6 @@
 """Report nonblocking queue observations from matched --watch-io --cpu-report pack labs."""
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -24,9 +25,46 @@ def switch(settings, key):
     return values[0] == "true"
 
 
+def activity(start, end, workers):
+    """Intersected raw DEFLATE intervals, measured from ready until final drain."""
+    keys = ("compressionJobs", "compressionBytes", "queuedNs", "workerNs", "producerNs",
+            "busyNs", "jointNs", "multiNs", "overlapNs", "compressionWaits", "waitNs")
+    if (start["point"], end["point"]) != ("ready", "drained") or any(
+            int(c["gzipWorkers"]) != workers for c in (start, end)):
+        raise ValueError("Unmatched compression snapshots")
+    elapsed = {key: int(end[key]) - int(start[key]) for key in keys}
+    peak = int(end["compressionPeak"])  # High-water mark since JVM startup.
+    busy, joint, multi, overlap = (elapsed[k] for k in ("busyNs", "jointNs", "multiNs", "overlapNs"))
+    # busy counts one worker. During multi, at least one and at most
+    # (peak - 1) additional workers contribute to the sum of worker intervals.
+    if not (min(elapsed.values()) >= 0 and elapsed["compressionJobs"] > 0 and busy > 0
+            and 1 <= peak <= workers <= 4 and 0 <= int(start["compressionPeak"]) <= peak
+            and joint <= elapsed["producerNs"]
+            and max(multi, joint) <= overlap <= min(busy, joint + multi)
+            and busy + multi <= elapsed["workerNs"] <= busy + (peak - 1) * multi):
+        raise ValueError(f"Inconsistent compression intervals at peak {peak}: {elapsed}")
+    return peak, elapsed
+
+
+def activity_row(start, end, workers):
+    peak, a = activity(start, end, workers)
+    jobs = a["compressionJobs"]
+    busy = a["busyNs"]
+    concurrent = a["workerNs"] / busy
+    return (f"  tasks={jobs} peakEver={peak} avgWhileBusy={concurrent:.3f}"
+            f" busyMs={busy / 1e6:.2f} multiMs={a['multiNs'] / 1e6:.2f}"
+            f" jointMs={a['jointNs'] / 1e6:.2f} overlapMs={a['overlapNs'] / 1e6:.2f}"
+            f" meanQueueUs={a['queuedNs'] / (1000 * jobs):.2f}"
+            f" waits={a['compressionWaits']} waitMs={a['waitNs'] / 1e6:.2f}")
+
+
 def sample(folder, skip, compression=False, toggle=None):
     identity, timing = tick_windows(folder, skip)
     record = json.loads((folder / "writer-run.json").read_text("utf8"))
+    jars = list(folder.glob("Crucible-*-server.jar"))
+    if (len(jars) != 1 or jars[0].resolve() != folder.resolve() / jars[0].name
+            or hashlib.sha256(jars[0].read_bytes()).hexdigest() != record["jar"]):
+        raise ValueError(f"{folder} has an ambiguous or changed core")
     settings = record["flags"]
     workers, = [int(s.split("=")[1]) for s in settings if s.startswith("-Dnut.gzipWorkers=")]
     parallel = "-Dnut.parallelChunks=true" in settings
@@ -52,7 +90,7 @@ def sample(folder, skip, compression=False, toggle=None):
     # observation cutoff with a completed drain, or silently drop long runs.
     median = f"{statistics.median(observed):.1f}" if len(observed) == total else "incomplete"
     drain, = re.findall(r"NutProbe drainMs=([\d.]+)", text)
-    start, end = [dict(re.findall(r"(\w+)=(\d+)", line)) for line in text.splitlines()
+    start, end = [dict(re.findall(r"(\w+)=([\w-]+)", line)) for line in text.splitlines()
                   if "NutProbe compression point=" in line]
     def delta(key):
         return int(end[key]) - int(start[key])
@@ -100,6 +138,8 @@ def sample(folder, skip, compression=False, toggle=None):
             row += f"  combinedMiB={delta('gzipCrcBytesTotal') / 1048576:.1f}"
         if "zlibReuseTotal" in end:
             row += f"  reused={delta('zlibReuseTotal')} unjoined={delta('zlibUnjoinedTotal')}"
+    if "-Dnut.workerTimings=true" in settings:
+        row += activity_row(start, end, workers)
     return (identity, record), row
 
 

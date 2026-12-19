@@ -599,15 +599,8 @@ def launch(folder, args):
                 require(buffers["zlibReuseTotal"] > 0, "expected joined chunk snapshots to be reused")
             print("verified buffer leases", buffers)
         if args.worker_timings:
-            elapsed = {key: int(counters[1][key]) - int(counters[0][key])
-                       for key in ("compressionJobs", "compressionBytes", "queuedNs", "workerNs", "producerNs",
-                                   "busyNs", "jointNs", "multiNs", "overlapNs", "compressionWaits", "waitNs")}
-            peak = int(counters[1]["compressionPeak"])
-            require(all(n >= 0 for n in elapsed.values()) and elapsed["compressionJobs"] > 0
-                    and 1 <= peak <= args.workers and elapsed["workerNs"] >= elapsed["busyNs"] > 0
-                    and elapsed["jointNs"] <= elapsed["producerNs"]
-                    and max(elapsed["multiNs"], elapsed["jointNs"]) <= elapsed["overlapNs"] <= elapsed["busyNs"]
-                    and elapsed["overlapNs"] <= elapsed["jointNs"] + elapsed["multiNs"], elapsed)
+            from report_workers import activity
+            peak, elapsed = activity(counters[0], counters[1], args.workers)
             print("verified compression activity", peak, elapsed)
         print("worker blocks between ready and final drain", delta)
         if args.workers and not any(t > 0 for t in workers):
