@@ -182,7 +182,15 @@ public final class InventoryProbe extends JavaPlugin implements Listener, Runnab
     // The pool can retire all its workers between two normal autosaves.
     // Include completed futures even when a thread no longer exists, or
     // its reported CPU time is shorter than one Windows timer quantum.
+    static String regionStats() throws Exception {
+        if (!Boolean.getBoolean("nut.regionTimings")) return "";
+        return " " + Class.forName("io.github.crucible.nut.RegionHeader", true,
+                Bukkit.getServer().getClass().getClassLoader()).getMethod("stats").invoke(null);
+    }
+
     private void compressionCounters(String point) throws Exception {
+        String regions = regionStats();
+        if (!regions.isEmpty()) getLogger().info("NutProbe regions point=" + point + regions);
         Object stats = Class.forName("io.github.crucible.nut.ParallelGzip", true,
                 Bukkit.getServer().getClass().getClassLoader()).getMethod("stats").invoke(null);
         getLogger().info("NutProbe compression point=" + point + " " + stats);

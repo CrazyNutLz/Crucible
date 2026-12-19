@@ -306,6 +306,10 @@ def launch(folder, args):
         flags.append("-Dnut.workerTimings=true")
     if args.reuse_deflaters:
         flags.append("-Dnut.reuseDeflaters=true")
+    if args.region_timings:
+        flags.append("-Dnut.regionTimings=true")
+    if args.bulk_region_headers:
+        flags.append("-Dnut.bulkRegionHeaders=true")
     if args.reserve_tile_tags:
         flags.append("-Dnut.reserveTileTags=true")
     if args.direct_tag_write:
@@ -430,6 +434,18 @@ def launch(folder, args):
         require([int(i) for i, *rest in waits] == list(range(1, args.rounds))
                 and all(int(n) > 0 and float(ms) >= 0 for _, _, n, ms in waits), "missing writer samples")
         print("first observed idle after last save event (round, status, tick samples, ms)", waits)
+    if args.region_timings:
+        regions = [dict(re.findall(r"(\w+)=(\w+)", line)) for line in sample.splitlines()
+                   if "NutProbe regions point=" in line]
+        require([r["point"] for r in regions] == ["ready", "drained"], "missing region counters")
+        counters = ("opens", "bulk", "created", "partial", "openNs", "peakNs")
+        a, b = [{key: int(r[key]) for key in counters} for r in regions]
+        for r in (a, b):
+            require(r["opens"] > 0 and not r["partial"] and r["peakNs"] > 0
+                    and r["bulk"] == (r["opens"] if args.bulk_region_headers else 0)
+                    and r["created"] <= r["opens"] and r["peakNs"] <= r["openNs"], r)
+        require(all(a[key] <= b[key] for key in counters), "region counters went backwards")
+        print("verified region opens up to ready", a, "sample changes", {k: b[k] - a[k] for k in counters[:-1]})
     if args.cpu_report:
         totals = dict(re.findall(r"NutProbe cpu thread=([\w-]+) ms=([\d.]+)", sample))
         usage = [dict(re.findall(r"(\w+)=([\w-]+)", line)) for line in sample.splitlines()
@@ -711,6 +727,8 @@ if __name__ == "__main__":
     parser.add_argument("--shared-list-blocks", action="store_true", help="precompress sealed lists as shared DEFLATE blocks")
     parser.add_argument("--worker-timings", action="store_true", help="observe compression interval overlap and waits")
     parser.add_argument("--reuse-deflaters", action="store_true", help="reuse bounded private compression workspaces")
+    parser.add_argument("--region-timings", action="store_true", help="time region opens at ready and drain")
+    parser.add_argument("--bulk-region-headers", action="store_true", help="read both Anvil header tables together")
     parser.add_argument("--reserve-tile-tags", action="store_true", help="pre-size exact GT machine NBT maps")
     parser.add_argument("--direct-tag-write", action="store_true", help="iterate plain NBT map entries once")
     parser.add_argument("--compact-index", action="store_true", help="retire empty Thermos buckets and test replacements")
@@ -737,6 +755,7 @@ if __name__ == "__main__":
     require(not args.direct_registry or args.pack_items, "direct check requires packed ItemData")
     require(not args.pack_unload_lists or (args.pack_unload_items and args.pack_lists and args.cycle_worlds > 1),
             "unload list coverage needs grouped unloads and both packing options")
+    require(not args.region_timings or args.cpu_report, "region timings need CPU report")
     require(not args.worker_timings or args.cpu_report and args.workers, "worker timings need CPU report and workers")
     require(not args.reuse_deflaters or args.workers, "compression pool requires workers")
     require(not args.shared_list_blocks or (args.workers and args.pack_lists and args.pack_items and args.cpu_report),

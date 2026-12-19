@@ -1,6 +1,6 @@
 --- ../src-base/minecraft/net/minecraft/world/chunk/storage/RegionFile.java
 +++ ../src-work/minecraft/net/minecraft/world/chunk/storage/RegionFile.java
-@@ -1,373 +1,323 @@
+@@ -1,373 +1,331 @@
  package net.minecraft.world.chunk.storage;
  
 -import java.io.BufferedInputStream;
@@ -13,6 +13,7 @@
 -import java.io.RandomAccessFile;
 +import cpw.mods.fml.common.FMLLog;
 +import io.github.crucible.CrucibleConfigs;
++import io.github.crucible.nut.RegionHeader;
 +import io.github.crucible.CrucibleModContainer;
 +import net.minecraft.server.MinecraftServer;
 +
@@ -50,10 +51,12 @@
 -    {
 -        this.fileName = p_i2001_1_;
 +    private RandomAccessFile dataFile = null;
++    private long nutPartialLength;
 +
 +    public RegionFile(File fileNameIn) {
 +        this.fileName = fileNameIn;
          this.sizeDelta = 0;
++        long opened = RegionHeader.TIMINGS ? System.nanoTime() : 0L;
  
 -        try
 -        {
@@ -76,8 +79,7 @@
 -                    this.dataFile.writeInt(0);
 -                }
 +            this.dataFile = dataFile;
-+            //int i;
-+            if (this.dataFile.length() < SECTOR_LENGTH) {
++            if (this.dataFile.length() == 0) {
 +                // Spigot - more efficient chunk zero'ing
 +                this.dataFile.write(RegionFile.EMPTY_SECTOR); // Spigot // Crucible - info:this sector is the chunk offset table
 +                this.dataFile.write(RegionFile.EMPTY_SECTOR); // Spigot // Crucible - info:this sector is the timestamp info
@@ -95,16 +97,16 @@
 -            {
 -                for (i = 0; (long)i < (this.dataFile.length() & 4095L); ++i)
 -                {
-+            if ((this.dataFile.length() & 4095L) != 0L) {
-+                for (int i = 0; (long) i < (this.dataFile.length() & 4095L); ++i) {
-                     this.dataFile.write(0);
-                 }
-             }
+-                    this.dataFile.write(0);
+-                }
+-            }
++            long fileLength = this.dataFile.length();
++            this.nutPartialLength = (fileLength & 4095L) == 0 ? 0 : fileLength;
  
 -            i = (int)this.dataFile.length() / 4096;
 -            this.sectorFree = new ArrayList(i);
 -            int j;
-+            int freeSectors = (int) this.dataFile.length() / 4096;
++            int freeSectors = RegionHeader.sectors(fileLength);
 +            this.sectorFree = new ArrayList<>(freeSectors);
 +            //int j;
  
@@ -123,14 +125,16 @@
 +
              this.dataFile.seek(0L);
 -            int k;
++            boolean bulk = RegionHeader.BULK || this.nutPartialLength != 0;
++            if (bulk) RegionHeader.read(this.dataFile, this.offsets, this.chunkTimestamps, this.nutPartialLength);
 +            for (int i = 0; i < 1024; ++i) {
  
 -            for (j = 0; j < 1024; ++j)
 -            {
 -                k = this.dataFile.readInt();
 -                this.offsets[j] = k;
-+                int offset = this.dataFile.readInt();
-+                this.offsets[i] = offset;
++                if (!bulk) this.offsets[i] = this.dataFile.readInt();
++                int offset = this.offsets[i];
 +                // Spigot start
 +                int length = offset & 255;
 +                if (length == 255) {
@@ -144,7 +148,7 @@
 +                    if ((offset >> 8) <= this.sectorFree.size()) {
 +                        this.dataFile.seek((offset >> 8) * 4096L);
 +                        length = (this.dataFile.readInt() + 4) / 4096 + 1;
-+                        this.dataFile.seek(i * 4 + 4); //Go back to where we were
++                        if (!bulk) this.dataFile.seek(i * 4 + 4); // back to the offset table
                      }
                  }
 +                if (offset != 0 && (offset >> 8) + length <= this.sectorFree.size()) {
@@ -160,17 +164,21 @@
 -            {
 -                k = this.dataFile.readInt();
 -                this.chunkTimestamps[j] = k;
-+            for (int i = 0; i < 1024; ++i) {
-+                int timestamp = this.dataFile.readInt();
-+                this.chunkTimestamps[i] = timestamp;
++            if (bulk) {
++                this.dataFile.seek(SECTOR_LENGTH * 2);
++            } else {
++                for (int i = 0; i < 1024; ++i) this.chunkTimestamps[i] = this.dataFile.readInt();
              }
 -        }
 -        catch (IOException ioexception)
 -        {
-+
-+
-+        } catch (IOException ioexception) {
-             ioexception.printStackTrace();
+-            ioexception.printStackTrace();
++            if (RegionHeader.TIMINGS) RegionHeader.opened(System.nanoTime() - opened, bulk,
++                    this.sizeDelta != 0, this.nutPartialLength != 0);
++        } catch (IOException | RuntimeException failure) {
++            // Do not cache a half-initialized allocator after an open failure.
++            try { close(); } catch (IOException closing) { failure.addSuppressed(closing); }
++            throw new IllegalStateException("Cannot safely open Anvil region " + fileNameIn, failure);
          }
      }
  
@@ -293,11 +301,11 @@
 -                            {
 +                            if (compressionType == 1) {
 +                                compressedData = new byte[length - 1];
-+                                this.dataFile.read(compressedData);
++                                this.dataFile.readFully(compressedData);
 +                                return new DataInputStream(new BufferedInputStream(new GZIPInputStream(new ByteArrayInputStream(compressedData))));
 +                            } else if (compressionType == 2) {
 +                                compressedData = new byte[length - 1];
-+                                this.dataFile.read(compressedData);
++                                this.dataFile.readFully(compressedData);
 +                                return new DataInputStream(new BufferedInputStream(new InflaterInputStream(new ByteArrayInputStream(compressedData))));
 +                            } else {
                                  return null;
@@ -379,6 +387,10 @@
 -                for (l1 = 0; l1 < j1; ++l1)
 -                {
 -                    this.sectorFree.set(i1 + l1, Boolean.valueOf(true));
++            if (this.nutPartialLength != 0) {
++                RegionHeader.padOnWrite(this.dataFile, this.nutPartialLength, EMPTY_SECTOR);
++                this.nutPartialLength = 0;
++            }
 +            if (sector != 0 && sectorCount == sectorsNeeded) {
 +            	//crucible - info: this part just overwrite the current old sectors.
 +                this.write(sector, data, length);

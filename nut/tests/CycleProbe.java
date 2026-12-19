@@ -19,6 +19,7 @@ final class CycleProbe implements Runnable {
     private final int count;
     private final int machines;
     private final UUID[] ids;
+    private final long[] reloadNs;
     private int lap;
     private int loading;
     private int ticks;
@@ -30,6 +31,7 @@ final class CycleProbe implements Runnable {
         this.count = count;
         this.machines = machines;
         this.ids = new UUID[count];
+        this.reloadNs = new long[count];
     }
 
     private static String name(int i) { return "PERSONAL_DIM_" + (1100 + i); }
@@ -113,12 +115,21 @@ final class CycleProbe implements Runnable {
                 if (Boolean.getBoolean("nut.lab.cycleSnapshots")) snapshot();
                 releasing = false;
                 loading = 0;
+                plugin.getLogger().info("NutProbe reloadStart lap=" + lap + InventoryProbe.regionStats());
             } else if (loading < count) {
+                long before = System.nanoTime();
                 Class.forName("net.minecraftforge.common.DimensionManager")
                         .getMethod("initDimension", int.class).invoke(null, 1100 + loading);
                 inventory(Bukkit.getWorld(name(loading)), loading, false);
-                ++loading;
+                reloadNs[loading++] = System.nanoTime() - before;
             } else {
+                long total = 0;
+                for (long n : reloadNs) total += n;
+                java.util.Arrays.sort(reloadNs);
+                plugin.getLogger().info("NutProbe reloaded lap=" + lap + " worlds=" + count + " totalNs=" + total
+                        + " medianNs=" + (reloadNs[(count - 1) / 2] + reloadNs[count / 2]) / 2
+                        + " p95Ns=" + reloadNs[(count * 95 - 1) / 100] + " maxNs=" + reloadNs[count - 1]
+                        + InventoryProbe.regionStats());
                 if (machines > 0) plugin.getLogger().info("NutProbe cycleGT "
                         + new MachineProbe(machines, count).check(false, true, 0));
                 if (lap == 2) plugin.getLogger().info("NutProbe cycleComplete worlds=" + count);

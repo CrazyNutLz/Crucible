@@ -24,6 +24,18 @@ def report(folder):
         delays = (min(waited), max(waited)) if waited else "off"
         print(folder.name, "lap", lap, "worlds", count, "ticks", ticks, "peak gap ms", peak, "wall ms", wall,
               "deferred ticks range", delays, "deadlines", events.count("action=limit "))
+        reloaded = [line for line in text.splitlines() if f"NutProbe reloaded lap={lap} " in line]
+        if reloaded:
+            row, = [dict(re.findall(r"(\w+)=(\d+)", line)) for line in reloaded]
+            if int(row["worlds"]) != count:
+                raise ValueError("Wrong number of reloads")
+            print("  initDimension + inventory ms", {key[:-2]: round(int(row[key]) / 1e6, 3)
+                  for key in ("totalNs", "medianNs", "p95Ns", "maxNs")})
+            if "opens" in row:
+                before, = [dict(re.findall(r"(\w+)=(\d+)", line)) for line in text.splitlines()
+                           if f"NutProbe reloadStart lap={lap} " in line]
+                print("  region activity over reload phase",
+                      {key: int(row[key]) - int(before[key]) for key in ("opens", "bulk", "created", "openNs")})
         # A periodic save may land in the middle of the release window.
         # Report it separately from the per-world synchronous flush samples.
         bulk = re.findall(r"\[NutSave\] merged=true complete=true worlds=(\d+)[^\n]*?worldPassMs=([\d.]+)", events)

@@ -49,6 +49,9 @@ with tempfile.TemporaryDirectory() as temp:
     run_test("ChunkRangeTest", *(["bench"] if len(sys.argv) > 3 else []), classpath=dev_cp)
     run_test("ChunkRangeTest", flags=["-Dnut.compactChunkIndex=true"], classpath=dev_cp)
     for mode in ("false", "true"):
+        run_test("RegionHeaderTest", *(["bench"] if len(sys.argv) > 3 else []),
+                 flags=["-Dnut.bulkRegionHeaders=" + mode],
+                 classpath=dev_cp + os.pathsep + str(next(libs.rglob("jopt-simple-4.5.jar"))))
         run_test("net.minecraft.nbt.NbtWriteTest", *(["bench"] if len(sys.argv) > 3 else []),
                  flags=["-Dnut.reserveTileTags=" + mode, "-Dnut.directTagWrite=" + mode], classpath=dev_cp)
         run_test("net.minecraftforge.cauldron.IntervalTest", flags=["-Dnut.fastIntervals=" + mode], classpath=dev_cp)
