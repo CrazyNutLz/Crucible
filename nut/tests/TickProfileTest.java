@@ -18,10 +18,10 @@ public final class TickProfileTest {
 
     private static void keysAndOverflow() {
         ProfileWindow w = new ProfileWindow(2, 2, 4);
-        w.world(Integer.MIN_VALUE, 200, 150, 2);
-        w.world(-3, 10, 4, 1);
-        w.world(Integer.MAX_VALUE, 600, 70, 1);
-        w.world(-3, 300, 240, 2);
+        w.world(Integer.MIN_VALUE, 200, 150, 2, new long[]{1, 2, 4, 1});
+        w.world(-3, 10, 4, 1, new long[]{1, 2, 4, 1});
+        w.world(Integer.MAX_VALUE, 600, 70, 1, new long[]{1, 2, 4, 1});
+        w.world(-3, 300, 240, 2, new long[]{1, 2, 4, 1});
         // Equal Java hashes, negative dimensions and full-width integer coordinates.
         w.sample("Aa", 261, -3, -30000000, 256, -1, 8);
         w.sample("BB", 261, -3, -30000000, 256, -1, 6);
@@ -35,6 +35,8 @@ public final class TickProfileTest {
         contains(lines, "overflowWorlds=1 overflowTypes=1 overflowPositions=1");
         check(lines.get(1).contains("dim=-3 calls=2 worldNs=310 peakNs=300 tileNs=244 updates=3"));
         contains(lines, "dim=-2147483648 calls=1");
+        contains(lines, "worldNs=1110 tileNs=464 forgeNs=4 tickNs=8 entityNs=16 trackerNs=4");
+        contains(lines, "updates=3 forgeNs=2 tickNs=4 entityNs=8 trackerNs=2");
         contains(lines, "type=Aa meta=261 samples=4 sampledNs=25 peakNs=9");
         contains(lines, "at=-3,-30000000,256,-1 type=Aa meta=261 samples=2 sampledNs=17");
         contains(lines, "at=0,-30000000,256,-1 type=Aa meta=261 samples=1 sampledNs=5");
@@ -43,13 +45,13 @@ public final class TickProfileTest {
         check(lines.size() == 9);
         w.clear();
         lines.clear();
-        w.world(3, 0, 0, 0);
+        w.world(3, 0, 0, 0, null);
         w.sample("x", -1, 3, 0, 0, 0, 0);
         w.publish(lines::add, 1, 1);
         contains(lines, "worlds=1 updates=0 samples=1 sampledNs=0");
         contains(lines, "overflowWorlds=0 overflowTypes=0 overflowPositions=0");
         contains(lines, "dim=3 calls=1 worldNs=0 peakNs=0 tileNs=0 updates=0");
-        check(lines.size() == 4);
+        check(lines.size() == 4 && !lines.get(0).contains("forgeNs="));
     }
 
     private static void sampling(int stride) throws Exception {

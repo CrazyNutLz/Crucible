@@ -289,6 +289,8 @@ def launch(folder, args):
         flags.append("-Dnut.lab.buildIndustry=" + str(args.build_industry).lower())
     if args.packet_workers is not None:
         flags.extend(["-Dnut.lab.packetProbe=true", "-Dnut.packetWorkers=" + str(args.packet_workers)])
+    if args.profile_phases:
+        flags.append("-Dnut.profilePhases=true")
     if args.profile_stride:
         flags.extend(["-Dnut.profileTicks=" + str(args.period), "-Dnut.profileStride=" + str(args.profile_stride),
                       "-Dnut.profileGT=true"])
@@ -412,7 +414,8 @@ def launch(folder, args):
             require(int(packet[key]) == int(bool(args.packet_workers)), (key, packet))
         print("verified in-memory ChunkAPI bulk packet", packet)
     if args.profile_stride:
-        report_profile.verify(result, args.period, args.profile_stride, args.dimensions, args.machines, args.rounds)
+        report_profile.verify(result, args.period, args.profile_stride, args.dimensions, args.machines, args.rounds,
+                              args.profile_phases)
     else:
         require("[NutProfile] window=" not in result, "profiler should be disabled")
     verify_end(folder, sample)
@@ -684,6 +687,7 @@ if __name__ == "__main__":
     parser.add_argument("--seed-industry", action="store_true", help="build new lines on a passed marker-only base")
     parser.add_argument("--industrial-lines", type=int, default=0, help="real steam, cable, hopper and blast lines per world")
     parser.add_argument("--packet-workers", type=int, choices=(0, 1, 2), help="in-memory GTNH bulk packet test")
+    parser.add_argument("--profile-phases", action="store_true", help="time Forge, world, entities and tracker per dimension")
     parser.add_argument("--profile-stride", type=int, default=0, help="sample one tile per power-of-two group")
     parser.add_argument("--pack-lists", action="store_true", help="check packed mod and fluid list wire bytes")
     parser.add_argument("--pack-unload-lists", action="store_true", help="reuse matched group lists during empty-world saves")
@@ -705,6 +709,7 @@ if __name__ == "__main__":
     require(not args.cycle_snapshots or args.cycle_worlds and args.base, "cycle snapshots require a previous fixture")
     require(0 <= args.stall_ms <= 45000 and 0 <= args.unload_delay_ticks <= 1200, "invalid delay")
     require(0 <= args.unloads_per_tick <= 256, "invalid automatic unload limit")
+    require(not args.profile_phases or args.profile_stride, "phase reporting needs an active profiler")
     require(not args.profile_stride or (1 <= args.profile_stride <= 65536
             and not (args.profile_stride & (args.profile_stride - 1)) and 100 <= args.period <= 12000),
             "invalid profile interval or stride")

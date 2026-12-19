@@ -740,7 +740,7 @@
          int i;
  
          Integer[] ids = DimensionManager.getIDs(this.tickCounter % 200 == 0);
-@@ -602,19 +942,22 @@
+@@ -602,19 +942,24 @@
              int id = ids[x];
 +            if (io.github.crucible.nut.TickProfile.ACTIVE != null) io.github.crucible.nut.TickProfile.ACTIVE.beginWorld(id);
              long j = System.nanoTime();
@@ -765,13 +765,17 @@
 +                // CraftBukkit end */
  
                  this.theProfiler.startSection("tick");
++                io.github.crucible.nut.TickProfile.startPhase();
                  FMLCommonHandler.instance().onPreWorldTick(worldserver);
-@@ -622,22 +965,46 @@
++                io.github.crucible.nut.TickProfile.stopPhase(io.github.crucible.nut.TickProfile.FORGE);
+@@ -622,22 +967,50 @@
  
                  try
                  {
 +                    worldserver.timings.doTick.startTiming(); // Spigot
++                    io.github.crucible.nut.TickProfile.startPhase();
                      worldserver.tick();
++                    io.github.crucible.nut.TickProfile.stopPhase(io.github.crucible.nut.TickProfile.WORLD);
 +                    worldserver.timings.doTick.stopTiming(); // Spigot
                  }
                  catch (Throwable throwable1)
@@ -795,7 +799,9 @@
                  try
                  {
 +                    worldserver.timings.tickEntities.startTiming(); // Spigot
++                    io.github.crucible.nut.TickProfile.startPhase();
                      worldserver.updateEntities();
++                    io.github.crucible.nut.TickProfile.stopPhase(io.github.crucible.nut.TickProfile.ENTITIES);
 +                    worldserver.timings.tickEntities.stopTiming(); // Spigot
                  }
                  catch (Throwable throwable)
@@ -815,12 +821,16 @@
                      worldserver.addWorldInfoToCrashReport(crashreport);
                      throw new ReportedException(crashreport);
                  }
-@@ -645,10 +1012,13 @@
+@@ -645,10 +1018,17 @@
++                io.github.crucible.nut.TickProfile.startPhase();
                  FMLCommonHandler.instance().onPostWorldTick(worldserver);
++                io.github.crucible.nut.TickProfile.stopPhase(io.github.crucible.nut.TickProfile.FORGE);
                  this.theProfiler.endSection();
                  this.theProfiler.startSection("tracker");
 +                worldserver.timings.tracker1.startTiming(); // Spigot
++                io.github.crucible.nut.TickProfile.startPhase();
                  worldserver.getEntityTracker().updateTrackedEntities();
++                io.github.crucible.nut.TickProfile.stopPhase(io.github.crucible.nut.TickProfile.TRACKER);
 +                worldserver.timings.tracker1.stopTiming(); // Spigot
                  this.theProfiler.endSection();
                  this.theProfiler.endSection();
@@ -830,7 +840,7 @@
              worldTickTimes.get(id)[this.tickCounter % 100] = System.nanoTime() - j;
 +            if (io.github.crucible.nut.TickProfile.ACTIVE != null) io.github.crucible.nut.TickProfile.ACTIVE.endWorld(System.nanoTime() - j);
          }
-@@ -656,15 +1026,21 @@
+@@ -656,15 +1036,21 @@
          this.theProfiler.endStartSection("dim_unloading");
          DimensionManager.unloadWorlds(worldTickTimes);
          this.theProfiler.endStartSection("connection");
@@ -852,7 +862,7 @@
  
          this.theProfiler.endSection();
      }
-@@ -699,6 +1075,13 @@
+@@ -699,6 +1085,13 @@
  
      public WorldServer worldServerForDimension(int p_71218_1_)
      {
@@ -866,7 +876,7 @@
          WorldServer ret = DimensionManager.getWorld(p_71218_1_);
          if (ret == null)
          {
-@@ -784,13 +1167,14 @@
+@@ -784,13 +1177,14 @@
  
      public List getPossibleCompletions(ICommandSender p_71248_1_, String p_71248_2_)
      {
@@ -885,7 +895,7 @@
  
              if (list != null)
              {
-@@ -798,40 +1182,25 @@
+@@ -798,40 +1192,25 @@
  
                  while (iterator.hasNext())
                  {
@@ -934,7 +944,7 @@
      }
  
      public static MinecraftServer getServer()
-@@ -1034,7 +1403,7 @@
+@@ -1034,7 +1413,7 @@
  
      public boolean isServerInOnlineMode()
      {
@@ -943,7 +953,7 @@
      }
  
      public void setOnlineMode(boolean p_71229_1_)
-@@ -1124,7 +1493,7 @@
+@@ -1124,7 +1503,7 @@
  
      public NetworkSystem func_147137_ag()
      {
@@ -952,7 +962,7 @@
      }
  
      @SideOnly(Side.CLIENT)
-@@ -1257,10 +1626,14 @@
+@@ -1257,10 +1636,14 @@
      @SideOnly(Side.SERVER)
      public static void main(String[] p_main_0_)
      {
@@ -967,7 +977,7 @@
              boolean flag = true;
              String s = null;
              String s1 = ".";
-@@ -1356,16 +1729,34 @@
+@@ -1356,16 +1739,34 @@
              {
                  dedicatedserver.setGuiEnabled();
              }
@@ -1008,7 +1018,7 @@
          }
          catch (Exception exception)
          {
-@@ -1400,15 +1791,70 @@
+@@ -1400,15 +1801,70 @@
      @SideOnly(Side.SERVER)
      public String getPlugins()
      {
@@ -1084,7 +1094,7 @@
      }
  
      @SideOnly(Side.SERVER)
-@@ -1455,9 +1901,213 @@
+@@ -1455,9 +1911,213 @@
          return this.serverStopped;
      }
  

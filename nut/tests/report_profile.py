@@ -27,7 +27,10 @@ def parse(text):
     return list(windows.values())
 
 
-def verify(text, period, stride, dimensions, machines, rounds):
+PHASES = ("forgeNs", "tickNs", "entityNs", "trackerNs")
+
+
+def verify(text, period, stride, dimensions, machines, rounds, phases=False):
     windows = parse(text)
     need(len(windows) >= rounds - 1, "too few completed windows")
     found, positions, timed = False, set(), 0
@@ -45,6 +48,14 @@ def verify(text, period, stride, dimensions, machines, rounds):
             need(values == sorted(values, reverse=True), "rank order")
             if key == "sampledNs":
                 need(sum(values) <= int(head["sampledNs"]), "sample sum")
+        for row in [head, *dims]:
+            need(("forgeNs" in row) == phases, "unexpected phase mode")
+            if phases:
+                need(0 <= int(row["tileNs"]) <= int(row["entityNs"]), row)
+                need(0 <= sum(int(row[k]) for k in PHASES) <= int(row["worldNs"]), row)
+        if phases:
+            for key in ("worldNs", "tileNs", "updates", *PHASES):
+                need(sum(int(d[key]) for d in dims) <= int(head[key]), ("invalid phase total", key))
         for dim in dims:
             need(0 <= int(dim["tileNs"]) <= int(dim["worldNs"]), dim)
             need(0 < int(dim["calls"]) <= period, dim)
@@ -75,6 +86,13 @@ def report(folder, skip=0):
     for key in ("updates", "samples", "sampledNs", "incomplete", "overflowWorlds", "overflowTypes", "overflowPositions"):
         print(key, sum(int(w[0][key]) for w in windows))
     print("dropped windows through last report", windows[-1][0]["droppedWindows"])
+    if all("forgeNs" in row[0] for row in windows):
+        ticks = sum(int(w[0]["ticks"]) for w in windows)
+        summary = {k: sum(int(w[0][k]) for w in windows) / ticks / 1e6 for k in ("worldNs", *PHASES, "tileNs")}
+        print("All dimensions in ms per tick. Entity time includes the tile scheduler.")
+        for k, value in summary.items():
+            print(k[:-2], round(value, 6))
+        print("other", round(summary["worldNs"] - sum(summary[k] for k in PHASES), 6))
     for column in (1, 2, 3):
         data = defaultdict(lambda: [0, 0, 0, 0])
         for _, *groups in windows:

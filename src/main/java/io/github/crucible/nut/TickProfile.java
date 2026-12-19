@@ -13,7 +13,9 @@ import org.apache.logging.log4j.LogManager;
 
 /** Optional server-thread sampler. Timing never controls a game decision. */
 public final class TickProfile {
+    public static final int FORGE = 0, WORLD = 1, ENTITIES = 2, TRACKER = 3;
     public static final TickProfile ACTIVE = create();
+    private static final boolean PHASES = ACTIVE != null && Boolean.getBoolean("nut.profilePhases");
 
     private static TickProfile create() {
         int ticks = Integer.getInteger("nut.profileTicks", 0);
@@ -34,6 +36,8 @@ public final class TickProfile {
     private final ThreadPoolExecutor reporter;
     private final AtomicReference<ProfileWindow> spare;
     private ProfileWindow active;
+    private final long[] phaseNs = new long[4];
+    private long phaseStart;
 
     private Thread owner;
     private int dimension, depth, number, discarded, untilGroup, selected, x, y, z, meta;
@@ -62,9 +66,22 @@ public final class TickProfile {
         if (owner == null) owner = Thread.currentThread();
         if (owner != Thread.currentThread()) return;
         dimension = id;
+        if (PHASES) java.util.Arrays.fill(phaseNs, 0);
         tileTime = updates = depth = 0;
         inside = true;
         measuring = false;
+    }
+
+    /** Separate opt-in timing around the existing Forge, world, entity and
+     * tracker calls. No event replacement, listener inspection or rescheduling. */
+    public static void startPhase() {
+        if (PHASES && ACTIVE.owner == Thread.currentThread() && ACTIVE.inside)
+            ACTIVE.phaseStart = System.nanoTime();
+    }
+
+    public static void stopPhase(int phase) {
+        if (PHASES && ACTIVE.owner == Thread.currentThread() && ACTIVE.inside)
+            ACTIVE.phaseNs[phase] += System.nanoTime() - ACTIVE.phaseStart;
     }
 
     public void beginTiles() {
@@ -115,7 +132,7 @@ public final class TickProfile {
 
     public void endWorld(long elapsed) {
         if (owner != Thread.currentThread() || !inside) return;
-        active.world(dimension, elapsed, tileTime, updates);
+        active.world(dimension, elapsed, tileTime, updates, PHASES ? phaseNs : null);
         inside = false;
         depth = 0;
     }

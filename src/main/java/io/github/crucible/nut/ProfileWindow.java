@@ -7,7 +7,9 @@ import java.util.function.Consumer;
 final class ProfileWindow {
     final Dimensions worlds;
     final Samples types, locations;
-    long calls, updates, samples, sampledNs, incomplete;
+    long calls, updates, samples, sampledNs, incomplete, totalWorldNs, totalTileNs;
+    private final long[] phases = new long[4];
+    private boolean detailed;
     int tickCount, lastTick, number, discarded;
 
     ProfileWindow(int dimensions, int machines, int coordinates) {
@@ -16,10 +18,22 @@ final class ProfileWindow {
         locations = new Samples(coordinates);
     }
 
-    void world(int id, long nanos, long tileNs, long tiles) {
+    void world(int id, long nanos, long tileNs, long tiles, long[] costs) {
         calls++;
         updates += tiles;
-        worlds.record(id, nanos, tileNs, tiles);
+        totalWorldNs += nanos;
+        totalTileNs += tileNs;
+        if (costs != null) {
+            detailed = true;
+            for (int j = 0; j < 4; j++) phases[j] += costs[j];
+        }
+        worlds.record(id, nanos, tileNs, tiles, costs);
+    }
+
+    private String detail(long[] costs, int offset) {
+        if (!detailed) return "";
+        return " forgeNs=" + costs[offset] + " tickNs=" + costs[offset + 1]
+                + " entityNs=" + costs[offset + 2] + " trackerNs=" + costs[offset + 3];
     }
 
     void sample(String name, int meta, int dim, int x, int y, int z, long time) {
@@ -35,12 +49,13 @@ final class ProfileWindow {
                 + " worlds=" + calls + " updates=" + updates + " samples=" + samples
                 + " sampledNs=" + sampledNs + " incomplete=" + incomplete
                 + " droppedWindows=" + discarded + " overflowWorlds=" + worlds.missed
-                + " overflowTypes=" + types.missed + " overflowPositions=" + locations.missed);
+                + " overflowTypes=" + types.missed + " overflowPositions=" + locations.missed
+                + " worldNs=" + totalWorldNs + " tileNs=" + totalTileNs + detail(phases, 0));
         for (int i : worlds.top(limit)) {
             if (i < 0) break;
             sink.accept(tag + " dim=" + worlds.ids[i] + " calls=" + worlds.count[i]
                     + " worldNs=" + worlds.total[i] + " peakNs=" + worlds.peak[i]
-                    + " tileNs=" + worlds.tileTime[i] + " updates=" + worlds.updates[i]);
+                    + " tileNs=" + worlds.tileTime[i] + " updates=" + worlds.updates[i] + detail(worlds.phases, 4 * i));
         }
         types.publish(tag, sink, limit, false);
         locations.publish(tag, sink, limit, true);
@@ -48,6 +63,9 @@ final class ProfileWindow {
 
     void clear() {
         calls = updates = samples = sampledNs = incomplete = 0;
+        totalWorldNs = totalTileNs = 0;
+        detailed = false;
+        Arrays.fill(phases, 0);
         tickCount = 0;
         worlds.clear();
         types.clear();
@@ -114,16 +132,17 @@ final class ProfileWindow {
 
     static final class Dimensions extends Ranking {
         final int[] ids;
-        final long[] tileTime, updates;
+        final long[] tileTime, updates, phases;
 
         Dimensions(int capacity) {
             super(capacity);
             ids = new int[capacity];
+            phases = new long[4 * capacity];
             tileTime = new long[capacity];
             updates = new long[capacity];
         }
 
-        void record(int id, long nanos, long tileNs, long tiles) {
+        void record(int id, long nanos, long tileNs, long tiles, long[] costs) {
             int p = slot(id);
             int i;
             while ((i = index[p] - 1) >= 0 && ids[i] != id) p = (p + 1) & (index.length - 1);
@@ -132,8 +151,11 @@ final class ProfileWindow {
                 if (i < 0) return;
                 ids[i] = id;
                 tileTime[i] = updates[i] = 0;
+                if (costs != null) Arrays.fill(phases, 4 * i, 4 * i + 4, 0);
             }
             add(i, nanos);
+            if (costs != null)
+                for (int j = 0; j < 4; ++j) phases[4 * i + j] += costs[j];
             tileTime[i] += tileNs;
             updates[i] += tiles;
         }
