@@ -22,6 +22,7 @@ with tempfile.TemporaryDirectory() as temp:
                        cwd=temp, check=True, timeout=120)
     run_test("UnloadQueueTest")
     run_test("HashedIteratorTest")
+    run_test("HashedViewTest")
     run_test("io.github.crucible.nut.SharedChecksumTest")
     run_test("io.github.crucible.nut.TickProfileTest")
     for mode, stride in (("false", 1), ("true", 1), ("true", 32), ("true", 128)):

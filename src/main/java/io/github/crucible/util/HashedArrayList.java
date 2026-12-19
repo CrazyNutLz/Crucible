@@ -4,7 +4,17 @@ import java.util.*;
 
 public class HashedArrayList<TileEntity> extends ArrayList<TileEntity> {
 
-    private final Set<TileEntity> hashed = Collections.synchronizedSet(new LinkedHashSet<TileEntity>());
+    // Keep the serialized form of the 1.1.1 class for plugin-owned lists.
+    private static final long serialVersionUID = -3541294210029813525L;
+    private Set<TileEntity> hashed = Collections.synchronizedSet(new LinkedHashSet<TileEntity>());
+
+    @Override
+    @SuppressWarnings("unchecked")
+    public Object clone() {
+        HashedArrayList<TileEntity> copy = (HashedArrayList<TileEntity>) super.clone();
+        copy.hashed = Collections.synchronizedSet(new LinkedHashSet<TileEntity>(copy));
+        return copy;
+    }
 
     public HashedArrayList() {
         super();
@@ -162,9 +172,98 @@ public class HashedArrayList<TileEntity> extends ArrayList<TileEntity> {
         return super.size();
     }
 
+    // These JDK operations can modify ArrayList's storage without calling
+    // this list's indexed set/remove. An operator or comparator can throw
+    // after changing a prefix, in which case that prefix must remain indexed.
+    @Override
+    public boolean removeIf(java.util.function.Predicate<? super TileEntity> filter) {
+        boolean changed = super.removeIf(filter);
+        if (changed) rebuildIndex();
+        return changed;
+    }
+
+    @Override
+    public void replaceAll(java.util.function.UnaryOperator<TileEntity> operator) {
+        try { super.replaceAll(operator); }
+        finally { rebuildIndex(); }
+    }
+
+    @Override
+    public void sort(Comparator<? super TileEntity> order) {
+        try { super.sort(order); }
+        finally { rebuildIndex(); }
+    }
+
+    @Override
+    protected void removeRange(int from, int to) {
+        super.removeRange(from, to);
+        if (from != to) rebuildIndex();
+    }
+
     @Override
     public List<TileEntity> subList(int arg0, int arg1) {
-        return super.subList(arg0, arg1);
+        return new IndexedView(super.subList(arg0, arg1));
+    }
+
+    // Keep the JDK's range, parent links, bounds and modification checks.
+    // In particular, never tell SubList that a duplicate was inserted.
+    private final class IndexedView extends AbstractList<TileEntity> implements RandomAccess {
+        private final List<TileEntity> view;
+
+        IndexedView(List<TileEntity> view) { this.view = view; }
+
+        public int size() { return view.size(); }
+        public TileEntity get(int i) { return view.get(i); }
+        public TileEntity remove(int i) { return view.remove(i); }
+        public List<TileEntity> subList(int from, int to) { return new IndexedView(view.subList(from, to)); }
+        public Iterator<TileEntity> iterator() { return listIterator(); }
+        public ListIterator<TileEntity> listIterator(int i) { return new DistinctIterator(view.listIterator(i)); }
+        public Spliterator<TileEntity> spliterator() { return view.spliterator(); }
+
+        public TileEntity set(int i, TileEntity value) {
+            TileEntity old = view.set(i, value);
+            if (old != value) rebuildIndex();
+            return old;
+        }
+
+        public boolean add(TileEntity value) {
+            int before = view.size();
+            add(before, value);
+            return view.size() != before;
+        }
+
+        public void add(int i, TileEntity value) {
+            if (i < 0 || i > view.size()) throw new IndexOutOfBoundsException("Index: " + i);
+            if (!hashed.contains(value)) view.add(i, value);
+        }
+
+        public boolean addAll(Collection<? extends TileEntity> values) {
+            return addAll(view.size(), values);
+        }
+
+        public boolean addAll(int i, Collection<? extends TileEntity> values) {
+            if (i < 0 || i > view.size()) throw new IndexOutOfBoundsException("Index: " + i);
+            return !hashed.containsAll(values) && view.addAll(i, values);
+        }
+
+        protected void removeRange(int from, int to) {
+            view.subList(from, to).clear();
+        }
+
+        public boolean removeIf(java.util.function.Predicate<? super TileEntity> filter) {
+            try { return view.removeIf(filter); }
+            finally { rebuildIndex(); }
+        }
+
+        public void replaceAll(java.util.function.UnaryOperator<TileEntity> operator) {
+            try { view.replaceAll(operator); }
+            finally { rebuildIndex(); }
+        }
+
+        public void sort(Comparator<? super TileEntity> order) {
+            try { view.sort(order); }
+            finally { rebuildIndex(); }
+        }
     }
 
     @Override
