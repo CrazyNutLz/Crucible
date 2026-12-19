@@ -28,7 +28,10 @@ with tempfile.TemporaryDirectory() as temp:
     dev = root / "eclipse/cauldron/build/libs/cauldron.jar"
     dev_cp = os.pathsep.join(map(str, [dev.resolve(strict=True), temp] + deps[1:]))
     subprocess.run(["javac", "--release", "8", "-Xlint:-options", "-encoding", "UTF-8", "-proc:none",
-                    "-cp", dev_cp, "-d", temp, root / "nut/tests/dev/ItemDataTest.java"], cwd=temp, check=True)
+                    "-cp", dev_cp, "-d", temp, *sorted((root / "nut/tests/dev").glob("*Test.java"))],
+                   cwd=temp, check=True)
+    for mode in ("true", "false"):
+        run_test("FileQueueTest", flags=["-Dnut.notifyIO=" + mode], classpath=dev_cp)
     run_test("cpw.mods.fml.common.registry.ItemDataTest", flags=["-Dnut.packItemData=true", "-Dnut.saveTimings=false"],
              classpath=dev_cp)
     for flags in ([], ["-Dnut.mergeWorldConfigs=false", "-Dnut.saveTimings=false"]):
