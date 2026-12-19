@@ -3,6 +3,8 @@ package nut.test;
 import java.io.File;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.World;
@@ -112,27 +114,60 @@ public final class InventoryProbe extends JavaPlugin implements Listener, Runnab
         int priority = 0;
         boolean boost = Boolean.getBoolean("nut.lab.priority");
         if (Boolean.getBoolean("nut.lab.alternate") && (rounds & 1) == 0) boost = !boost;
-        if (!finalDrain && boost) {
+        boolean pulse = Boolean.getBoolean("nut.lab.pulse");
+        if (pulse || !finalDrain && boost) {
             for (Thread thread : Thread.getAllStackTraces().keySet()) {
                 if (thread.getName().equals("File IO Thread")) {
                     writer = thread;
                     priority = thread.getPriority();
-                    thread.setPriority(Thread.NORM_PRIORITY);
-                    getLogger().info("NutProbe temporary writer priority=" + thread.getPriority());
+                    if (!pulse) {
+                        thread.setPriority(Thread.NORM_PRIORITY);
+                        getLogger().info("NutProbe temporary writer priority=" + thread.getPriority());
+                    }
                     break;
                 }
             }
             if (writer == null) throw new IllegalStateException("File writer missing");
         }
+        CountDownLatch finished = new CountDownLatch(1);
+        Thread sampler = null;
         try {
+            if (pulse) sampler = sampleWriter(writer, priority, finished);
             long start = System.nanoTime();
             getLogger().info(finalDrain ? "NutProbe drainStart" : "NutProbe flushStart");
             handle.getClass().getMethod("func_73041_k").invoke(handle);
             getLogger().info((finalDrain ? "NutProbe drainMs=" : "NutProbe flushMs=") + (System.nanoTime() - start) / 1e6
-                    + " boost=" + (writer != null));
+                    + " boost=" + (writer != null && !pulse));
         } finally {
+            finished.countDown();
+            if (sampler != null) sampler.join();
             if (writer != null) writer.setPriority(priority);
         }
+    }
+
+    // Measure completions without opening live files. This diagnostic thread
+    // only reads the core's atomic counters, never a world or mod object.
+    private Thread sampleWriter(Thread writer, int original, CountDownLatch finished) throws Exception {
+        java.lang.reflect.Method method = Class.forName("io.github.crucible.nut.ParallelGzip", true,
+                Bukkit.getServer().getClass().getClassLoader()).getMethod("stats");
+        Thread sampler = new Thread(() -> {
+            try {
+                boolean high = false;
+                do {
+                    String stats = (String) method.invoke(null);
+                    String files = stats.split("gzipFilesTotal=")[1].split(" ")[0];
+                    System.out.println("NutProbe pulse priority=" + writer.getPriority() + " gzipFiles=" + files);
+                    if (finished.await(1, TimeUnit.SECONDS)) return;
+                    high = !high;
+                    writer.setPriority(high ? Thread.NORM_PRIORITY : original);
+                } while (finished.getCount() != 0);
+            } catch (Exception e) {
+                System.err.println("NutProbe FAILED priority sampler " + e);
+            }
+        }, "Nut-Lab-Writer-Samples");
+        sampler.setDaemon(true);
+        sampler.start();
+        return sampler;
     }
 
     @EventHandler public void save(WorldSaveEvent event) {

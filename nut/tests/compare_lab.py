@@ -1,12 +1,12 @@
 """Compare matched, completed pack labs. Ignore startup and shutdown windows."""
+import argparse
 import hashlib
 from pathlib import Path
 import re
 import statistics
-import sys
 
 
-def read(folder):
+def read(folder, skip=1):
     def field(name, fallback=""):
         f = folder / name
         return f.read_text().strip() if f.exists() else fallback
@@ -20,7 +20,7 @@ def read(folder):
         raise ValueError(f"No completed rounds in {folder}")
     sample = sample[:checkpoints[-1].end()]
     def rows(prefix):
-        return [dict(re.findall(r"(\w+)=([^\s]+)", line)) for line in sample.splitlines() if prefix in line][1:]
+        return [dict(re.findall(r"(\w+)=([^\s]+)", line)) for line in sample.splitlines() if prefix in line][skip:]
 
     saves = rows("[NutSave] merged=true")
     ticks = rows("[NutTick] ticks=")
@@ -44,12 +44,18 @@ def read(folder):
 
 
 if __name__ == "__main__":
-    a, b = [Path(name) for name in sys.argv[1:]]
-    left, baseline = read(a)
-    right, candidate = read(b)
+    parser = argparse.ArgumentParser()
+    parser.add_argument("baseline", type=Path)
+    parser.add_argument("candidate", type=Path)
+    parser.add_argument("--skip", type=int, default=1, help="discard the same number of initial windows in both runs")
+    args = parser.parse_args()
+    if args.skip < 0:
+        parser.error("--skip must be non-negative")
+    left, baseline = read(args.baseline, args.skip)
+    right, candidate = read(args.candidate, args.skip)
     if left != right:
         raise ValueError("World identity, workload, recipe outcomes, tick windows or active dimension counts differ")
-    print("Excluding the first window. Medians of window values except for maximumTickMs and allTicksMeanMs.")
+    print("Skipped initial windows", args.skip, "in each run. Medians except for maximumTickMs and allTicksMeanMs.")
     for key, old in baseline.items():
         new = candidate[key]
         change = f"{(new / old - 1) * 100:+.1f}%" if old else "n/a"
