@@ -36,7 +36,7 @@ def read(folder, skip=1, quiet=False):
         re.findall(r"NutProbe GT machines=(\d+) id=(\d+) inputs=(\d+) running=(\d+) outputs=(\d+) EU=(\d+)", sample)
     )
     fields = {}
-    for batch, keys in [(saves, ("worldPassMs", "levelMs", "fmlMs", "chunkProviderMs", "configMs")),
+    for batch, keys in [(saves, ("worldPassMs", "levelMs", "fmlMs", "chunkProviderMs", "otherWorldMs", "configMs")),
                         (ticks, ("meanMs", "ordinaryMs", "medianMs", "p95Ms", "p99Ms", "saveTickMs"))]:
         for key in keys:
             fields[key] = statistics.median(float(row[key]) for row in batch)

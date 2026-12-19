@@ -83,6 +83,19 @@ def sample(folder, skip, compression=False, toggle=None):
                     if "NutProbe regions point=" in line]
             row += (f"  region opens/ms at ready={a['opens']}/{int(a['openNs']) / 1e6:.1f}"
                     f" interval={int(b['opens']) - int(a['opens'])}/{(int(b['openNs']) - int(a['openNs'])) / 1e6:.1f}")
+            for key in ("stageAppends", "stageReuses", "stageFailed", "guardedWrites", "reboundWrites", "guardFailures"):
+                if key in b:
+                    row += f"  {key}={int(b[key]) - int(a[key])}"
+        if "gzipGatherFilesTotal" in end:
+            row += (f"  gathered={delta('gzipGatherFilesTotal')} busy={delta('gzipGatherBusyTotal')}"
+                    f" avoidedWrites={delta('gzipAvoidedWritesTotal')}")
+        if "-Dnut.compareEmptyTickets=true" in settings:
+            saves = [dict(re.findall(r"(\w+)=(\d+)", line)) for line in text.splitlines()
+                     if "[NutSave] merged=true" in line]
+            if len(saves) != len(rounds):
+                raise ValueError(f"{folder} has incomplete ticket comparison metrics")
+            for key in ("emptyTicketHits", "emptyTicketChecks", "occupiedTicketWrites"):
+                row += f"  {key}={sum(int(s[key]) for s in saves)}"
         if "gzipCrcBytesTotal" in end:
             row += f"  combinedMiB={delta('gzipCrcBytesTotal') / 1048576:.1f}"
         if "zlibReuseTotal" in end:

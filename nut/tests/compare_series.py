@@ -1,5 +1,6 @@
 """Compare paired, stopped lab replays. Only the core and specified core options may differ."""
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -20,7 +21,10 @@ def require(ok, message):
 def measure(folder, skip):
     identity, timing = compare_lab.read(folder, skip, quiet=True)
     metadata = json.loads((folder / "writer-run.json").read_text("utf8"))
-    require(metadata["base"] and metadata["metrics"] == 2, "need a common stopped seed and current counters")
+    require(metadata.get("base") and metadata.get("metrics") == 2, "need a common stopped seed and current counters")
+    jars = list(folder.glob("Crucible-*-server.jar"))
+    require(len(jars) == 1 and jars[0].resolve() == folder.resolve() / jars[0].name, "ambiguous core in lab")
+    require(hashlib.sha256(jars[0].read_bytes()).hexdigest() == metadata["jar"], "tested core changed")
     settings = {}
     keep = []
     for line in metadata.pop("flags"):
@@ -50,9 +54,12 @@ def measure(folder, skip):
         require(len(points) == 2 and [p[0] for p in points] == ["ready", "drained"]
                 and points[0][1] == points[1][1], "thread changed during sampling")
         timing[key] = (int(points[1][2]) - int(points[0][2])) / 1048576
-    gc = re.findall(r"NutProbe gc point=\w+ collections=(\d+) millis=(\d+)", text)
-    for i, key in enumerate(("gcCount", "gcMs")):
+        require(timing[key] >= 0, "allocation counter reversed")
+    gc = re.findall(r"NutProbe gc point=(\w+) collections=(\d+) millis=(\d+)", text)
+    require([row[0] for row in gc] == ["ready", "drained"], "incomplete GC sampling")
+    for i, key in enumerate(("gcCount", "gcMs"), 1):
         timing[key] = int(gc[1][i]) - int(gc[0][i])
+        require(timing[key] >= 0, "GC counter reversed")
     return (identity, metadata, sorted(keep)), variant, timing
 
 
@@ -70,7 +77,8 @@ def compare(left, right, skip=2):
         print(label, jar[:12], sorted(k for k, v in settings.items() if v == "true"))
     print("Medians across runs except maximumTickMs (worst). Memory and GC include warmup.")
     print("metric                 control    candidate      change     individual runs")
-    for name in ("worldPassMs", "fmlMs", "saveTickMs", "ordinaryMs", "medianMs", "p95Ms", "p99Ms",
+    for name in ("worldPassMs", "levelMs", "fmlMs", "chunkProviderMs", "otherWorldMs", "configMs",
+                 "saveTickMs", "ordinaryMs", "medianMs", "p95Ms", "p99Ms",
                  "maximumTickMs", "allTicksMeanMs", "idleObservedMs", "drainMs", "mainMiB", "fileMiB",
                  "gcCount", "gcMs"):
         raw = [[sample[2][name] for sample in group] for group in groups]
