@@ -48,6 +48,7 @@ with tempfile.TemporaryDirectory() as temp:
                     "-cp", dev_cp, "-d", temp, *sorted((root / "nut/tests/dev").glob("*Test.java"))],
                    cwd=temp, check=True)
     listener_cp = dev_cp + os.pathsep + str(next(libs.rglob("asm-all-5.0.3.jar")))
+    run_test("HookShapeTest", str(dev), str(jar), classpath=listener_cp)
     for stride in (0, 1, 128, 3):
         run_test("io.github.crucible.nut.ListenerProfileTest", classpath=listener_cp,
                  flags=["-Dnut.profileTicks=100", "-Dnut.profilePhases=true", "-Dnut.listenerStride=" + str(stride)])

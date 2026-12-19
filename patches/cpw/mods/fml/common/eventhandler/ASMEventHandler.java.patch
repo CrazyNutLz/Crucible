@@ -37,20 +37,20 @@
              if (!event.isCancelable() || !event.isCanceled() || subInfo.receiveCanceled())
              {
 -                handler.invoke(event);
++                // Keep exactly one handler.invoke site. MobiusCore instruments
++                // this sequence before launch, even with profiling disabled.
++                long token = 0;
 +                if (NUT_LISTENERS && event.getClass() == cpw.mods.fml.common.gameevent.TickEvent.WorldTickEvent.class
-+                        && io.github.crucible.nut.TickProfile.ACTIVE != null)
-+                {
-+                    cpw.mods.fml.common.gameevent.TickEvent.WorldTickEvent tick =
-+                            (cpw.mods.fml.common.gameevent.TickEvent.WorldTickEvent) event;
-+                    io.github.crucible.nut.TickProfile profile = io.github.crucible.nut.TickProfile.ACTIVE;
-+                    long token = tick.side == cpw.mods.fml.relauncher.Side.SERVER ? profile.beginListener() : 0L;
-+                    try {
-+                        handler.invoke(event);
-+                    } finally {
-+                        profile.endListener(token, nutCallback, tick.phase == cpw.mods.fml.common.gameevent.TickEvent.Phase.END);
-+                    }
++                        && io.github.crucible.nut.TickProfile.ACTIVE != null
++                        && ((cpw.mods.fml.common.gameevent.TickEvent.WorldTickEvent) event).side == cpw.mods.fml.relauncher.Side.SERVER)
++                    token = io.github.crucible.nut.TickProfile.ACTIVE.beginListener();
++                try {
++                    handler.invoke(event);
++                } finally {
++                    if (token != 0) io.github.crucible.nut.TickProfile.ACTIVE.endListener(token, nutCallback,
++                            ((cpw.mods.fml.common.gameevent.TickEvent.WorldTickEvent) event).phase
++                                    == cpw.mods.fml.common.gameevent.TickEvent.Phase.END);
 +                }
-+                else handler.invoke(event);
              }
          }
          if (GETCONTEXT)
