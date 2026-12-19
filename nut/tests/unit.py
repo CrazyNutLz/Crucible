@@ -17,14 +17,20 @@ with tempfile.TemporaryDirectory() as temp:
                     root / "src/main/java/net/minecraftforge/cauldron/configuration/WorldSaveBatch.java",
                     *sorted((root / "nut/tests").glob("*Test.java")), root / "nut/tests/YamlBench.java"],
                    cwd=temp, check=True)
-    def run(target, *args, flags=()):
-        subprocess.run(["java", "-Xmx384M", "-XX:ActiveProcessorCount=3", *flags, "-cp", cp, target, *args],
+    def run_test(target, *args, flags=(), classpath=cp):
+        subprocess.run(["java", "-Xmx384M", "-XX:ActiveProcessorCount=3", *flags, "-cp", classpath, target, *args],
                        cwd=temp, check=True, timeout=120)
-    run("UnloadQueueTest")
-    run("ChunkMapTest", flags=["-Dnut.sparseChunks=false"])
-    run("ChunkMapTest", *(["bench"] if len(sys.argv) > 3 else []))
+    run_test("UnloadQueueTest")
+    run_test("ChunkMapTest", flags=["-Dnut.sparseChunks=false"])
+    run_test("ChunkMapTest", *(["bench"] if len(sys.argv) > 3 else []))
     for workers in (0, 1, 2, 4):
-        run("io.github.crucible.nut.GzipTest", flags=["-Dnut.gzipWorkers=" + str(workers)])
+        run_test("io.github.crucible.nut.GzipTest", flags=["-Dnut.gzipWorkers=" + str(workers)])
+    dev = root / "eclipse/cauldron/build/libs/cauldron.jar"
+    dev_cp = os.pathsep.join(map(str, [dev.resolve(strict=True), temp] + deps[1:]))
+    subprocess.run(["javac", "--release", "8", "-Xlint:-options", "-encoding", "UTF-8", "-proc:none",
+                    "-cp", dev_cp, "-d", temp, root / "nut/tests/dev/ItemDataTest.java"], cwd=temp, check=True)
+    run_test("cpw.mods.fml.common.registry.ItemDataTest", flags=["-Dnut.packItemData=true", "-Dnut.saveTimings=false"],
+             classpath=dev_cp)
     for flags in ([], ["-Dnut.mergeWorldConfigs=false", "-Dnut.saveTimings=false"]):
         with tempfile.TemporaryDirectory(dir=temp) as run:
             output = subprocess.check_output(["java", *flags, "-cp", cp, "BatchTest"], cwd=run, text=True,

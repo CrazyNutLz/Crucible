@@ -1,7 +1,10 @@
 package io.github.crucible.nut;
 
 import java.io.BufferedOutputStream;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
+import java.io.DataOutput;
 import java.io.DataOutputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -33,6 +36,8 @@ public final class ParallelGzip extends OutputStream {
     private static final AtomicLong parallelFiles = new AtomicLong();
     private static final AtomicLong completed = new AtomicLong();
     private static final AtomicLong fallbacks = new AtomicLong();
+    private static final AtomicLong sharedWrites = new AtomicLong();
+    private static final AtomicLong sharedJobs = new AtomicLong();
 
     private static final class Pool {
         static final AtomicInteger ids = new AtomicInteger();
@@ -58,7 +63,8 @@ public final class ParallelGzip extends OutputStream {
 
     public static String stats() {
         return "gzipWorkers=" + WORKERS + " gzipFilesTotal=" + parallelFiles.get()
-                + " gzipBlocksTotal=" + completed.get() + " gzipFallbacksTotal=" + fallbacks.get();
+                + " gzipBlocksTotal=" + completed.get() + " gzipSharedJobsTotal=" + sharedJobs.get()
+                + " gzipSharedWritesTotal=" + sharedWrites.get() + " gzipFallbacksTotal=" + fallbacks.get();
     }
 
     @FunctionalInterface
@@ -77,7 +83,7 @@ public final class ParallelGzip extends OutputStream {
             }
             ParallelGzip gzip = new ParallelGzip(out);
             try {
-                DataOutputStream data = new DataOutputStream(new BufferedOutputStream(gzip));
+                DataOutputStream data = new EncoderStream(gzip);
                 encoder.write(data);
                 data.flush();
                 gzip.finish();
@@ -89,8 +95,60 @@ public final class ParallelGzip extends OutputStream {
         }
     }
 
+    /**
+     * The same validated ItemData is present in every dimension. Compress its
+     * exact NBT bytes once, at a DEFLATE block boundary. No cross-save cache.
+     * Only the immutable block is shared, never the preceding or following bytes.
+     */
+    public static final class Payload {
+        private final Block original;
+        private final Part shared;
+
+        public Payload(ByteArrayOutputStream source) throws IOException {
+            original = new Block(source.size());
+            source.writeTo(original);
+            int n = original.size();
+            Part part = WORKERS > 0 && n >= BLOCK && n <= 4 * 1024 * 1024 ? new Part(original, true) : null;
+            shared = part != null && part.future != null ? part : null;
+            if (shared != null) sharedJobs.incrementAndGet();
+        }
+
+        public DataInputStream open() {
+            return original.open();
+        }
+
+        public boolean writeTo(DataOutput out) throws IOException {
+            if (out instanceof EncoderStream && shared != null) {
+                ((EncoderStream) out).append(shared);
+            } else if (out instanceof EncoderStream || out.getClass() == DataOutputStream.class) {
+                original.writeTo((DataOutputStream) out);
+            } else {
+                return false;
+            }
+            return true;
+        }
+    }
+
+    private static final class EncoderStream extends DataOutputStream {
+        private final ParallelGzip gzip;
+
+        EncoderStream(ParallelGzip gzip) {
+            super(new BufferedOutputStream(gzip));
+            this.gzip = gzip;
+        }
+
+        void append(Part part) throws IOException {
+            flush();
+            if (gzip.current.size() != 0) gzip.dispatch();
+            gzip.enqueue(part);
+            written = (int) Math.min(Integer.MAX_VALUE, (long) written + part.block.size());
+        }
+    }
+
     private static final class Block extends ByteArrayOutputStream {
         Block(int initialSize) { super(initialSize); }
+
+        DataInputStream open() { return new DataInputStream(new ByteArrayInputStream(buf, 0, count)); }
 
         void checksum(CRC32 crc) { crc.update(buf, 0, count); }
 
@@ -119,10 +177,12 @@ public final class ParallelGzip extends OutputStream {
 
     private static final class Part {
         final Block block;
+        final boolean shared;
         Future<byte[]> future;
 
-        Part(Block block) {
+        Part(Block block, boolean shared) {
             this.block = block;
+            this.shared = shared;
             try {
                 future = Pool.executor.submit(() -> block.deflate(false));
             } catch (RejectedExecutionException full) {
@@ -131,14 +191,15 @@ public final class ParallelGzip extends OutputStream {
         }
 
         void cancel() {
-            if (future != null) future.cancel(false);
+            if (!shared && future != null) future.cancel(false);
         }
 
         byte[] bytes() throws IOException {
             if (future != null) {
                 try {
                     byte[] bytes = future.get(2, TimeUnit.SECONDS);
-                    completed.incrementAndGet();
+                    if (shared) sharedWrites.incrementAndGet();
+                    else completed.incrementAndGet();
                     return bytes;
                 } catch (InterruptedException interrupted) {
                     Thread.currentThread().interrupt();
@@ -179,16 +240,20 @@ public final class ParallelGzip extends OutputStream {
     }
 
     private void dispatch() throws IOException {
+        enqueue(new Part(current, false));
+        current = new Block(BLOCK);
+    }
+
+    private void enqueue(Part part) throws IOException {
         if (pending == null) {
             pending = new ArrayDeque<>(WINDOW);
             crc = new CRC32();
             target.write(HEADER);
         }
         if (pending.size() >= WINDOW) target.write(pending.removeFirst().bytes());
-        current.checksum(crc);
-        size += current.size();
-        pending.addLast(new Part(current));
-        current = new Block(BLOCK);
+        part.block.checksum(crc);
+        size += part.block.size();
+        pending.addLast(part);
     }
 
     private void finish() throws IOException {

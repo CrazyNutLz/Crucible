@@ -119,6 +119,40 @@ public final class GzipTest {
         verify(source, packed);
     }
 
+    static void shared() throws Exception {
+        Random r = new Random(710);
+        ByteArrayOutputStream rows = new ByteArrayOutputStream();
+        byte[] source = new byte[block * 5 + 13];
+        r.nextBytes(source);
+        rows.write(source);
+        ParallelGzip.Payload image = new ParallelGzip.Payload(rows);
+        rows.reset();
+        rows.write(0);
+        for (int n : new int[]{0, 1, 8191, 8192, 8193, block, block * 3 + 1}) {
+            byte[] prefix = new byte[n];
+            byte[] suffix = new byte[n == 0 ? 0 : n + 21];
+            r.nextBytes(prefix);
+            r.nextBytes(suffix);
+            ByteArrayOutputStream plain = new ByteArrayOutputStream();
+            plain.write(prefix);
+            plain.write(source);
+            plain.write(source);
+            plain.write(suffix);
+            ByteArrayOutputStream packed = new ByteArrayOutputStream();
+            ParallelGzip.writeFile(packed, data -> {
+                data.write(prefix);
+                if (!image.writeTo(data) || !image.writeTo(data)) throw new AssertionError("payload");
+                data.write(suffix);
+                if (data.size() != plain.size()) throw new AssertionError("logical stream size");
+            });
+            verify(plain.toByteArray(), packed.toByteArray());
+        }
+        if (Integer.getInteger("nut.gzipWorkers", 0) > 0) {
+            String stats = ParallelGzip.stats();
+            if (!stats.contains("gzipSharedJobsTotal=1 gzipSharedWritesTotal=14 ")) throw new AssertionError(stats);
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         if (ParallelGzip.enabledFor(new ByteArrayOutputStream())) throw new AssertionError("memory stream");
         File f = File.createTempFile("nut-gzip", ".dat");
@@ -142,6 +176,7 @@ public final class GzipTest {
                 tests += 2;
             }
         }
+        shared();
         failures();
         contention();
         String stats = ParallelGzip.stats();

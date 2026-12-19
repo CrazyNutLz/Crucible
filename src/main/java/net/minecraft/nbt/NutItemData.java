@@ -1,8 +1,7 @@
 package net.minecraft.nbt;
 
-import java.io.ByteArrayInputStream;
+import io.github.crucible.nut.ParallelGzip;
 import java.io.ByteArrayOutputStream;
-import java.io.DataInputStream;
 import java.io.DataOutput;
 import java.io.DataOutputStream;
 import java.io.IOException;
@@ -18,7 +17,7 @@ import java.util.List;
  */
 public final class NutItemData extends AbstractList<NBTBase> {
     public static final class Image {
-        private final byte[] bytes;
+        private final ParallelGzip.Payload payload;
         private final int size;
 
         public Image(NBTTagList source) throws IOException {
@@ -26,7 +25,7 @@ public final class NutItemData extends AbstractList<NBTBase> {
                 throw new IllegalArgumentException("Expected a nonempty FML item list");
             ByteArrayOutputStream buffer = new ByteArrayOutputStream();
             source.write(new DataOutputStream(buffer));
-            bytes = buffer.toByteArray();
+            payload = new ParallelGzip.Payload(buffer);
             size = source.tagCount();
         }
 
@@ -43,9 +42,7 @@ public final class NutItemData extends AbstractList<NBTBase> {
     }
 
     boolean writePacked(DataOutput out) throws IOException {
-        if (editable != null || out.getClass() != DataOutputStream.class) return false;
-        out.write(image.bytes);
-        return true;
+        return editable == null && image.payload.writeTo(out);
     }
 
     private List<NBTBase> list() {
@@ -57,8 +54,7 @@ public final class NutItemData extends AbstractList<NBTBase> {
         if (editable == null) {
             NBTTagList decoded = new NBTTagList();
             try {
-                decoded.func_152446_a(new DataInputStream(new ByteArrayInputStream(image.bytes)), 0,
-                        NBTSizeTracker.field_152451_a);
+                decoded.func_152446_a(image.payload.open(), 0, NBTSizeTracker.field_152451_a);
             } catch (IOException e) {
                 throw new IllegalStateException("Cannot decode in-memory FML item list", e);
             }
