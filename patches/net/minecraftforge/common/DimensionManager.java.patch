@@ -1,15 +1,17 @@
 --- ../src-base/minecraft/net/minecraftforge/common/DimensionManager.java
 +++ ../src-work/minecraft/net/minecraftforge/common/DimensionManager.java
-@@ -11,6 +11,8 @@
+@@ -11,6 +11,10 @@
  import java.util.Map.Entry;
  import java.util.concurrent.ConcurrentMap;
  
 +import io.github.crucible.CrucibleConfigs;
++import io.github.crucible.nut.EmptyWorldUnloads;
++import net.minecraft.world.storage.ThreadedFileIOBase;
 +import io.github.crucible.util.BukkitEnumHelper;
  import org.apache.logging.log4j.Level;
  
  import com.google.common.collect.HashMultiset;
-@@ -21,7 +23,6 @@
+@@ -21,7 +25,6 @@
  import cpw.mods.fml.common.FMLLog;
  import net.minecraft.nbt.NBTTagCompound;
  import net.minecraft.server.MinecraftServer;
@@ -17,7 +19,7 @@
  import net.minecraft.world.World;
  import net.minecraft.world.WorldManager;
  import net.minecraft.world.WorldProvider;
-@@ -34,6 +35,14 @@
+@@ -34,6 +37,14 @@
  import net.minecraft.world.storage.ISaveHandler;
  import net.minecraft.world.storage.SaveHandler;
  import net.minecraftforge.event.world.WorldEvent;
@@ -32,7 +34,7 @@
  
  public class DimensionManager
  {
-@@ -46,6 +55,11 @@
+@@ -46,6 +57,34 @@
      private static BitSet dimensionMap = new BitSet(Long.SIZE << 4);
      private static ConcurrentMap<World, World> weakWorldMap = new MapMaker().weakKeys().weakValues().<World,World>makeMap();
      private static Multiset<Integer> leakedWorlds = HashMultiset.create();
@@ -41,10 +43,33 @@
 +    private static ArrayList<Integer> bukkitDims = new ArrayList<Integer>(); // used to keep track of Bukkit dimensions
 +    private static final String FILE_SEPARATOR = System.getProperty("file.separator");
 +    // Cauldron end
++    private static final EmptyWorldUnloads<WorldServer> nutEmpty = new EmptyWorldUnloads<WorldServer>(
++            Integer.getInteger("nut.unloadDelayTicks", 0)) {
++        protected boolean stillEmpty(int id, WorldServer w) {
++            return worlds.get(id) == w && w.provider.dimensionId == id && isDimensionRegistered(id)
++                    && !shouldLoadSpawn(id) && w.playerEntities.isEmpty()
++                    && w.theChunkProviderServer.getLoadedChunkCount() == 0
++                    && ForgeChunkManager.getPersistentChunksFor(w).isEmpty();
++        }
++        protected boolean canWait(WorldServer w) {
++            return MinecraftServer.getServer().isServerRunning() && !w.levelSaving && w.nutNoPendingWork();
++        }
++        protected boolean busy() {
++            return ThreadedFileIOBase.threadedIOInstance.nutHasPendingWrites();
++        }
++        protected boolean unload(WorldServer w) {
++            return MinecraftServer.getServer().server.unloadWorld(w.getWorld(), true);
++        }
++        protected void report(int id, String action, int ticks, long elapsedMs, long unloadMs) {
++            if (Boolean.getBoolean("nut.unloadTimings") || "limit".equals(action))
++                FMLLog.info("[NutUnload] dim=%d action=%s ticks=%d elapsedMs=%d unloadMs=%d",
++                        id, action, ticks, elapsedMs, unloadMs);
++        }
++    };
  
      public static boolean registerProviderType(int id, Class<? extends WorldProvider> provider, boolean keepLoaded)
      {
-@@ -53,7 +67,23 @@
+@@ -53,7 +92,23 @@
          {
              return false;
          }
@@ -68,7 +93,7 @@
          spawnSettings.put(id, keepLoaded);
          return true;
      }
-@@ -157,28 +187,33 @@
+@@ -157,28 +212,33 @@
  
      public static Integer[] getIDs(boolean check)
      {
@@ -116,7 +141,8 @@
          return getIDs();
      }
      public static Integer[] getIDs()
-@@ -191,12 +226,23 @@
+@@ -191,12 +251,24 @@
++        if (nutEmpty.enabled()) nutEmpty.cancel(id);
          if (world != null)
          {
              worlds.put(id, world);
@@ -141,7 +167,7 @@
              worlds.remove(id);
              MinecraftServer.getServer().worldTickTimes.remove(id);
              FMLLog.info("Unloading dimension %d", id);
-@@ -224,6 +270,7 @@
+@@ -224,6 +296,7 @@
      }
  
      public static void initDimension(int dim) {
@@ -149,7 +175,7 @@
          WorldServer overworld = getWorld(0);
          if (overworld == null)
          {
-@@ -231,6 +278,12 @@
+@@ -231,6 +304,12 @@
          }
          try
          {
@@ -162,7 +188,7 @@
              DimensionManager.getProviderType(dim);
          }
          catch (Exception e)
-@@ -242,9 +295,63 @@
+@@ -242,9 +321,63 @@
          ISaveHandler savehandler = overworld.getSaveHandler();
          WorldSettings worldSettings = new WorldSettings(overworld.getWorldInfo());
  
@@ -227,7 +253,7 @@
          if (!mcServer.isSinglePlayer())
          {
              world.getWorldInfo().setGameType(mcServer.getGameType());
-@@ -253,6 +360,79 @@
+@@ -253,6 +386,79 @@
          mcServer.func_147139_a(mcServer.func_147135_j());
      }
  
@@ -307,7 +333,7 @@
      public static WorldServer getWorld(int id)
      {
          return worlds.get(id);
-@@ -266,7 +446,7 @@
+@@ -266,7 +472,7 @@
      public static boolean shouldLoadSpawn(int dim)
      {
          int id = getProviderType(dim);
@@ -316,17 +342,26 @@
      }
  
      static
-@@ -306,7 +486,8 @@
+@@ -306,7 +512,17 @@
      }
  
++    // Only the core's last-chunk transition is eligible. Direct Forge and
++    // Bukkit requests retain their normal timing, even for empty worlds.
++    public static void nutUnloadEmptyWorld(WorldServer w) {
++        int id = w.provider.dimensionId;
++        if (nutEmpty.enabled() && id != 0 && !unloadQueue.contains(id)) nutEmpty.request(id, w);
++        else unloadWorld(id);
++    }
++
      public static void unloadWorld(int id) {
 -        unloadQueue.add(id);
++        if (nutEmpty.enabled()) nutEmpty.cancel(id);
 +        if (!shouldLoadSpawn(id)) // Cauldron - prevent mods from force unloading if we have it disabled
 +            unloadQueue.add(id);
      }
  
      /*
-@@ -315,26 +496,9 @@
+@@ -315,26 +531,10 @@
      public static void unloadWorlds(Hashtable<Integer, long[]> worldTickTimes) {
          for (int id : unloadQueue) {
              WorldServer w = worlds.get(id);
@@ -355,7 +390,8 @@
              }
          }
          unloadQueue.clear();
-@@ -425,4 +589,45 @@
++        nutEmpty.tick();
+@@ -425,4 +625,45 @@
              return null;
          }
      }

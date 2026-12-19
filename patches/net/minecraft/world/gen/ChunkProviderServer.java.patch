@@ -543,7 +543,7 @@
 -                    this.loadedChunkHashMap.remove(olong.longValue());
 +                    ForgeChunkManager.putDormantChunk(chunkcoordinates, chunk);
 +                    if(this.loadedChunkHashMap_KC.rawThermos().size() == 0 && ForgeChunkManager.getPersistentChunksFor(this.worldObj).size() == 0 && !DimensionManager.shouldLoadSpawn(this.worldObj.provider.dimensionId)){
-+                        DimensionManager.unloadWorld(this.worldObj.provider.dimensionId);
++                        DimensionManager.nutUnloadEmptyWorld(this.worldObj);
 +                        return currentChunkProvider.unloadQueuedChunks();
 +                    }
                  }

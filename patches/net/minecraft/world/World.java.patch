@@ -1605,7 +1605,7 @@
          {
              dest.add(entity);
          }
-@@ -4029,4 +4838,132 @@
+@@ -4029,4 +4838,138 @@
          }
          return count;
      }
@@ -1736,5 +1736,11 @@
 +            }
 +        });
 +        return true;
++    }
++
++    protected final boolean nutNoEntityWork()
++    {
++        return loadedEntityList.isEmpty() && unloadedEntityList.isEmpty() && weatherEffects.isEmpty()
++                && loadedTileEntityList.isEmpty() && addedTileEntityList.isEmpty() && field_147483_b.isEmpty();
 +    }
  }
