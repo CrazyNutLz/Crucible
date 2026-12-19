@@ -1,0 +1,185 @@
+package io.github.crucible.nut;
+
+import java.util.Arrays;
+import java.util.function.Consumer;
+
+/** Single writer. Only strings and numeric data may cross the publication boundary. */
+final class ProfileWindow {
+    final Dimensions worlds;
+    final Samples types, locations;
+    long calls, updates, samples, sampledNs, incomplete;
+    int tickCount, lastTick, number, discarded;
+
+    ProfileWindow(int dimensions, int machines, int coordinates) {
+        worlds = new Dimensions(dimensions);
+        types = new Samples(machines);
+        locations = new Samples(coordinates);
+    }
+
+    void world(int id, long nanos, long tileNs, long tiles) {
+        calls++;
+        updates += tiles;
+        worlds.record(id, nanos, tileNs, tiles);
+    }
+
+    void sample(String name, int meta, int dim, int x, int y, int z, long time) {
+        samples++;
+        sampledNs += time;
+        types.record(name, meta, 0, 0, 0, 0, time);
+        locations.record(name, meta, dim, x, y, z, time);
+    }
+
+    void publish(Consumer<String> sink, int limit, int stride) {
+        String tag = "[NutProfile] window=" + number;
+        sink.accept(tag + " ticks=" + tickCount + " lastTick=" + lastTick + " stride=" + stride
+                + " worlds=" + calls + " updates=" + updates + " samples=" + samples
+                + " sampledNs=" + sampledNs + " incomplete=" + incomplete
+                + " droppedWindows=" + discarded + " overflowWorlds=" + worlds.missed
+                + " overflowTypes=" + types.missed + " overflowPositions=" + locations.missed);
+        for (int i : worlds.top(limit)) {
+            if (i < 0) break;
+            sink.accept(tag + " dim=" + worlds.ids[i] + " calls=" + worlds.count[i]
+                    + " worldNs=" + worlds.total[i] + " peakNs=" + worlds.peak[i]
+                    + " tileNs=" + worlds.tileTime[i] + " updates=" + worlds.updates[i]);
+        }
+        types.publish(tag, sink, limit, false);
+        locations.publish(tag, sink, limit, true);
+    }
+
+    void clear() {
+        calls = updates = samples = sampledNs = incomplete = 0;
+        tickCount = 0;
+        worlds.clear();
+        types.clear();
+        locations.clear();
+    }
+
+    // Fixed half-full linear probing. At capacity, existing keys still count.
+    // Unknown keys go into explicit overflow counters and are never conflated.
+    private abstract static class Ranking {
+        final int[] index;
+        final long[] count, total, peak;
+        int size;
+        long missed;
+
+        Ranking(int capacity) {
+            if (capacity < 1 || capacity > 65536 || Integer.bitCount(capacity) != 1)
+                throw new IllegalArgumentException("Expected power of two capacity");
+            index = new int[capacity * 2];
+            count = new long[capacity];
+            total = new long[capacity];
+            peak = new long[capacity];
+        }
+
+        final int slot(int hash) {
+            int mixed = hash * 0x9E3779B9;
+            return (mixed ^ (mixed >>> 16)) & (index.length - 1);
+        }
+
+        final int insert(int slot) {
+            if (size == count.length) {
+                missed++;
+                return -1;
+            }
+            int i = size++;
+            index[slot] = i + 1;
+            count[i] = total[i] = peak[i] = 0;
+            return i;
+        }
+
+        final void add(int i, long nanos) {
+            count[i]++;
+            total[i] += nanos;
+            if (nanos > peak[i]) peak[i] = nanos;
+        }
+
+        final void clear() {
+            if (size != 0) Arrays.fill(index, 0);
+            missed = size = 0;
+        }
+
+        final int[] top(int limit) {
+            int[] best = new int[Math.min(limit, size)];
+            Arrays.fill(best, -1);
+            for (int i = 0; i < size; i++) {
+                int j = best.length;
+                while (j > 0 && (best[j - 1] < 0 || total[i] > total[best[j - 1]])) --j;
+                if (j == best.length) continue;
+                System.arraycopy(best, j, best, j + 1, best.length - j - 1);
+                best[j] = i;
+            }
+            return best;
+        }
+    }
+
+    static final class Dimensions extends Ranking {
+        final int[] ids;
+        final long[] tileTime, updates;
+
+        Dimensions(int capacity) {
+            super(capacity);
+            ids = new int[capacity];
+            tileTime = new long[capacity];
+            updates = new long[capacity];
+        }
+
+        void record(int id, long nanos, long tileNs, long tiles) {
+            int p = slot(id);
+            int i;
+            while ((i = index[p] - 1) >= 0 && ids[i] != id) p = (p + 1) & (index.length - 1);
+            if (i < 0) {
+                i = insert(p);
+                if (i < 0) return;
+                ids[i] = id;
+                tileTime[i] = updates[i] = 0;
+            }
+            add(i, nanos);
+            tileTime[i] += tileNs;
+            updates[i] += tiles;
+        }
+    }
+
+    static final class Samples extends Ranking {
+        final String[] names;
+        final int[] metas, dims, xs, ys, zs;
+
+        Samples(int capacity) {
+            super(capacity);
+            names = new String[capacity];
+            metas = new int[capacity];
+            dims = new int[capacity];
+            xs = new int[capacity];
+            ys = new int[capacity];
+            zs = new int[capacity];
+        }
+
+        void record(String name, int meta, int dim, int x, int y, int z, long nanos) {
+            int h = ((name.hashCode() * 31 + meta) * 31 + dim) * 31 + y;
+            int p = slot((h * 19349663 ^ x * 73856093) ^ z * 83492791);
+            int i;
+            while ((i = index[p] - 1) >= 0 && (metas[i] != meta || dims[i] != dim
+                    || xs[i] != x || ys[i] != y || zs[i] != z || !names[i].equals(name)))
+                p = (p + 1) & (index.length - 1);
+            if (i < 0) {
+                i = insert(p);
+                if (i < 0) return;
+                names[i] = name;
+                metas[i] = meta;
+                dims[i] = dim;
+                xs[i] = x;
+                ys[i] = y;
+                zs[i] = z;
+            }
+            add(i, nanos);
+        }
+
+        void publish(String tag, Consumer<String> sink, int limit, boolean positions) {
+            for (int i : top(limit)) {
+                if (i < 0) break;
+                sink.accept(tag + (positions ? " at=" + dims[i] + "," + xs[i] + "," + ys[i] + "," + zs[i] : "")
+                        + " type=" + names[i] + " meta=" + metas[i] + " samples=" + count[i]
+                        + " sampledNs=" + total[i] + " peakNs=" + peak[i]);
+            }
+        }
+    }
+}

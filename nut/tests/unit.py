@@ -21,6 +21,7 @@ with tempfile.TemporaryDirectory() as temp:
         subprocess.run(["java", "-Xmx384M", "-XX:ActiveProcessorCount=3", *flags, "-cp", classpath, target, *args],
                        cwd=temp, check=True, timeout=120)
     run_test("UnloadQueueTest")
+    run_test("io.github.crucible.nut.TickProfileTest")
     run_test("EmptyWorldUnloadsTest")
     run_test("ChunkMapTest", flags=["-Dnut.sparseChunks=false"])
     run_test("ChunkMapTest", *(["bench"] if len(sys.argv) > 3 else []))

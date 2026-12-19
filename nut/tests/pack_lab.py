@@ -15,6 +15,7 @@ import zipfile
 from lab import ROOT, SEED, FILES
 from level_check import compare, metadata, parse_items, unpack, unpack_bytes
 import region_check
+import report_profile
 
 PACK_HASH = "0ab3de26e4d0de80a2df286916570d9af31c3394cb1f44aee8b9aa1f2ead9831"
 BUILD = ROOT / "build"
@@ -267,6 +268,9 @@ def launch(folder, args):
              "-Dnut.notifyIO=" + str(not args.poll_io).lower(),
              "-Dnut.lab.compact=" + str(args.compact).lower(),
              "-Dnut.packItemData=" + str(args.pack_items).lower()]
+    if args.profile_stride:
+        flags.extend(["-Dnut.profileTicks=" + str(args.period), "-Dnut.profileStride=" + str(args.profile_stride),
+                      "-Dnut.profileGT=true"])
     if args.pack_lists:
         flags.append("-Dnut.packSaveLists=true")
     if args.direct_registry:
@@ -364,6 +368,10 @@ def launch(folder, args):
     require("Forge Mod Loader has successfully loaded" in result and "Done (" in result, output)
     if args.base:
         region_check.verify_preserved(args.base, folder)
+    if args.profile_stride:
+        report_profile.verify(result, args.period, args.profile_stride, args.dimensions, args.machines, args.rounds)
+    else:
+        require("[NutProfile] window=" not in result, "profiler should be disabled")
     verify_end(folder, sample)
     if args.watch_io:
         waits = re.findall(r"NutProbe writer round=(\d+) status=(idle|nextSave) checks=(\d+) ms=([\d.]+)", sample)
@@ -601,6 +609,7 @@ if __name__ == "__main__":
     parser.add_argument("--stock-tables", action="store_true")
     parser.add_argument("--poll-io", action="store_true")
     parser.add_argument("--pack-items", action="store_true")
+    parser.add_argument("--profile-stride", type=int, default=0, help="sample one tile per power-of-two group")
     parser.add_argument("--pack-lists", action="store_true", help="check packed mod and fluid list wire bytes")
     parser.add_argument("--direct-registry", action="store_true", help="verify vanilla slot order, still check names and IDs")
     parser.add_argument("--join-forge-unloads", action="store_true", help="join a later Forge request to an existing wait")
@@ -614,6 +623,9 @@ if __name__ == "__main__":
     require(not args.cycle_snapshots or args.cycle_worlds and args.base, "cycle snapshots require a previous fixture")
     require(0 <= args.stall_ms <= 45000 and 0 <= args.unload_delay_ticks <= 1200, "invalid delay")
     require(0 <= args.unloads_per_tick <= 256, "invalid automatic unload limit")
+    require(not args.profile_stride or (1 <= args.profile_stride <= 65536
+            and not (args.profile_stride & (args.profile_stride - 1)) and 100 <= args.period <= 12000),
+            "invalid profile interval or stride")
     require(not args.direct_registry or args.pack_items, "direct check requires packed ItemData")
     require(not args.pack_unload_items or args.pack_items and args.unload_delay_ticks, "enable pack-items and unload scheduling")
     require(not args.join_forge_unloads or args.unload_delay_ticks, "Forge joining needs an existing delay")

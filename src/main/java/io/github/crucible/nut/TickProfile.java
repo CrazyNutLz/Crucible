@@ -1,0 +1,197 @@
+package io.github.crucible.nut;
+
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
+import org.apache.logging.log4j.LogManager;
+
+/** Optional server-thread sampler. Timing never controls a game decision. */
+public final class TickProfile {
+    public static final TickProfile ACTIVE = create();
+
+    private static TickProfile create() {
+        int ticks = Integer.getInteger("nut.profileTicks", 0);
+        if (ticks < 100 || ticks > 12000) return null;
+        int stride = Integer.getInteger("nut.profileStride", 32);
+        int limit = Integer.getInteger("nut.profileTop", 8);
+        int slots = Integer.getInteger("nut.profilePositions", 16384);
+        if (stride < 1 || stride > 65536 || Integer.bitCount(stride) != 1
+                || limit < 1 || limit > 32 || slots < 64 || slots > 65536 || Integer.bitCount(slots) != 1)
+            return null;
+        return new TickProfile(ticks, stride, limit, slots, Boolean.getBoolean("nut.profileGT"),
+                line -> LogManager.getLogger("NutProfile").info(line));
+    }
+
+    private final int ticks, stride, limit;
+    private final boolean metaIds;
+    private final Consumer<String> sink;
+    private final ThreadPoolExecutor reporter;
+    private final AtomicReference<ProfileWindow> spare;
+    private ProfileWindow active;
+
+    private Thread owner;
+    private int dimension, depth, number, discarded, untilGroup, selected, x, y, z, meta;
+    private long updates, tileStart, tileTime, sampleStart;
+    private boolean inside, measuring;
+    private String name;
+    private int random = 0x19930617;
+
+    TickProfile(int ticks, int stride, int limit, int slots, boolean metaIds, Consumer<String> sink) {
+        this.ticks = ticks;
+        this.stride = stride;
+        this.limit = limit;
+        this.metaIds = metaIds;
+        this.sink = sink;
+        active = new ProfileWindow(1024, 1024, slots);
+        spare = new AtomicReference<ProfileWindow>(new ProfileWindow(1024, 1024, slots));
+        reporter = new ThreadPoolExecutor(0, 1, 60, TimeUnit.SECONDS, new ArrayBlockingQueue<Runnable>(1), r -> {
+            Thread t = new Thread(r, "Nut-Profile");
+            t.setDaemon(true);
+            t.setPriority(Thread.NORM_PRIORITY - 1);
+            return t;
+        });
+    }
+
+    public void beginWorld(int id) {
+        if (owner == null) owner = Thread.currentThread();
+        if (owner != Thread.currentThread()) return;
+        dimension = id;
+        tileTime = updates = depth = 0;
+        inside = true;
+        measuring = false;
+    }
+
+    public void beginTiles() {
+        if (owner == Thread.currentThread() && inside && depth++ == 0) tileStart = System.nanoTime();
+    }
+
+    public void beforeTile(Object tile, int blockX, int blockY, int blockZ) {
+        if (owner != Thread.currentThread() || depth != 1) return;
+        updates++;
+        if (measuring) {
+            active.incomplete++;
+            measuring = false;
+        }
+        // One independently chosen position per group. No access to World.rand
+        // and no permanent alignment with a periodic machine or traversal order.
+        if (untilGroup == 0) {
+            random ^= random << 13;
+            random ^= random >>> 17;
+            random ^= random << 5;
+            untilGroup = stride;
+            selected = random & (stride - 1);
+        }
+        if (--untilGroup != selected) return;
+        name = tile.getClass().getName();
+        meta = metaIds ? IDS.get(tile.getClass()).read(tile) : -1;
+        x = blockX;
+        y = blockY;
+        z = blockZ;
+        measuring = true;
+        sampleStart = System.nanoTime();
+    }
+
+    public void afterTile() {
+        if (!measuring || owner != Thread.currentThread() || depth != 1) return;
+        long elapsed = System.nanoTime() - sampleStart;
+        measuring = false;
+        active.sample(name, meta, dimension, x, y, z, elapsed);
+    }
+
+    public void endTiles() {
+        if (owner != Thread.currentThread() || depth == 0 || --depth != 0) return;
+        tileTime += System.nanoTime() - tileStart;
+        if (measuring) {
+            active.incomplete++;
+            measuring = false;
+        }
+    }
+
+    public void endWorld(long elapsed) {
+        if (owner != Thread.currentThread() || !inside) return;
+        active.world(dimension, elapsed, tileTime, updates);
+        inside = false;
+        depth = 0;
+    }
+
+    public void endTick(int tick) {
+        if (owner != Thread.currentThread() || ++active.tickCount < ticks) return;
+        active.lastTick = tick;
+        active.number = ++number;
+        active.discarded = discarded;
+        // Never block a tick on a slow logger. Two buffers put a hard bound
+        // on retained samples, independently of server uptime and load.
+        ProfileWindow next = spare.getAndSet(null);
+        if (next == null) {
+            discarded++;
+            active.clear();
+            return;
+        }
+        ProfileWindow sealed = active;
+        active = next;
+        try {
+            reporter.execute(() -> {
+                try {
+                    sealed.publish(sink, limit, stride);
+                } finally {
+                    sealed.clear();
+                    spare.set(sealed);
+                }
+            });
+        } catch (RejectedExecutionException stopped) {
+            discarded++;
+            sealed.clear();
+            spare.set(sealed);
+        }
+    }
+
+    public void close() {
+        reporter.shutdown();
+    }
+
+    boolean await(long millis) throws InterruptedException {
+        return reporter.awaitTermination(millis, TimeUnit.MILLISECONDS);
+    }
+
+    // Only the two exact GT classes with a verified side-effect-free public
+    // getter. The fallback covers missing APIs, other mods and derived tiles.
+    private static final ClassValue<MetaReader> IDS = new ClassValue<MetaReader>() {
+        @Override
+        protected MetaReader computeValue(Class<?> type) {
+            String name = type.getName();
+            if (name.equals("gregtech.api.metatileentity.BaseMetaTileEntity")
+                    || name.equals("gregtech.api.metatileentity.BaseMetaPipeEntity")) {
+                try {
+                    return new MetaReader(MethodHandles.publicLookup().findVirtual(type, "getMetaTileID",
+                            MethodType.methodType(int.class)).asType(MethodType.methodType(int.class, Object.class)));
+                } catch (ReflectiveOperationException | LinkageError | RuntimeException unavailable) {
+                    // Unknown pack revision. Report the concrete class only.
+                }
+            }
+            return new MetaReader(null);
+        }
+    };
+
+    private static final class MetaReader {
+        private MethodHandle getter;
+        MetaReader(MethodHandle getter) { this.getter = getter; }
+
+        int read(Object tile) {
+            if (getter == null) return -1;
+            try {
+                return (int) getter.invokeExact(tile);
+            } catch (VirtualMachineError | ThreadDeath fatal) {
+                throw fatal;
+            } catch (Throwable unavailable) {
+                getter = null;
+                return -1;
+            }
+        }
+    }
+}
