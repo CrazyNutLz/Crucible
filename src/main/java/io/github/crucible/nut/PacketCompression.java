@@ -23,7 +23,33 @@ public final class PacketCompression {
     private static final AtomicLong submitted = new AtomicLong(), hits = new AtomicLong();
     private static final AtomicLong busy = new AtomicLong(), early = new AtomicLong();
     private static final AtomicLong changed = new AtomicLong(), errors = new AtomicLong();
+    private static final AtomicLong skipped = new AtomicLong();
+    private static final Admission admission = ENABLED && Boolean.parseBoolean(
+            System.getProperty("nut.packetBackoff", "true")) ? new Admission() : null;
     private static volatile boolean stopped;
+
+    /**
+     * A handoff is wasteful when encoding usually starts immediately. Eight
+     * consecutive early sends reduce speculative copies to one probe in 16.
+     * A ready result restores normal admission. This never delays a packet.
+     */
+    static final class Admission {
+        private final AtomicInteger tooSoon = new AtomicInteger();
+        private final AtomicInteger probes = new AtomicInteger();
+
+        boolean offer() {
+            return tooSoon.get() < 8 || (probes.incrementAndGet() & 15) == 0;
+        }
+
+        void early() {
+            int n = tooSoon.get();
+            if (n < 8) tooSoon.compareAndSet(n, n + 1);
+        }
+
+        void ready() {
+            tooSoon.set(0);
+        }
+    }
 
     private PacketCompression() {}
 
@@ -65,10 +91,12 @@ public final class PacketCompression {
                         changed.incrementAndGet();
                         return null;
                     }
+                    if (admission != null) admission.ready();
                     hits.incrementAndGet();
                     return job.output;
                 }
             }
+            if (index == -1 && admission != null) admission.early();
             early.incrementAndGet();
             return null;
         }
@@ -77,6 +105,10 @@ public final class PacketCompression {
     public static Ticket offer(byte[] bytes, int level) {
         if (!ENABLED || stopped || bytes.length < MIN || bytes.length > MAX || level < -1 || level > 9)
             return null;
+        if (admission != null && !admission.offer()) {
+            skipped.incrementAndGet();
+            return null;
+        }
         if (!Pool.credits.tryAcquire()) {
             busy.incrementAndGet();
             return null;
@@ -143,7 +175,7 @@ public final class PacketCompression {
     public static String stats() {
         return "packetWorkers=" + (ENABLED ? WORKERS : 0) + " packetSubmitted=" + submitted.get()
                 + " packetHits=" + hits.get() + " packetBusy=" + busy.get() + " packetEarly=" + early.get()
-                + " packetChanged=" + changed.get() + " packetErrors=" + errors.get();
+                + " packetChanged=" + changed.get() + " packetErrors=" + errors.get() + " packetSkipped=" + skipped.get();
     }
 
     public static void close() {

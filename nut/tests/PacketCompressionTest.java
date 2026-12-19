@@ -107,7 +107,23 @@ public final class PacketCompressionTest {
         idle();
     }
 
+    private static void backoff() {
+        PacketCompression.Admission admission = new PacketCompression.Admission();
+        for (int i = 0; i < 8; i++) {
+            require(admission.offer());
+            admission.early();
+        }
+        for (int group = 0; group < 3; group++) {
+            for (int i = 0; i < 15; i++) require(!admission.offer());
+            require(admission.offer());
+            admission.early();
+        }
+        admission.ready();
+        for (int i = 0; i < 100; i++) require(admission.offer());
+    }
+
     public static void main(String[] args) throws Exception {
+        backoff();
         for (int n : new int[]{0, 65535, 1048577})
             require(PacketCompression.offer(new byte[n], 4) == null);
         byte[] data = new byte[65536];
