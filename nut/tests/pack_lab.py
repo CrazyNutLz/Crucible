@@ -267,6 +267,8 @@ def launch(folder, args):
              "-Dnut.notifyIO=" + str(not args.poll_io).lower(),
              "-Dnut.lab.compact=" + str(args.compact).lower(),
              "-Dnut.packItemData=" + str(args.pack_items).lower()]
+    if args.direct_registry:
+        flags.append("-Dnut.directRegistryCheck=true")
     if args.cpu_report:
         flags.append("-Xlog:gc=info:file=gc-lab.log:time,uptime,level,tags")
     cmd = ["java", "-XX:ActiveProcessorCount=4", "-Xms1G", "-Xmx9G", "-Duser.language=en",
@@ -520,6 +522,8 @@ def launch(folder, args):
                 and int(events) >= args.dimensions + 1, (row, events, unique))
         if args.pack_items:
             require(int(row["itemDataHits"]) > 0 and row["itemDataInvalidations"] == "0", row)
+            if args.direct_registry:
+                require(int(row["directRegistryChecks"]) == 2 * int(row["itemDataHits"]), row)
     if args.workers:
         require(int(rows[-1]["gzipBlocksTotal"]) > 0, "parallel compression was not exercised")
         if args.pack_items and "gzipSharedWritesTotal" in rows[-1]:
@@ -571,6 +575,7 @@ if __name__ == "__main__":
     parser.add_argument("--stock-tables", action="store_true")
     parser.add_argument("--poll-io", action="store_true")
     parser.add_argument("--pack-items", action="store_true")
+    parser.add_argument("--direct-registry", action="store_true", help="verify vanilla slot order, still check names and IDs")
     parser.add_argument("--join-forge-unloads", action="store_true", help="join a later Forge request to an existing wait")
     parser.add_argument("--duplicate-forge", action="store_true", help="also request the waiting dimension through Forge")
     parser.add_argument("--pack-unload-items", action="store_true", help="reuse verified ItemData in one group of requests")
@@ -582,6 +587,7 @@ if __name__ == "__main__":
     require(not args.cycle_snapshots or args.cycle_worlds and args.base, "cycle snapshots require a previous fixture")
     require(0 <= args.stall_ms <= 45000 and 0 <= args.unload_delay_ticks <= 1200, "invalid delay")
     require(0 <= args.unloads_per_tick <= 256, "invalid automatic unload limit")
+    require(not args.direct_registry or args.pack_items, "direct check requires packed ItemData")
     require(not args.pack_unload_items or args.pack_items and args.unload_delay_ticks, "enable pack-items and unload scheduling")
     require(not args.join_forge_unloads or args.unload_delay_ticks, "Forge joining needs an existing delay")
     require(not args.duplicate_forge or (args.join_forge_unloads
