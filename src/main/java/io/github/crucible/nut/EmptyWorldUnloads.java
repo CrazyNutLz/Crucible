@@ -38,8 +38,14 @@ public abstract class EmptyWorldUnloads<W, B> {
     private Request<W, B> active;
     private final int limit;
     private final int perTick;
+    private final boolean paceExpired;
 
     protected EmptyWorldUnloads(int ticks, int perTick) {
+        this(ticks, perTick, Boolean.getBoolean("nut.paceExpiredUnloads"));
+    }
+
+    protected EmptyWorldUnloads(int ticks, int perTick, boolean paceExpired) {
+        this.paceExpired = paceExpired && perTick > 0;
         limit = Math.max(0, Math.min(1200, ticks));
         this.perTick = perTick <= 0 ? Integer.MAX_VALUE : perTick;
     }
@@ -105,9 +111,10 @@ public abstract class EmptyWorldUnloads<W, B> {
                 report(id, "cancel", request.ticks, elapsed(request.start), 0);
                 continue;
             }
-            // A whole group can become ready on the same tick. Spread their
-            // individual blocking saves in insertion order. Do not extend
-            // the deadline or throttle explicit requests and shutdown.
+            // An expired request can still wait for a per-tick slot if
+            // explicitly configured. The oldest eligible request does not
+            // wait for an idle writer past its deadline. Never throttle
+            // explicit requests or shutdown.
             boolean full = attempts >= perTick;
             boolean eligible = enabled() && canWait(world);
             boolean spread = eligible && full && request.ticks < limit;
@@ -125,8 +132,11 @@ public abstract class EmptyWorldUnloads<W, B> {
                 continue;
             }
             boolean defer = eligible && (full || busy());
-            if (defer && request.ticks < limit) {
-                if (request.ticks++ == 0) report(id, full ? "spread" : "defer", 0, elapsed(request.start), 0);
+            if (defer && (request.ticks < limit || (paceExpired && full))) {
+                int waited = request.ticks;
+                if (waited < Integer.MAX_VALUE) ++request.ticks;
+                if (waited == 0) report(id, full ? "spread" : "defer", 0, elapsed(request.start), 0);
+                else if (waited == limit) report(id, "pace", waited, elapsed(request.start), 0);
                 continue;
             }
             if (!pending.remove(id, request)) continue;

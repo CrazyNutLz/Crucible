@@ -16,6 +16,7 @@ public final class EmptyWorldUnloadsTest {
 
         Fixture(int ticks) { this(ticks, 0); }
         Fixture(int ticks, int perTick) { super(ticks, perTick); }
+        Fixture(int ticks, int perTick, boolean pace) { super(ticks, perTick, pace); }
 
         Object add(int id) {
             Object world = new Object();
@@ -126,6 +127,44 @@ public final class EmptyWorldUnloadsTest {
         expect(grouped.events.size() == 2 && grouped.reports.contains("2/spread/0"));
         grouped.tick();
         expect(grouped.events.size() == 7 && grouped.reports.contains("6/limit/1"));
+        // With the opt-in budget a simultaneous deadline releases only
+        // the configured count in FIFO order. Busy I/O cannot starve the head.
+        Fixture paced = new Fixture(3, 2, true);
+        for (int i = 0; i < 207; ++i) paced.add(i);
+        for (int i = 0; i < 3; ++i) paced.tick();
+        expect(paced.events.isEmpty());
+        for (int i = 0; i < 104; ++i) {
+            paced.tick();
+            expect(paced.events.size() == Math.min(207, 2 * (i + 1)));
+        }
+        for (int i = 0; i < 207; ++i) expect(paced.events.get(i) == paced.worlds.get(i));
+        expect(paced.reports.contains("0/limit/3") && paced.reports.contains("206/limit/106"));
+        expect(java.util.Collections.frequency(paced.reports, "206/pace/3") == 1);
+
+        Fixture current = new Fixture(1, 1, true);
+        current.busy = false;
+        for (int i = 1; i <= 5; i++) current.add(i);
+        current.tick();
+        current.tick();
+        expect(current.events.size() == 2);
+        current.worlds.put(3, new Object());
+        current.reading = true;
+        current.tick();
+        expect(current.events.size() == 2 && current.reports.contains("3/cancel/2")
+                && current.reports.contains("4/cancelRead/2") && current.reports.contains("5/cancelRead/2"));
+        current.reading = false;
+        current.add(6);
+        current.add(7);
+        current.add(8);
+        current.tick();
+        current.canWait = false; // shutdown or a world which can no longer wait
+        current.tick();
+        expect(current.events.size() == 5);
+        Fixture unlimited = new Fixture(1, 0, true);
+        for (int i = 0; i < 12; ++i) unlimited.add(i);
+        unlimited.tick();
+        unlimited.tick();
+        expect(unlimited.events.size() == 12);
         Fixture inFlight = new Fixture(2);
         inFlight.busy = false;
         inFlight.reading = true;
