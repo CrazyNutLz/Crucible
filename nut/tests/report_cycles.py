@@ -1,0 +1,37 @@
+"""Summarize repeated auto-unloads of PersonalSpace dimensions in a stopped lab."""
+import argparse
+from pathlib import Path
+import re
+import statistics
+
+
+def report(folder):
+    if not (folder / ".passed").is_file() or (folder / ".passed").read_bytes() != (folder / ".isolated").read_bytes():
+        raise ValueError(f"{folder} is not a completed pack lab")
+    text = (folder / "console.txt").read_text("utf8", errors="replace")
+    count, = map(int, re.findall(r"NutProbe cycleComplete worlds=(\d+)", text))
+    for lap in (1, 2):
+        begin = text.index(f"NutProbe cycleStart lap={lap} worlds=")
+        end = text.index(f"NutProbe cycleReleased lap={lap} ", begin)
+        events = text[begin:end]
+        ticks, peak, wall = re.search(r"ticks=(\d+) maxGapMs=([\d.]+) wallMs=([\d.]+)", text[end:]).groups()
+        saves = [(int(dim), float(save), float(wait)) for dim, save, wait in re.findall(
+            r"\[NutUnload\] dim=(\d+) saveMs=([\d.]+) flushMs=([\d.]+)", events) if 1100 <= int(dim) < 1100 + count]
+        if sorted(dim for dim, _, _ in saves) != list(range(1100, 1100 + count)):
+            raise ValueError("Missing or repeated private world save")
+        waited = [int(n) for dim, n in re.findall(r"\[NutUnload\] dim=(\d+) action=(?:unload|limit) ticks=(\d+)", events)
+                  if 1100 <= int(dim) < 1100 + count]
+        delays = (min(waited), max(waited)) if waited else "off"
+        print(folder.name, "lap", lap, "worlds", count, "ticks", ticks, "peak gap ms", peak, "wall ms", wall,
+              "deferred ticks range", delays, "deadlines", events.count("action=limit "))
+        for key, index in (("save", 1), ("flush", 2)):
+            values = sorted(row[index] for row in saves)
+            print(f"  {key} ms median={statistics.median(values):.3f} p95={values[(count * 95 - 1) // 100]:.3f}"
+                  f" max={max(values):.3f}")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("labs", nargs="+", type=Path)
+    for lab in parser.parse_args().labs:
+        report(lab)

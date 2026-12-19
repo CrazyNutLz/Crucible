@@ -286,6 +286,8 @@ def launch(folder, args):
                   "Error handling file saving", "Exception in thread", "Exception ticking world"):
         require(error not in result, error + " in " + str(output))
     require("Forge Mod Loader has successfully loaded" in result and "Done (" in result, output)
+    if args.base:
+        region_check.verify_preserved(args.base, folder)
     verify_end(folder, sample)
     if args.cycle_worlds:
         laps = re.findall(r"NutProbe cycleReleased lap=(\d+) ticks=(\d+) maxGapMs=([\d.]+) wallMs=([\d.]+)", result)

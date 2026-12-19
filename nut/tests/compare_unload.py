@@ -35,10 +35,16 @@ def read(folder):
     gt = re.findall(r"NutProbe GT machines=(\d+) id=(\d+) inputs=(\d+) running=(\d+) outputs=(\d+) EU=(\d+)", text)
     identity = ((folder / "World/uid.dat").read_bytes(), (folder / ".passed").read_bytes(), events[0],
                 [n for n, _ in windows], chunks, scenario, delay, gt)
+    queued = re.findall(r"\[NutUnload\] dim=1 action=unload ticks=(\d+) ", text)
+    if "dim=1 action=limit" in text or len(queued) > 1:
+        raise ValueError(f"{folder} reached a deadline or ran multiple releases")
     results = {
-        "ticksDuringDelay": int(ticks), "maxHeartbeatGapMs": float(gap), "saveAndFlushMs": float(wait),
+        "deferredTicks": int(queued[0]) if queued else 0,
+        "maxHeartbeatGapMs": float(gap), "saveAndFlushMs": float(wait),
         "timeUntilRemovalObservedMs": float(wall), "peakTickAfterFirstSaveMs": max(float(p) for _, p in windows[1:]),
     }
+    if int(delay) > 0:
+        results["ticksDuringDelay"] = int(ticks)
     return identity, results
 
 

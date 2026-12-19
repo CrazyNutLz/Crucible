@@ -117,6 +117,39 @@ def check_machines(tiles, count, products, in_flight, refilled):
         raise ValueError(f"Lost {len(remaining)} machines")
 
 
+def occupied(root):
+    """Track all saved slots, including unmarked chunks in otherwise empty worlds."""
+    entries = set()
+    for path in root.rglob("region/r.*.*.mca"):
+        key = path.relative_to(root)
+        with path.open("rb") as stream:
+            header = stream.read(4096)
+        if len(header) != 4096:
+            raise ValueError(f"Incomplete location table in {key}")
+        entries.update((key, slot) for slot, (entry,) in enumerate(struct.iter_unpack(">I", header)) if entry)
+    return entries
+
+
+def verify_preserved(previous, folder):
+    """These isolated tests never delete old chunks or replace existing identities."""
+    source, target = previous / "World", folder / "World"
+    if not source.is_dir() or not target.is_dir():
+        raise ValueError("Both World directories are required")
+    before, after = occupied(source), occupied(target)
+    missing = before - after
+    if missing:
+        raise ValueError(f"Lost {len(missing)} saved chunk slots, first {min(missing)}")
+    ids = list(source.rglob("uid.dat"))
+    for uid in ids:
+        new = target / uid.relative_to(source)
+        if not new.is_file() or uid.read_bytes() != new.read_bytes():
+            raise ValueError(f"Replaced world ID {uid}")
+    for level in source.rglob("level.dat"):
+        if not (target / level.relative_to(source)).is_file():
+            raise ValueError(f"Lost world metadata {level}")
+    print("preserved", len(ids), "world IDs and", len(before), "previous chunk slots, added", len(after - before))
+
+
 def verify(folder):
     root = folder / "World"
     dims = int((folder / ".isolated").read_text())

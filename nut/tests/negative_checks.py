@@ -58,6 +58,24 @@ def check(source):
         file = Path(tmp) / "r.1.0.mca"
         file.write_bytes(region)
         expect_failure("chunk in wrong region", read)
+        first, second = Path(tmp) / "before", Path(tmp) / "after"
+        for folder in (first, second):
+            (folder / "World/region").mkdir(parents=True)
+            (folder / "World/level.dat").write_bytes(original)
+            (folder / "World/uid.dat").write_bytes(bytes(16))
+            (folder / "World/region/r.0.0.mca").write_bytes(region)
+        def retained():
+            region_check.verify_preserved(first, second)
+        copied = second / "World/region/r.0.0.mca"
+        copied.write_bytes(bytes(4) + region[4:])
+        expect_failure("lost chunk slot", retained)
+        copied.write_bytes(region)
+        (second / "World/uid.dat").write_bytes(bytes(range(16)))
+        expect_failure("world UUID changed", retained)
+        (second / "World/uid.dat").write_bytes(bytes(16))
+        (first / "World/DIM1").mkdir()
+        (first / "World/DIM1/level.dat").write_bytes(original)
+        expect_failure("missing dimension metadata", retained)
 
 
 if __name__ == "__main__":
