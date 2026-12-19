@@ -16,6 +16,7 @@ from lab import ROOT, SEED, FILES
 from level_check import compare, metadata, parse_items, unpack, unpack_bytes
 import region_check
 import ticket_check
+import wireless_check
 import report_profile
 import report_parallel
 import industrial_check
@@ -444,6 +445,10 @@ def launch(folder, args):
                 # Inspect the automatic output separately. The later stop uses the
                 # original per-world FML path and could otherwise hide a regression.
                 saved = snapshot(folder, sample, args)
+                if args.wireless_links:
+                    pairs = args.wireless_links * args.dimensions // 2
+                    size = wireless_check.validate_map(folder / "World", pairs)
+                    print("verified exact automatic wireless balances", pairs, "map bytes", size)
                 if args.compare_empty_tickets:
                     ticket_check.verify(folder / "World", args.dimensions, args.industrial_lines)
                 if args.cycle_worlds:

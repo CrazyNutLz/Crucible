@@ -9,6 +9,7 @@ import zlib
 import level_check
 import region_check
 import ticket_check
+import wireless_check
 
 
 def expect_failure(name, read):
@@ -130,6 +131,18 @@ def check(source):
     if (source / ".industrial").is_file():
         check_industrial(source)
     world = source / "World"
+    if (source / ".wireless-links").is_file():
+        count = int((source / ".wireless-links").read_text()) * int((source / ".passed").read_text()) // 2
+        path = world / "data/GregTech_WirelessEUWorldSavedData.dat"
+        root = region_check.NBT(level_check.unpack(path)).root()
+        raw = bytes(root[b"data"][b"GregTech_GlobalEnergy_MapNBTTag"])
+        wireless_check.verify_ledger(raw, count)
+        edited = bytearray(raw)
+        edited[-3] ^= 1
+        expect_failure("wireless balance", lambda: wireless_check.verify_ledger(edited, count))
+        expect_failure("wireless trailing bytes", lambda: wireless_check.verify_ledger(raw + b"\0", count))
+        expect_failure("wireless short map", lambda: wireless_check.verify_ledger(raw[:-1], count))
+        expect_failure("wireless count", lambda: wireless_check.verify_ledger(raw, count + 1))
     empty = (world / "forcedchunks.dat").read_bytes()
     ticket_check.verify_file(empty, False)
     expect_failure("trailing empty ticket data", lambda: ticket_check.verify_file(empty + b"\0", False))

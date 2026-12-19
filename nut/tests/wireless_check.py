@@ -37,10 +37,84 @@ def verify_tiles(tiles, d, per_pair, last):
         need(not tile[b"Inventory"], "unexpected wireless inventory")
 
 
-def validate_map(root):
+def verify_ledger(raw, count):
+    """Match this JDK's HashMap<UUID,BigInteger> wire layout without loading Java objects.
+
+    The synthetic fixture deliberately uses unique UUIDs and distinct positive
+    residues. Accept only these exact records in any hash iteration order.
+    """
+    import struct
+
+    def utf(value):
+        return struct.pack(">H", len(value)) + value
+
+    def desc(name, sid, flags, fields=()):
+        layout = b"\x72" + utf(name) + bytes.fromhex(sid) + struct.pack(">BH", flags, len(fields))
+        for code, field in fields:
+            layout += code + utf(field)
+            if code == b"[":
+                layout += b"\x74" + utf(b"[B")
+        return layout + b"\x78"
+
+    position = 0
+
+    def take(size):
+        nonlocal position
+        end = position + size
+        need(end <= len(raw), "incomplete wireless map")
+        block = bytes(raw[position:end])
+        position = end
+        return block
+
+    def expect(data):
+        need(take(len(data)) == data, "unexpected wireless map representation")
+
+    def ref(index):
+        return b"\x71\x00\x7e\x00" + bytes([index])
+
+    need(1 <= count <= 400, "wireless map bounds")
+    expect(b"\xac\xed\x00\x05\x73")
+    expect(desc(b"java.util.HashMap", "0507dac1c31660d1", 3, ((b"F", b"loadFactor"), (b"I", b"threshold"))) + b"p")
+    load, threshold = struct.unpack(">fi", take(8))
+    expect(b"\x77\x08")
+    capacity, entries = struct.unpack(">ii", take(8))
+    # The bundled GT initializes GlobalEnergy with (100, 0.9f). Standalone
+    # JDK serialization fixtures use the default 0.75f. Neither determines
+    # ownership or balances, which are validated independently below.
+    need(struct.pack(">f", load) in (struct.pack(">f", 0.75), struct.pack(">f", 0.9))
+         and count <= threshold <= capacity and capacity & (capacity - 1) == 0
+         and entries == count, "wireless map size")
+    owners = {}
+    for i in range(count):
+        key = uuid.UUID(identity(i).decode("ascii")).bytes
+        owners[key[8:] + key[:8]] = i + 1
+    key_desc = desc(b"java.util.UUID", "bc9903f7986d852f", 2, ((b"J", b"leastSigBits"), (b"J", b"mostSigBits")))
+    value_desc = desc(b"java.math.BigInteger", "8cfc9f1fa93bfb1d", 3,
+                      ((b"I", b"bitCount"), (b"I", b"bitLength"), (b"I", b"firstNonzeroByteNum"),
+                       (b"I", b"lowestSetBit"), (b"I", b"signum"), (b"[", b"magnitude")))
+    number = desc(b"java.lang.Number", "86ac951d0b94e08b", 2)
+    byte_array = desc(b"[B", "acf317f8060854e0", 2)
+    for i in range(count):
+        expect(b"s" + (key_desc + b"p" if i == 0 else ref(2)))
+        expected = owners.pop(take(16), None)
+        need(expected is not None, "lost, duplicated or substituted wireless owner")
+        expect(b"s" + (value_desc + number + b"p" if i == 0 else ref(4)))
+        expect(struct.pack(">iiiii", -1, -1, -2, -2, 1))
+        expect(b"u" + (byte_array + b"p" if i == 0 else ref(8)))
+        size = (expected.bit_length() + 7) // 8
+        expect(struct.pack(">i", size))
+        need(int.from_bytes(take(size), "big") == expected, "wrong wireless balance on disk")
+        expect(b"x")
+    expect(b"x")
+    need(not owners and position == len(raw), "incomplete or trailing wireless records")
+
+
+def validate_map(root, count=None):
     path = root / "data/GregTech_WirelessEUWorldSavedData.dat"
     data = region_check.NBT(unpack(path)).root()[b"data"][b"GregTech_GlobalEnergy_MapNBTTag"]
     need(len(data) > 16 and bytes(data[:4]) == b"\xac\xed\0\5", "missing saved wireless energy stream")
+    if count is not None:
+        verify_ledger(data, count)
     return len(data)
 
 
@@ -70,6 +144,6 @@ def verify(text, folder, args):
         need(int(checks[0]["pending"]) == source, "wrong initial charge")
     else:
         need(int(checks[0]["global"]) == tail and int(checks[0]["delivered"]) == total, "wireless restart loss")
-    size = validate_map(folder / "World")
+    size = validate_map(folder / "World", count)
     print("verified wireless links", count, "transferred", delivered, "remaining global", stored, "map bytes", size)
     return last
