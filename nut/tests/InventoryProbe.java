@@ -142,8 +142,10 @@ public final class InventoryProbe extends JavaPlugin implements Listener, Runnab
             check(seed);
             if (machines > 0 && (!ready || names.contains(Bukkit.getWorlds().get(0).getName()))) {
                 if (gt == null) gt = new MachineProbe(machines, worlds);
-                boolean finished = !ready ? !seed && !Boolean.getBoolean("nut.lab.resume") : rounds + 1 >= expectedRounds;
-                getLogger().info("NutProbe " + gt.check(seed, finished));
+                boolean sustain = Boolean.getBoolean("nut.lab.sustain");
+                boolean init = seed || (!ready && sustain);
+                boolean finished = !ready ? !init && !Boolean.getBoolean("nut.lab.resume") : sustain || rounds + 1 >= expectedRounds;
+                getLogger().info("NutProbe " + gt.check(init, finished, ready ? rounds + 1 : 0));
             }
             if (!ready) {
                 ready = true;

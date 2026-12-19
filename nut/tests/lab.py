@@ -17,11 +17,12 @@ FILES = ("cauldron.yml", "tileentities.yml", "entities.yml")
 COUNT = 5
 
 
-def setup(folder, jar, configs):
+def setup(folder, jar, configs, previous=None):
     if SEED.resolve() != SEED.absolute() or not (SEED / "Workload.java").is_file():
         raise ValueError("isolated seed missing")
     for name in ("config", "World", "mods", "falsepattern", "libraries"):
-        shutil.copytree(SEED / name, folder / name, ignore=shutil.ignore_patterns("NutMSPT.*", "LabFixture.jar"))
+        source = previous if previous is not None and name == "World" else SEED
+        shutil.copytree(source / name, folder / name, ignore=shutil.ignore_patterns("NutMSPT.*", "LabFixture.jar"))
     for pattern in ("forge-*-universal.jar", "minecraft_server*.jar", "lwjgl3ify-forgePatches.jar",
                     "crucible-java9args.txt", "Crucible.yml", "bukkit.yml", "spigot.yml", "eula.txt"):
         for f in SEED.glob(pattern):
@@ -51,21 +52,25 @@ def setup(folder, jar, configs):
         archive.write(folder / "nut/test/SaveProbe.class", "nut/test/SaveProbe.class")
 
 
-def test(jar, configs, mode):
+def test(jar, configs, mode, previous=None):
     folder = Path(tempfile.mkdtemp(prefix="nut-" + mode + "-", dir=ROOT / "build"))
     print(folder, flush=True)
-    setup(folder, jar, configs)
+    setup(folder, jar, configs, previous)
     cmd = ["java", "-XX:ActiveProcessorCount=3", "-Xms512M", "-Xmx2304M",
            "-Dcrucible.skipLibraryVerification=true", "-Duser.language=en"]
     if mode == "off":
-        cmd.append("-Dnut.mergeWorldConfigs=false")
+        cmd += ["-Dnut.mergeWorldConfigs=false", "-Dnut.sparseChunks=false", "-Dnut.rangeChecks=false",
+                "-Dnut.notifyIO=false"]
+    if mode == "on":
+        cmd += ["-Dnut.gzipWorkers=2", "-Dnut.parallelChunks=true", "-Dnut.packItemData=true"]
     cmd += ["@crucible-java9args.txt", "-jar", jar.name, "nogui"]
     output = folder / "console.txt"
     def log():
         return output.read_text("utf8", errors="replace")
     with output.open("wb") as stream:
         proc = subprocess.Popen(cmd, cwd=folder, stdin=subprocess.PIPE, stdout=stream, stderr=subprocess.STDOUT,
-                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                                | getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0))
         try:
             until = time.monotonic() + 155
             while time.monotonic() < until and proc.poll() is None:
@@ -97,12 +102,14 @@ def test(jar, configs, mode):
         for row in rows:
             assert row["complete"] == "true" and row["worlds"] == "19" and row["requests"] == "57", row
             assert row["attempts"] == ("3" if mode == "on" else "57"), row
+            if mode == "on":
+                assert int(row["itemDataHits"]) > 0 and row["itemDataInvalidations"] == "0", row
         shutdown = log().split("Stopping server")[-1]
         assert "[NutSave] merged=false complete=true worlds=19" in shutdown and "attempts=57" in shutdown
         for field in ("chunksMs", "eventsMs", "configMs", "worldPassMs"):
             print(mode, field, "median (excluding warmup)", statistics.median(float(r[field]) for r in rows[1:]))
     print(mode, "PASS", hashes, flush=True)
-    return hashes
+    return hashes, folder
 
 
 if __name__ == "__main__":
@@ -110,7 +117,13 @@ if __name__ == "__main__":
     if sys.argv[3:] == ["stock"]:
         test(artifact, configs, "stock")
     else:
-        original = test(artifact, configs, "off")
-        merged = test(artifact, configs, "on")
+        original, _ = test(artifact, configs, "off")
+        merged, folder = test(artifact, configs, "on")
         if original != merged:
             raise RuntimeError("config contents differ between modes")
+        if sys.argv[3:]:
+            if len(sys.argv) != 5 or sys.argv[3] != "--readback":
+                raise ValueError("use --readback PATH_TO_OLD_CORE")
+            legacy = Path(sys.argv[4]).resolve(strict=True)
+            print("Reading back a separate copy of the optimized world with", legacy.name, flush=True)
+            test(legacy, configs, "stock", folder)

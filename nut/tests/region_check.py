@@ -92,7 +92,7 @@ def chunks(path):
         yield x, z, tag
 
 
-def check_machines(tiles, count, products, in_flight):
+def check_machines(tiles, count, products, in_flight, refilled):
     remaining = {(1 + 2 * (n % 8), 110 + 2 * (n // 64), 1 + 2 * ((n // 8) % 8)) for n in range(count)}
     for tile in tiles:
         if tile[b"id"] != b"BaseMetaTileEntity":
@@ -108,7 +108,7 @@ def check_machines(tiles, count, products, in_flight):
             pending = tile[b"mOutputItem0"]
             if (pending[b"id"], pending[b"Count"], pending[b"Damage"]) != (1, 1, 0):
                 raise ValueError(f"Missing pending output at {location}")
-        elif (step, maximum, energy) != (0, 0, 2048 - 512 * products) or b"mOutputItem0" in tile:
+        elif (step, maximum, energy) != (0, 0, 1536 if refilled else 2048 - 512 * products) or b"mOutputItem0" in tile:
             raise ValueError(f"Wrong machine progress or energy at {location}")
         result, = tile[b"Inventory"]
         if (result[b"IntSlot"], result[b"id"], result[b"Count"], result[b"Damage"]) != (6, 1, products, 0):
@@ -135,7 +135,8 @@ def verify(folder):
                 continue
             n = markers.pop(world)
             if n and machines:
-                check_machines(tag[b"TileEntities"], machines, products, (folder / ".inflight").is_file())
+                check_machines(tag[b"TileEntities"], machines, products, (folder / ".inflight").is_file(),
+                               (folder / ".refilled").is_file())
             chest, = (te for te in tag[b"TileEntities"] if (te[b"x"], te[b"y"], te[b"z"]) == (4, 90, 4))
             actual = sorted((t[b"Slot"], t[b"id"], t[b"Count"], t[b"Damage"]) for t in chest[b"Items"])
             expected = [(7, 264, n % 61 + 1, 0)]

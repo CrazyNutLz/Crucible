@@ -52,6 +52,8 @@ def setup(args):
     (folder / ".products").write_text(str(args.products))
     if args.in_flight:
         (folder / ".inflight").touch()
+    if args.refilled:
+        (folder / ".refilled").touch()
     if not args.base or (args.base / ".unique").is_file():
         (folder / ".unique").touch()
     with zipfile.ZipFile(args.archive) as z:
@@ -92,7 +94,8 @@ def setup(args):
         require(previous.parent == BUILD and previous.name.startswith("nut-pack-")
                 and (previous / ".passed").read_text() == str(args.dimensions), "Not a completed test run")
         expected = previous / ".machines"
-        require(args.machines == (int(expected.read_text()) if expected.is_file() else 0), "different GT workload")
+        previous_count = int(expected.read_text()) if expected.is_file() else 0
+        require(previous_count == (0 if args.sustain else args.machines), "different GT workload")
         check_tree(previous / "World")
         shutil.copytree(previous / "World", folder / "World")
     else:
@@ -165,6 +168,7 @@ def launch(folder, args):
              "-Dnut.lab.machines=" + str(args.machines), "-Dnut.lab.rounds=" + str(args.rounds),
              "-Dnut.lab.inflight=" + str(args.in_flight).lower(), "-Dnut.lab.resume=" + str(args.resume).lower(),
              "-Dnut.lab.products=" + str(args.products),
+             "-Dnut.lab.sustain=" + str(args.sustain).lower(), "-Dnut.lab.refilled=" + str(args.refilled).lower(),
              "-Dnut.parallelChunks=" + str(args.parallel_chunks).lower(),
              "-Dnut.lab.unique=" + str((folder / ".unique").is_file()).lower(),
              "-Dnut.sparseChunks=" + str(not args.stock_tables).lower(),
@@ -241,7 +245,12 @@ def launch(folder, args):
         total = str(args.machines * args.dimensions)
         outputs = str(args.machines * args.dimensions * args.products)
         require(len(checks) == args.rounds + 1 and checks[-1][:4] == (total, "0", "0", outputs), checks)
-        if args.resume:
+        if args.sustain:
+            require(checks[0][1] == total and int(checks[0][4]) == int(total) * 2048, "missing initial charge")
+            for index, row in enumerate(checks[1:], 1):
+                require(row[1:4] == ("0", "0", str(int(total) * index))
+                        and int(row[4]) == int(total) * 1536, (index, row))
+        elif args.resume:
             require(int(checks[-1][4]) == int(total) * 1024, "energy mismatch after processing second input")
         elif args.base:
             require(checks[0][:5] == checks[-1][:5], "inventory or energy drift after restart")
@@ -283,6 +292,7 @@ if __name__ == "__main__":
     parser.add_argument("--dimensions", type=int, default=16)
     parser.add_argument("--machines", type=int, default=0, help="GT LV electric furnaces per synthetic private world")
     parser.add_argument("--in-flight", action="store_true", help="stop during a second furnace recipe, then retest with --base")
+    parser.add_argument("--sustain", action="store_true", help="refill each furnace after every verified batch")
     parser.add_argument("--seed", type=int, default=38927)
     parser.add_argument("--base", type=Path, help="copy the World of a successful earlier pack lab run")
     parser.add_argument("--workers", type=int, choices=range(5), default=0)
@@ -299,11 +309,16 @@ if __name__ == "__main__":
     require(args.dimensions <= 32 or args.compact, "use --compact above 32 synthetic dimensions")
     require(0 <= args.machines <= 2048 and args.machines * args.dimensions <= 8192, "invalid GT load")
     args.resume = bool(args.base and (args.base / ".inflight").is_file())
+    args.refilled = bool(args.sustain or (args.base and (args.base / ".refilled").is_file()))
     args.products = 2 if args.resume else 1
     if args.base and (args.base / ".products").is_file():
         args.products = max(args.products, int((args.base / ".products").read_text()))
     if args.in_flight:
         require(args.machines > 0 and args.products == 1, "in-flight test needs first-batch furnaces")
+    if args.sustain:
+        require(args.machines > 0 and not args.resume and not args.in_flight and args.period >= 160,
+                "use --sustain with at least 160 ticks per recipe batch")
+        args.products = args.rounds
     if args.machines:
         require(args.dimensions > 0 and args.compact and 600 <= args.period * args.rounds <= 1100,
                 "use --compact and 600-1100 ticks for the playerless GT fixture")

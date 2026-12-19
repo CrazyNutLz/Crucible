@@ -46,7 +46,9 @@ final class MachineProbe {
     private final Object machine;
     private final int size;
     private final long[] timers, clocks;
-    private final int products = Integer.getInteger("nut.lab.products", 1);
+    private final int finalProducts = Integer.getInteger("nut.lab.products", 1);
+    private final boolean sustain = Boolean.getBoolean("nut.lab.sustain");
+    private final boolean refilled = Boolean.getBoolean("nut.lab.refilled");
     private boolean started;
 
     MachineProbe(int count, int dimensions) throws Exception {
@@ -73,8 +75,9 @@ final class MachineProbe {
         clocks = new long[dimensions];
     }
 
-    String check(boolean seed, boolean mustFinish) throws Exception {
+    String check(boolean seed, boolean mustFinish, int round) throws Exception {
         if (!Bukkit.isPrimaryThread()) throw new IllegalStateException("async GT test");
+        int products = sustain ? Math.max(1, Math.min(round, finalProducts)) : finalProducts;
         int inputs = 0, outputs = 0, running = 0;
         long stored = 0;
         for (int d = 0; d < clocks.length; d++) {
@@ -115,12 +118,18 @@ final class MachineProbe {
                 }
                 if ((Integer) maximum.invoke(te) > 0) running++;
                 long eu = (Long) energy.invoke(te);
-                if (mustFinish && eu != 2048 - products * 512)
+                if (mustFinish && eu != (refilled ? 1536 : 2048 - products * 512))
                     throw new IllegalStateException("energy mismatch in " + n + " EU=" + eu);
                 stored += eu;
                 if ((in != null && out != null) || (mustFinish && (out == null || (Integer) progress.invoke(te) != 0)))
                     throw new IllegalStateException("recipe " + n + " in=" + in + " out=" + out
                             + " progress=" + progress.invoke(te) + "/" + maximum.invoke(te) + " EU=" + energy.invoke(te));
+                if (sustain && round > 0 && round < finalProducts) {
+                    // Refill only after verifying the previous batch's inventory,
+                    // elapsed ticks and energy. GT performs every recipe itself.
+                    charge.invoke(te, capacity.invoke(te));
+                    set.invoke(te, input, inputStack.invoke(null, new ItemStack(ingredient, 1)));
+                }
             }
             clocks[d] = now;
         }
@@ -130,7 +139,7 @@ final class MachineProbe {
     }
 
     void startSecond(boolean verify) throws Exception {
-        if (!Bukkit.isPrimaryThread() || products != 1) throw new IllegalStateException("wrong stage");
+        if (!Bukkit.isPrimaryThread() || finalProducts != 1) throw new IllegalStateException("wrong stage");
         for (int d = 0; d < clocks.length; d++) {
             World w = Bukkit.getWorld("PERSONAL_DIM_" + (1100 + d));
             Object handle = w.getClass().getMethod("getHandle").invoke(w);
