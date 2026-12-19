@@ -18,6 +18,13 @@
  public class S21PacketChunkData extends Packet
  {
      private int field_149284_a;
+@@ -22,5 +26,5 @@
+     private int field_149283_c;
+     private int field_149280_d;
+-    private byte[] field_149281_e;
++    private volatile byte[] field_149281_e;
+     private byte[] field_149278_f;
+     private boolean field_149279_g;
 @@ -45,13 +49,25 @@
  
      private void deflate()
@@ -62,7 +69,28 @@
      public void readPacketData(PacketBuffer p_148837_1_) throws IOException
      {
          this.field_149284_a = p_148837_1_.readInt();
-@@ -154,6 +179,21 @@
+@@ -121,11 +146,17 @@
+         if (this.field_149281_e == null)
+         {
+             deflateGate.acquireUninterruptibly();
+-            if (this.field_149281_e == null)
++            try
+             {
+-                deflate();
++                if (this.field_149281_e == null)
++                {
++                    deflate();
++                }
++            }
++            finally
++            {
++                deflateGate.release();
+             }
+-            deflateGate.release();
+         }
+         p_148840_1_.writeInt(this.field_149284_a);
+         p_148840_1_.writeInt(this.field_149282_b);
+@@ -154,6 +185,21 @@
  
      public static S21PacketChunkData.Extracted func_149269_a(Chunk p_149269_0_, boolean p_149269_1_, int p_149269_2_)
      {
@@ -84,7 +112,7 @@
          int j = 0;
          ExtendedBlockStorage[] aextendedblockstorage = p_149269_0_.getBlockStorageArray();
          int k = 0;
-@@ -198,8 +238,10 @@
+@@ -198,8 +244,10 @@
              if (aextendedblockstorage[l] != null && (!p_149269_1_ || !aextendedblockstorage[l].isEmpty()) && (p_149269_2_ & 1 << l) != 0)
              {
                  nibblearray = aextendedblockstorage[l].getMetadataArray();
@@ -97,7 +125,7 @@
              }
          }
  
-@@ -208,8 +250,10 @@
+@@ -208,8 +256,10 @@
              if (aextendedblockstorage[l] != null && (!p_149269_1_ || !aextendedblockstorage[l].isEmpty()) && (p_149269_2_ & 1 << l) != 0)
              {
                  nibblearray = aextendedblockstorage[l].getBlocklightArray();
@@ -110,7 +138,7 @@
              }
          }
  
-@@ -220,8 +264,10 @@
+@@ -220,8 +270,10 @@
                  if (aextendedblockstorage[l] != null && (!p_149269_1_ || !aextendedblockstorage[l].isEmpty()) && (p_149269_2_ & 1 << l) != 0)
                  {
                      nibblearray = aextendedblockstorage[l].getSkylightArray();
@@ -123,7 +151,7 @@
                  }
              }
          }
-@@ -233,8 +279,10 @@
+@@ -233,8 +285,10 @@
                  if (aextendedblockstorage[l] != null && (!p_149269_1_ || !aextendedblockstorage[l].isEmpty()) && aextendedblockstorage[l].getBlockMSBArray() != null && (p_149269_2_ & 1 << l) != 0)
                  {
                      nibblearray = aextendedblockstorage[l].getBlockMSBArray();
@@ -136,7 +164,7 @@
                  }
              }
          }
-@@ -251,6 +299,194 @@
+@@ -251,6 +305,194 @@
          return extracted;
      }
  
@@ -331,7 +359,7 @@
      public void processPacket(INetHandler p_148833_1_)
      {
          this.processPacket((INetHandlerPlayClient)p_148833_1_);
-@@ -286,6 +522,14 @@
+@@ -286,6 +528,14 @@
          return this.field_149279_g;
      }
  

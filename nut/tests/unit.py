@@ -22,6 +22,8 @@ with tempfile.TemporaryDirectory() as temp:
                        cwd=temp, check=True, timeout=120)
     run_test("UnloadQueueTest")
     run_test("io.github.crucible.nut.TickProfileTest")
+    for workers in (0, 1, 2, 3):
+        run_test("io.github.crucible.nut.PacketCompressionTest", flags=["-Dnut.packetWorkers=" + str(workers)])
     run_test("EmptyWorldUnloadsTest")
     run_test("ChunkMapTest", flags=["-Dnut.sparseChunks=false"])
     run_test("ChunkMapTest", *(["bench"] if len(sys.argv) > 3 else []))
@@ -39,6 +41,8 @@ with tempfile.TemporaryDirectory() as temp:
     subprocess.run(["javac", "--release", "8", "-Xlint:-options", "-encoding", "UTF-8", "-proc:none",
                     "-cp", dev_cp, "-d", temp, *sorted((root / "nut/tests/dev").glob("*Test.java"))],
                    cwd=temp, check=True)
+    for workers in (0, 2):
+        run_test("io.github.crucible.nut.BulkPacketTest", flags=["-Dnut.packetWorkers=" + str(workers)], classpath=dev_cp)
     run_test("ChunkRangeTest", *(["bench"] if len(sys.argv) > 3 else []), classpath=dev_cp)
     run_test("ChunkRangeTest", flags=["-Dnut.compactChunkIndex=true"], classpath=dev_cp)
     for mode in ("false", "true"):

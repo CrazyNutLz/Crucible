@@ -8,22 +8,24 @@
  import java.util.zip.DataFormatException;
  import java.util.zip.Deflater;
  import java.util.zip.Inflater;
-@@ -14,6 +13,8 @@
+@@ -14,6 +13,9 @@
  import net.minecraft.network.play.INetHandlerPlayClient;
  import net.minecraft.world.chunk.Chunk;
  
 +import io.github.crucible.CrucibleConfigs;
++import io.github.crucible.nut.PacketCompression;
 +
  public class S26PacketMapChunkBulk extends Packet
  {
      private int[] field_149266_a;
-@@ -21,13 +22,23 @@
+@@ -21,13 +23,24 @@
      private int[] field_149265_c;
      private int[] field_149262_d;
      private byte[] field_149263_e;
 -    private byte[][] field_149260_f;
 +    private byte[][] field_149260_f; // Crucible - the server fills it only when a mixin may read it
 +    private int[] chunkDataLengths;
++    private PacketCompression.Ticket nutCompression;
      private int field_149261_g;
      private boolean field_149267_h;
 -    private static byte[] field_149268_i = new byte[0];
@@ -46,7 +48,7 @@
  
      public S26PacketMapChunkBulk() {}
  
-@@ -38,50 +49,117 @@
+@@ -38,50 +51,139 @@
          this.field_149264_b = new int[i];
          this.field_149265_c = new int[i];
          this.field_149262_d = new int[i];
@@ -86,7 +88,7 @@
 +                System.arraycopy(parts[k], 0, this.field_149268_i, j, parts[k].length);
 +                j += parts[k].length;
 +            }
-+
++            prepareNutCompression();
 +            return;
 +        }
 +
@@ -119,12 +121,21 @@
 +        {
 +            j = S21PacketChunkData.writeChunkData((Chunk)p_i45197_1_.get(k), true, layouts[k], this.field_149268_i, j);
 +        }
++        prepareNutCompression();
 +        // Crucible end
      }
  
 -    private void deflate()
-+    // Add compression method
-+    public void compress()
++    private void prepareNutCompression()
++    {
++        if (PacketCompression.ENABLED)
++            nutCompression = PacketCompression.offer(field_149268_i,
++                    clampCompressionLevel(CrucibleConfigs.configs.crucible_optimization_chunkCompressionLevel));
++    }
++
++    // Different connections can encode the same packet. Publish one
++    // complete result and its length, even when preparation was disabled.
++    public synchronized void compress()
      {
 -        byte[] data = new byte[maxLen];
 -        int offset = 0;
@@ -138,12 +149,24 @@
 -        Deflater deflater = new Deflater(-1);
  
 -        try
++        if (nutCompression != null)
++        {
++            byte[] prepared = nutCompression.take(field_149268_i,
++                    clampCompressionLevel(CrucibleConfigs.configs.crucible_optimization_chunkCompressionLevel));
++            nutCompression = null;
++            if (prepared != null)
++            {
++                this.field_149261_g = prepared.length;
++                this.field_149263_e = prepared;
++                return;
++            }
++        }
 +        Deflater deflater = localDeflater.get();
 +        deflater.reset();
 +        deflater.setInput(this.field_149268_i);
 +        deflater.finish();
-+        this.field_149263_e = new byte[S21PacketChunkData.deflateBound(this.field_149268_i.length)];
-+        this.field_149261_g = deflater.deflate(this.field_149263_e);
++        byte[] encoded = new byte[S21PacketChunkData.deflateBound(this.field_149268_i.length)];
++        this.field_149261_g = deflater.deflate(encoded);
 +
 +        if (!deflater.finished())
          {
@@ -156,10 +179,11 @@
 +            // without this the packet would carry a truncated stream and the client would inflate
 +            // it into empty chunks without an error on either side.
 +            throw new IllegalStateException("Chunk deflate stopped short: wrote " + this.field_149261_g
-+                    + " of a " + this.field_149263_e.length + " byte buffer for "
++                    + " of a " + encoded.length + " byte buffer for "
 +                    + this.field_149268_i.length + " input bytes");
          }
 -        finally
++        this.field_149263_e = encoded;
 +    }
 +
 +    // Crucible start
@@ -188,7 +212,7 @@
      public static int func_149258_c()
      {
          return 5;
-@@ -97,6 +175,7 @@
+@@ -97,6 +199,7 @@
          this.field_149265_c = new int[short1];
          this.field_149262_d = new int[short1];
          this.field_149260_f = new byte[short1][];
@@ -196,7 +220,7 @@
  
          if (field_149268_i.length < this.field_149261_g)
          {
-@@ -148,6 +227,7 @@
+@@ -148,6 +251,7 @@
              }
  
              this.field_149260_f[j] = new byte[i1];
@@ -204,7 +228,7 @@
              System.arraycopy(abyte, i, this.field_149260_f[j], 0, i1);
              i += i1;
          }
-@@ -155,16 +235,7 @@
+@@ -155,16 +259,7 @@
  
      public void writePacketData(PacketBuffer p_148840_1_) throws IOException
      {
@@ -222,7 +246,7 @@
          p_148840_1_.writeShort(this.field_149266_a.length);
          p_148840_1_.writeInt(this.field_149261_g);
          p_148840_1_.writeBoolean(this.field_149267_h);
-@@ -207,7 +278,7 @@
+@@ -207,7 +302,7 @@
                  stringbuilder.append(", ");
              }
  

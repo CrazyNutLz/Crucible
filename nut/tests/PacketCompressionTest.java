@@ -1,0 +1,130 @@
+package io.github.crucible.nut;
+
+import java.util.Arrays;
+import java.util.Random;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.zip.Deflater;
+import java.util.zip.Inflater;
+
+public final class PacketCompressionTest {
+    private static void require(boolean valid) {
+        if (!valid) throw new AssertionError(PacketCompression.stats());
+    }
+
+    private static void idle() {
+        long start = System.nanoTime();
+        while (!PacketCompression.idle()) {
+            if (System.nanoTime() - start > TimeUnit.SECONDS.toNanos(10)) throw new AssertionError("slow worker");
+            Thread.yield();
+        }
+    }
+
+    private static void verify(byte[] source, int level, byte[] result) throws Exception {
+        require(result != null);
+        Deflater serial = new Deflater(level);
+        Inflater client = new Inflater();
+        try {
+            byte[] control = new byte[source.length + 4096];
+            serial.setInput(source);
+            serial.finish();
+            int len = serial.deflate(control);
+            require(serial.finished() && Arrays.equals(result, Arrays.copyOf(control, len)));
+            byte[] restored = new byte[source.length + 1];
+            client.setInput(result);
+            require(client.inflate(restored) == source.length && client.finished() && client.getRemaining() == 0);
+            require(Arrays.equals(source, Arrays.copyOf(restored, source.length)));
+        } finally {
+            client.end();
+            serial.end();
+        }
+    }
+
+    private static void sizes() throws Exception {
+        Random random = new Random(710);
+        for (int n : new int[]{65536, 65537, 196864, 1048576}) {
+            byte[] input = new byte[n];
+            for (int level : new int[]{-1, 0, 1, 4, 9}) {
+                random.nextBytes(input);
+                if (level == 4) Arrays.fill(input, (byte) 0);
+                PacketCompression.Ticket ticket = PacketCompression.offer(input, level);
+                idle();
+                verify(input, level, ticket.take(input, level));
+                require(ticket.take(input, level) == null);
+            }
+        }
+        byte[] source = new byte[65536];
+        for (int i = 0; i < 3; i++) {
+            PacketCompression.Ticket ticket = PacketCompression.offer(source, 1);
+            source[i == 0 ? 0 : i == 1 ? 32767 : 65535]++;
+            idle();
+            require(ticket.take(source, 1) == null);
+        }
+        PacketCompression.Ticket changedLevel = PacketCompression.offer(source, 1);
+        idle();
+        require(changedLevel.take(source, 9) == null);
+        PacketCompression.Ticket first = PacketCompression.offer(source, 1);
+        idle();
+        for (int i = 0; i < 8; i++) {
+            require(PacketCompression.offer(source, 1) != null);
+            idle(); // no consumer, must evict old results without retaining all payloads
+        }
+        require(first.take(source, 1) == null);
+    }
+
+    private static void contention() throws Exception {
+        Thread[] clients = new Thread[8];
+        CountDownLatch start = new CountDownLatch(1);
+        AtomicReference<Throwable> error = new AtomicReference<>();
+        for (int i = 0; i < clients.length; i++) {
+            final int client = i;
+            clients[i] = new Thread(() -> {
+                try {
+                    byte[] data = new byte[98304];
+                    Random rng = new Random(710 + client);
+                    start.await();
+                    for (int n = 0; n < 32; n++) {
+                        rng.nextBytes(data);
+                        PacketCompression.Ticket t = PacketCompression.offer(data, 4);
+                        if (t == null) continue;
+                        if (n % 8 == 1) Thread.yield();
+                        byte[] result = t.take(data, 4);
+                        if (result != null) verify(data, 4, result);
+                    }
+                } catch (Throwable failure) {
+                    error.compareAndSet(null, failure);
+                }
+            });
+            clients[i].start();
+        }
+        start.countDown();
+        for (Thread t : clients) {
+            t.join(15000);
+            require(!t.isAlive());
+        }
+        if (error.get() != null) throw new AssertionError(error.get());
+        idle();
+    }
+
+    public static void main(String[] args) throws Exception {
+        for (int n : new int[]{0, 65535, 1048577})
+            require(PacketCompression.offer(new byte[n], 4) == null);
+        byte[] data = new byte[65536];
+        for (int level : new int[]{-2, 10}) require(PacketCompression.offer(data, level) == null);
+        if (PacketCompression.ENABLED) {
+            sizes();
+            contention();
+            require(PacketCompression.stats().contains("packetChanged=4 packetErrors=0"));
+            Thread.currentThread().interrupt();
+            PacketCompression.Ticket t = PacketCompression.offer(data, 1);
+            if (t != null) t.take(data, 1);
+            require(Thread.interrupted());
+        } else {
+            require(PacketCompression.offer(data, 4) == null);
+        }
+        PacketCompression.close();
+        require(PacketCompression.offer(data, 4) == null);
+        System.out.println("PASS: packet equality, mutation, eviction, contention, shutdown " + PacketCompression.stats());
+    }
+}

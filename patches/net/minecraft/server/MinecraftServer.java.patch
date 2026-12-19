@@ -381,7 +381,7 @@
          this.clearCurrentTask();
      }
  
-@@ -292,46 +515,62 @@
+@@ -292,46 +515,63 @@
      {
          this.currentTask = null;
          this.percentDone = 0;
@@ -459,6 +459,7 @@
          {
              logger.info("Stopping server");
 +            if (io.github.crucible.nut.TickProfile.ACTIVE != null) io.github.crucible.nut.TickProfile.ACTIVE.close();
++            io.github.crucible.nut.PacketCompression.close();
  
 +            // CraftBukkit start
 +            if (this.server != null)
@@ -471,7 +472,7 @@
              if (this.func_147137_ag() != null)
              {
                  this.func_147137_ag().terminateEndpoints();
-@@ -347,7 +586,14 @@
+@@ -347,7 +587,14 @@
              if (this.worldServers != null)
              {
                  logger.info("Saving worlds");
@@ -487,7 +488,7 @@
  
                  for (int i = 0; i < this.worldServers.length; ++i)
                  {
-@@ -380,6 +626,13 @@
+@@ -380,6 +627,13 @@
          this.serverRunning = false;
      }
  
@@ -501,7 +502,7 @@
      public void run()
      {
          try
-@@ -392,45 +645,56 @@
+@@ -392,45 +646,56 @@
                  this.field_147147_p.func_151315_a(new ChatComponentText(this.motd));
                  this.field_147147_p.func_151321_a(new ServerStatusResponse.MinecraftProtocolVersionIdentifier("1.7.10", 5));
                  this.func_147138_a(this.field_147147_p);
@@ -585,7 +586,7 @@
                  FMLCommonHandler.instance().handleServerStopping();
                  FMLCommonHandler.instance().expectServerStopped(); // has to come before finalTick to avoid race conditions
              }
-@@ -448,6 +712,14 @@
+@@ -448,6 +713,14 @@
          catch (Throwable throwable1)
          {
              logger.error("Encountered an unexpected exception", throwable1);
@@ -600,7 +601,7 @@
              CrashReport crashreport = null;
  
              if (throwable1 instanceof ReportedException)
-@@ -477,6 +749,7 @@
+@@ -477,6 +750,7 @@
          {
              try
              {
@@ -608,7 +609,7 @@
                  this.stopServer();
                  this.serverStopped = true;
              }
-@@ -486,6 +759,16 @@
+@@ -486,6 +760,16 @@
              }
              finally
              {
@@ -625,7 +626,7 @@
                  FMLCommonHandler.instance().handleServerStopped();
                  this.serverStopped = true;
                  this.systemExitNow();
-@@ -497,6 +780,11 @@
+@@ -497,6 +781,11 @@
      {
          File file1 = this.getFile("server-icon.png");
  
@@ -637,7 +638,7 @@
          if (file1.isFile())
          {
              ByteBuf bytebuf = Unpooled.buffer();
-@@ -532,8 +820,14 @@
+@@ -532,8 +821,14 @@
  
      public void tick()
      {
@@ -652,7 +653,7 @@
          ++this.tickCounter;
  
          if (this.startProfiling)
-@@ -562,11 +856,21 @@
+@@ -562,11 +857,21 @@
              this.field_147147_p.func_151318_b().func_151330_a(agameprofile);
          }
  
@@ -676,7 +677,7 @@
              this.theProfiler.endSection();
          }
  
-@@ -575,25 +879,60 @@
+@@ -575,25 +880,60 @@
          this.theProfiler.endSection();
          this.theProfiler.startSection("snooper");
  
@@ -739,7 +740,7 @@
          int i;
  
          Integer[] ids = DimensionManager.getIDs(this.tickCounter % 200 == 0);
-@@ -602,19 +941,22 @@
+@@ -602,19 +942,22 @@
              int id = ids[x];
 +            if (io.github.crucible.nut.TickProfile.ACTIVE != null) io.github.crucible.nut.TickProfile.ACTIVE.beginWorld(id);
              long j = System.nanoTime();
@@ -765,7 +766,7 @@
  
                  this.theProfiler.startSection("tick");
                  FMLCommonHandler.instance().onPreWorldTick(worldserver);
-@@ -622,22 +964,46 @@
+@@ -622,22 +965,46 @@
  
                  try
                  {
@@ -814,7 +815,7 @@
                      worldserver.addWorldInfoToCrashReport(crashreport);
                      throw new ReportedException(crashreport);
                  }
-@@ -645,10 +1011,13 @@
+@@ -645,10 +1012,13 @@
                  FMLCommonHandler.instance().onPostWorldTick(worldserver);
                  this.theProfiler.endSection();
                  this.theProfiler.startSection("tracker");
@@ -829,7 +830,7 @@
              worldTickTimes.get(id)[this.tickCounter % 100] = System.nanoTime() - j;
 +            if (io.github.crucible.nut.TickProfile.ACTIVE != null) io.github.crucible.nut.TickProfile.ACTIVE.endWorld(System.nanoTime() - j);
          }
-@@ -656,15 +1025,21 @@
+@@ -656,15 +1026,21 @@
          this.theProfiler.endStartSection("dim_unloading");
          DimensionManager.unloadWorlds(worldTickTimes);
          this.theProfiler.endStartSection("connection");
@@ -851,7 +852,7 @@
  
          this.theProfiler.endSection();
      }
-@@ -699,6 +1074,13 @@
+@@ -699,6 +1075,13 @@
  
      public WorldServer worldServerForDimension(int p_71218_1_)
      {
@@ -865,7 +866,7 @@
          WorldServer ret = DimensionManager.getWorld(p_71218_1_);
          if (ret == null)
          {
-@@ -784,13 +1166,14 @@
+@@ -784,13 +1167,14 @@
  
      public List getPossibleCompletions(ICommandSender p_71248_1_, String p_71248_2_)
      {
@@ -884,7 +885,7 @@
  
              if (list != null)
              {
-@@ -798,40 +1181,25 @@
+@@ -798,40 +1182,25 @@
  
                  while (iterator.hasNext())
                  {
@@ -933,7 +934,7 @@
      }
  
      public static MinecraftServer getServer()
-@@ -1034,7 +1402,7 @@
+@@ -1034,7 +1403,7 @@
  
      public boolean isServerInOnlineMode()
      {
@@ -942,7 +943,7 @@
      }
  
      public void setOnlineMode(boolean p_71229_1_)
-@@ -1124,7 +1492,7 @@
+@@ -1124,7 +1493,7 @@
  
      public NetworkSystem func_147137_ag()
      {
@@ -951,7 +952,7 @@
      }
  
      @SideOnly(Side.CLIENT)
-@@ -1257,10 +1625,14 @@
+@@ -1257,10 +1626,14 @@
      @SideOnly(Side.SERVER)
      public static void main(String[] p_main_0_)
      {
@@ -966,7 +967,7 @@
              boolean flag = true;
              String s = null;
              String s1 = ".";
-@@ -1356,16 +1728,34 @@
+@@ -1356,16 +1729,34 @@
              {
                  dedicatedserver.setGuiEnabled();
              }
@@ -1007,7 +1008,7 @@
          }
          catch (Exception exception)
          {
-@@ -1400,15 +1790,70 @@
+@@ -1400,15 +1791,70 @@
      @SideOnly(Side.SERVER)
      public String getPlugins()
      {
@@ -1083,7 +1084,7 @@
      }
  
      @SideOnly(Side.SERVER)
-@@ -1455,9 +1900,213 @@
+@@ -1455,9 +1901,213 @@
          return this.serverStopped;
      }
  
