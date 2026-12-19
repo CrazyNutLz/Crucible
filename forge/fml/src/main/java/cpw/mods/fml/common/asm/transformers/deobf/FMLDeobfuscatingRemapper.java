@@ -171,7 +171,8 @@ public class FMLDeobfuscatingRemapper extends Remapper {
         rawFieldMaps.get(cl).put(oldName + ":null", newName);
         // The JVM resolves fields by name AND descriptor. Keep Crucible's public
         // LongHashSet and also expose the vanilla Set to Forge lighting hooks.
-        if ("net/minecraft/world/gen/ChunkProviderServer/field_73248_b".equals(newSrg))
+        // Split the SRG token because setupCrucible rewrites it even inside literals.
+        if (("net/minecraft/world/gen/ChunkProviderServer/field_" + "73248_b").equals(newSrg))
         {
             rawFieldMaps.get(cl).put("nutVanillaUnloadQueue:Ljava/util/Set;", newName);
         }
