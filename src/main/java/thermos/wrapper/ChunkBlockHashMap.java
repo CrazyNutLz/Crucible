@@ -7,6 +7,7 @@ import net.minecraft.world.chunk.Chunk;
 import java.util.Collection;
 
 public class ChunkBlockHashMap {
+    public static final boolean RANGE_CHECKS = Boolean.parseBoolean(System.getProperty("nut.rangeChecks", "true"));
 
     //private final ConcurrentHashMap<Integer, Chunk[][]> map = new ConcurrentHashMap<Integer, Chunk[][]>();
     private final LongObjMap<Chunk[][]> map = HashLongObjMaps.newMutableMap(1000);
@@ -45,6 +46,33 @@ public class ChunkBlockHashMap {
 
     public int size() {
         return this.size;
+    }
+
+    /**
+     * The same X-major walk as World.checkChunksExist, but with no list of
+     * coordinate pairs. Thermos uses abs(remainder), not floorMod, inside
+     * negative buckets. Do not warm the four-entry get() cache or load chunks.
+     * Bounds here come from block coordinates already shifted by four.
+     */
+    public boolean containsRange(int minX, int minZ, int maxX, int maxZ) {
+        if (minX > maxX || minZ > maxZ) return true;
+        long previous = 0;
+        Chunk[][] bucket = null;
+        for (int x = minX; ; x++) {
+            long column = ((long) (x >> 4)) << 32;
+            int row = Math.abs(x % 16);
+            for (int z = minZ; ; z++) {
+                long key = column ^ (z >> 4);
+                if (bucket == null || key != previous) {
+                    bucket = map.get(key);
+                    if (bucket == null) return false;
+                    previous = key;
+                }
+                if (bucket[row][Math.abs(z % 16)] == null) return false;
+                if (z == maxZ) break;
+            }
+            if (x == maxX) return true;
+        }
     }
 
     public boolean bulkCheck(Collection<int[]> coords) {

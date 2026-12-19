@@ -26,10 +26,11 @@ with tempfile.TemporaryDirectory() as temp:
     for workers in (0, 1, 2, 4):
         run_test("io.github.crucible.nut.GzipTest", flags=["-Dnut.gzipWorkers=" + str(workers)])
     dev = root / "eclipse/cauldron/build/libs/cauldron.jar"
-    dev_cp = os.pathsep.join(map(str, [dev.resolve(strict=True), temp] + deps[1:]))
+    dev_cp = os.pathsep.join(map(str, [dev.resolve(strict=True), temp] + deps[1:] + sorted(libs.rglob("koloboke*.jar"))))
     subprocess.run(["javac", "--release", "8", "-Xlint:-options", "-encoding", "UTF-8", "-proc:none",
                     "-cp", dev_cp, "-d", temp, *sorted((root / "nut/tests/dev").glob("*Test.java"))],
                    cwd=temp, check=True)
+    run_test("ChunkRangeTest", *(["bench"] if len(sys.argv) > 3 else []), classpath=dev_cp)
     for mode in ("true", "false"):
         run_test("FileQueueTest", flags=["-Dnut.notifyIO=" + mode], classpath=dev_cp)
     run_test("cpw.mods.fml.common.registry.ItemDataTest", flags=["-Dnut.packItemData=true", "-Dnut.saveTimings=false"],
