@@ -62,8 +62,10 @@ with tempfile.TemporaryDirectory() as temp:
                  flags=["-Dnut.compactChunkIndex=" + mode], classpath=dev_cp)
     run_test("FlushTest", classpath=dev_cp + os.pathsep + str(next(libs.rglob("jopt-simple-4.5.jar"))))
     run_test("AsyncReadTest", classpath=dev_cp)
-    run_test("io.github.crucible.nut.SaveListsTest",
-             flags=["-Dnut.packSaveLists=true", "-Dnut.saveTimings=false"], classpath=dev_cp)
+    for stream in ("false", "true"):
+        run_test("io.github.crucible.nut.SaveListsTest",
+                 flags=["-Dnut.packSaveLists=true", "-Dnut.saveTimings=false", "-Dnut.streamSaveLists=" + stream],
+                 classpath=dev_cp)
     run_test("cpw.mods.fml.common.registry.RegistryOrderTest",
              *(["bench"] if len(sys.argv) > 3 else []), classpath=dev_cp)
     for mode in ("true", "false"):

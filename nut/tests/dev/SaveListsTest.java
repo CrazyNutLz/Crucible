@@ -83,7 +83,53 @@ public final class SaveListsTest {
         }
     }
 
+    private static void cursors() {
+        List<String> expected = Arrays.asList("Aa", "BB", "water");
+        SaveLists.Values full = new SaveLists.Values(expected, 3);
+        SaveLists.Values nested = new SaveLists.Values(expected, 3);
+        full.add(expected.get(0));
+        nested.add("BB");
+        nested.add("Aa");
+        nested.add("water");
+        require(nested.finish().equals(Arrays.asList("BB", "Aa", "water")));
+        full.add("BB");
+        full.add("water");
+        require(full.finish() == expected);
+        SaveLists.Values changed = new SaveLists.Values(expected, 3);
+        String other = new String("water");
+        changed.add("Aa");
+        changed.add("BB");
+        changed.add(other);
+        require(changed.finish().equals(expected) && changed.finish().get(2) == other);
+        SaveLists.Values shortList = new SaveLists.Values(expected, 3);
+        shortList.add("Aa");
+        require(shortList.finish().equals(Collections.singletonList("Aa")));
+        SaveLists.Values more = new SaveLists.Values(expected, 3);
+        for (String value : expected) more.add(value);
+        more.add("extra");
+        require(more.finish().equals(Arrays.asList("Aa", "BB", "water", "extra")));
+        try {
+            more.add(null);
+            throw new AssertionError("null accepted");
+        } catch (IllegalArgumentException correct) { }
+    }
+
+    private static void fluidViewOrder() {
+        com.google.common.collect.HashBiMap<Integer, Object> map = com.google.common.collect.HashBiMap.create();
+        java.util.Random random = new java.util.Random(23);
+        for (int step = 0; step < 2000; step++) {
+            int id = random.nextInt(512);
+            if ((step & 3) == 0) map.remove(id);
+            else map.put(id, new Object());
+            java.util.Iterator<Object> values = map.values().iterator();
+            for (java.util.Map.Entry<Integer, Object> e : map.entrySet()) require(e.getValue() == values.next());
+            require(!values.hasNext());
+        }
+    }
+
     public static void main(String[] args) throws Exception {
+        cursors();
+        fluidViewOrder();
         strings();
         mods();
         require(WorldSaveBatch.lists() == null);

@@ -330,6 +330,8 @@ def launch(folder, args):
                       "-Dnut.profileGT=true"])
     if args.pack_lists:
         flags.append("-Dnut.packSaveLists=true")
+    if args.stream_lists:
+        flags.append("-Dnut.streamSaveLists=true")
     if args.pack_unload_lists:
         flags.append("-Dnut.packUnloadLists=true")
     if args.shared_list_blocks:
@@ -700,6 +702,9 @@ def launch(folder, args):
         if args.pack_lists:
             require(int(row["modListHits"]) == int(row["fluidListHits"]) and row["listChanges"] == "0"
                     and int(row["modListHits"]) == int(events) - len(disabled[index]) - 1, row)
+            if args.stream_lists:
+                require(int(row["fluidValuePasses"]) == int(row["fluidListHits"])
+                        and 0 < int(row["streamedLists"]) <= 2 * int(row["modListHits"]), row)
         if args.pack_items:
             require(int(row["itemDataHits"]) > 0 and row["itemDataInvalidations"] == "0", row)
             expected_age = index % 8 if args.carry_registry else 0
@@ -786,6 +791,7 @@ if __name__ == "__main__":
     parser.add_argument("--profile-parallel", action="store_true", help="replay time costs with per-tick barriers")
     parser.add_argument("--profile-phases", action="store_true", help="time Forge, world, entities and tracker per dimension")
     parser.add_argument("--profile-stride", type=int, default=0, help="sample one tile per power-of-two group")
+    parser.add_argument("--stream-lists", action="store_true", help="compare static string references during collection")
     parser.add_argument("--pack-lists", action="store_true", help="check packed mod and fluid list wire bytes")
     parser.add_argument("--pack-unload-lists", action="store_true", help="reuse matched group lists during empty-world saves")
     parser.add_argument("--shared-list-blocks", action="store_true", help="precompress sealed lists as shared DEFLATE blocks")
@@ -821,6 +827,7 @@ if __name__ == "__main__":
     require(not args.profile_stride or (1 <= args.profile_stride <= 65536
             and not (args.profile_stride & (args.profile_stride - 1)) and 100 <= args.period <= 12000),
             "invalid profile interval or stride")
+    require(not args.stream_lists or args.pack_lists, "streaming validation needs packed lists")
     require(not args.carry_registry or (args.pack_items and args.pack_lists), "carry test requires full wire verification")
     require(not args.direct_registry or args.pack_items, "direct check requires packed ItemData")
     require(not args.pack_unload_lists or (args.pack_unload_items and args.pack_lists and args.cycle_worlds > 1),

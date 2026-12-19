@@ -1,5 +1,6 @@
 package io.github.crucible.nut;
 
+import com.google.common.collect.HashBiMap;
 import cpw.mods.fml.common.ModContainer;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.nbt.NBTTagList;
@@ -11,6 +12,7 @@ import org.apache.logging.log4j.LogManager;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 
@@ -19,10 +21,21 @@ import java.util.Map;
  * in vanilla order for each world. Never retain a mod instance or fluid.
  */
 public final class SaveLists {
+    private static final boolean STREAM = Boolean.getBoolean("nut.streamSaveLists");
+    private boolean valueOrder;
+    private int directFluidPasses;
     private final Rows mods = new Rows(true);
     private final Rows fluids = new Rows(false);
 
     public NBTTagList mods(List<ModContainer> active) {
+        if (STREAM && mods.expected != null) {
+            Values same = new Values(mods.expected, active.size() * 2);
+            for (ModContainer mod : active) {
+                same.add(mod.getModId());
+                same.add(mod.getVersion());
+            }
+            return mods.encode(same.finish());
+        }
         ArrayList<String> values = new ArrayList<>(active.size() * 2);
         for (ModContainer mod : active) {
             values.add(checked(mod.getModId()));
@@ -32,9 +45,23 @@ public final class SaveLists {
     }
 
     public NBTTagList fluids(Map<String, Fluid> active) {
+        // In the bundled Guava HashBiMap both views use the same Itr.
+        // Confirm their order on capture, and never rely on a custom map.
+        boolean nativeMap = STREAM && active.getClass() == HashBiMap.class;
+        if (nativeMap && valueOrder && fluids.expected != null) {
+            Values same = new Values(fluids.expected, active.size());
+            for (Fluid fluid : active.values()) same.add(FluidRegistry.getDefaultFluidName(fluid));
+            ++directFluidPasses;
+            return fluids.encode(same.finish());
+        }
         ArrayList<String> values = new ArrayList<>(active.size());
-        for (Map.Entry<String, Fluid> entry : active.entrySet())
-            values.add(checked(FluidRegistry.getDefaultFluidName(entry.getValue())));
+        Iterator<Fluid> order = nativeMap && !fluids.attempted ? active.values().iterator() : null;
+        for (Map.Entry<String, Fluid> entry : active.entrySet()) {
+            Fluid fluid = entry.getValue();
+            if (order != null && (!order.hasNext() || order.next() != fluid)) order = null;
+            values.add(checked(FluidRegistry.getDefaultFluidName(fluid)));
+        }
+        if (STREAM) valueOrder = order != null && !order.hasNext();
         return fluids.encode(values);
     }
 
@@ -46,7 +73,38 @@ public final class SaveLists {
 
     public String stats() {
         return " modListHits=" + mods.hits + " fluidListHits=" + fluids.hits
-                + " listChanges=" + (mods.changes + fluids.changes);
+                + " listChanges=" + (mods.changes + fluids.changes)
+                + (STREAM ? " streamedLists=" + (mods.streamed + fluids.streamed)
+                        + " fluidValuePasses=" + directFluidPasses : "");
+    }
+
+    /** A local comparison cursor. Materialise on the first different
+     * reference, so even an equal replacement is passed through unchanged.
+     * No getter is replayed, and a nested save cannot overwrite a cursor. */
+    static final class Values {
+        private final List<String> expected;
+        private ArrayList<String> collected;
+        private int index;
+
+        Values(List<String> expected, int capacity) {
+            this.expected = expected;
+            if (capacity != expected.size()) collected = new ArrayList<>(capacity);
+        }
+
+        void add(String value) {
+            checked(value);
+            if (collected == null && (index == expected.size() || expected.get(index) != value)) {
+                collected = new ArrayList<>(expected.size());
+                for (int i = 0; i < index; ++i) collected.add(expected.get(i));
+            }
+            if (collected != null) collected.add(value);
+            ++index;
+        }
+
+        List<String> finish() {
+            if (collected != null) return collected;
+            return index == expected.size() ? expected : expected.subList(0, index);
+        }
     }
 
     static final class Rows {
@@ -54,7 +112,7 @@ public final class SaveLists {
         private List<String> expected;
         private NutItemData.Image packed;
         private boolean attempted;
-        private int hits, changes;
+        private int hits, changes, streamed;
 
         Rows(boolean compound) {
             this.compound = compound;
@@ -63,6 +121,7 @@ public final class SaveLists {
         NBTTagList encode(List<String> values) {
             if (packed != null) {
                 if (expected.equals(values)) {
+                    if (expected == values) ++streamed;
                     ++hits;
                     return packed.newList();
                 }
