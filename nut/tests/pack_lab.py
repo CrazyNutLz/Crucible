@@ -130,7 +130,7 @@ def setup(args):
     subprocess.run(["javac", "-proc:none", "--release", "8", "-Xlint:-options", "-cp", args.jar,
                     "-d", folder, ROOT / "nut/tests/InventoryProbe.java", ROOT / "nut/tests/MachineProbe.java",
                     ROOT / "nut/tests/UnloadProbe.java", ROOT / "nut/tests/CycleProbe.java",
-                    ROOT / "nut/tests/IndustrialProbe.java"], check=True)
+                    ROOT / "nut/tests/IndustrialProbe.java", ROOT / "nut/tests/PacketProbe.java"], check=True)
     with zipfile.ZipFile(folder / "plugins/InventoryProbe.jar", "w") as archive:
         archive.writestr("plugin.yml", "name: InventoryProbe\nversion: '1'\nmain: nut.test.InventoryProbe\n"
                          + ("commands:\n  nutnext:\n    description: Run isolated second batch\n" if args.in_flight else "")
@@ -287,6 +287,8 @@ def launch(folder, args):
         flags.append("-Dnut.lab.industrialLines=" + str(args.industrial_lines))
         flags.append("-Dnut.lab.partialBlast=" + str(args.partial_blast).lower())
         flags.append("-Dnut.lab.buildIndustry=" + str(args.build_industry).lower())
+    if args.packet_workers is not None:
+        flags.extend(["-Dnut.lab.packetProbe=true", "-Dnut.packetWorkers=" + str(args.packet_workers)])
     if args.profile_stride:
         flags.extend(["-Dnut.profileTicks=" + str(args.period), "-Dnut.profileStride=" + str(args.profile_stride),
                       "-Dnut.profileGT=true"])
@@ -401,6 +403,14 @@ def launch(folder, args):
     require("Forge Mod Loader has successfully loaded" in result and "Done (" in result, output)
     if args.base:
         region_check.verify_preserved(args.base, folder)
+    if args.packet_workers is not None:
+        packet, = [dict(re.findall(r"(\w+)=(\d+)", line)) for line in result.splitlines()
+                   if "NutProbe packet chunks=" in line]
+        require(int(packet["packetWorkers"]) == args.packet_workers and int(packet["chunks"]) == 8
+                and packet["packetErrors"] == "0", packet)
+        for key in ("packetHits", "packetChanged"):
+            require(int(packet[key]) == int(bool(args.packet_workers)), (key, packet))
+        print("verified in-memory ChunkAPI bulk packet", packet)
     if args.profile_stride:
         report_profile.verify(result, args.period, args.profile_stride, args.dimensions, args.machines, args.rounds)
     else:
@@ -673,6 +683,7 @@ if __name__ == "__main__":
     parser.add_argument("--pack-items", action="store_true")
     parser.add_argument("--seed-industry", action="store_true", help="build new lines on a passed marker-only base")
     parser.add_argument("--industrial-lines", type=int, default=0, help="real steam, cable, hopper and blast lines per world")
+    parser.add_argument("--packet-workers", type=int, choices=(0, 1, 2), help="in-memory GTNH bulk packet test")
     parser.add_argument("--profile-stride", type=int, default=0, help="sample one tile per power-of-two group")
     parser.add_argument("--pack-lists", action="store_true", help="check packed mod and fluid list wire bytes")
     parser.add_argument("--pack-unload-lists", action="store_true", help="reuse matched group lists during empty-world saves")

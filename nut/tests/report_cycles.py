@@ -24,6 +24,11 @@ def report(folder):
         delays = (min(waited), max(waited)) if waited else "off"
         print(folder.name, "lap", lap, "worlds", count, "ticks", ticks, "peak gap ms", peak, "wall ms", wall,
               "deferred ticks range", delays, "deadlines", events.count("action=limit "))
+        # A periodic save may land in the middle of the release window.
+        # Report it separately from the per-world synchronous flush samples.
+        bulk = re.findall(r"\[NutSave\] merged=true complete=true worlds=(\d+)[^\n]*?worldPassMs=([\d.]+)", events)
+        autosave_ticks = re.findall(r"\[NutTick\] ticks=[^\n]*?saveTickMs=([\d.]+)", events)
+        print("  autosaves during release (worlds, world pass ms)", bulk, "save tick ms", autosave_ticks)
         for key, index in (("save", 1), ("flush", 2)):
             values = sorted(row[index] for row in saves)
             print(f"  {key} ms median={statistics.median(values):.3f} p95={values[(count * 95 - 1) // 100]:.3f}"

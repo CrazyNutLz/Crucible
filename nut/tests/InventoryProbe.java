@@ -360,6 +360,9 @@ public final class InventoryProbe extends JavaPlugin implements Listener, Runnab
                 getLogger().info("NutProbe " + gt.check(init, finished, ready ? rounds + 1 : 0));
             }
             if (!ready) {
+                if (Boolean.getBoolean("nut.lab.packetProbe")) {
+                    Bukkit.getScheduler().runTaskLater(this, new PacketProbe(this), 10L);
+                }
                 if (Boolean.getBoolean("nut.lab.cpuReport")) compressionCounters("ready");
                 if (Boolean.getBoolean("nut.lab.watchIO")) {
                     watch = new WriterWatch();
