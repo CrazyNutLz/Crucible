@@ -1024,7 +1024,7 @@
                  }
                  catch (Throwable throwable1)
                  {
-@@ -1916,30 +2489,85 @@
+@@ -1916,30 +2489,87 @@
                  {
                      this.getChunkFromChunkCoords(j, l).removeEntity(entity);
                  }
@@ -1105,8 +1105,10 @@
                  try
                  {
 +                    tileentity.tickTimer.startTiming(); // Spigot
-+                    tilesTicked++;
 +                    if (io.github.crucible.nut.TickProfile.ACTIVE != null) io.github.crucible.nut.TickProfile.ACTIVE.beforeTile(tileentity, tileentity.xCoord, tileentity.yCoord, tileentity.zCoord);
++                    // Opis matches the line node immediately followed by ALOAD and updateEntity.
++                    // Keep the branch target on the preceding counter, outside that sequence.
++                    tilesTicked++;
                      tileentity.updateEntity();
 +                    if (io.github.crucible.nut.TickProfile.ACTIVE != null) io.github.crucible.nut.TickProfile.ACTIVE.afterTile();
 +                    tileentity.tickTimer.stopTiming(); // Spigot
@@ -1117,7 +1119,7 @@
                      crashreport = CrashReport.makeCrashReport(throwable, "Ticking block entity");
                      crashreportcategory = crashreport.makeCategory("Block entity being ticked");
                      tileentity.func_145828_a(crashreportcategory);
-@@ -1955,23 +2583,14 @@
+@@ -1955,23 +2585,14 @@
                      }
                  }
              }
@@ -1147,7 +1149,7 @@
          if (!this.field_147483_b.isEmpty())
          {
              for (Object tile : field_147483_b)
-@@ -1981,6 +2600,7 @@
+@@ -1981,6 +2602,7 @@
              this.loadedTileEntityList.removeAll(this.field_147483_b);
              this.field_147483_b.clear();
          }
@@ -1155,7 +1157,7 @@
  
          this.field_147481_N = false;
  
-@@ -1992,14 +2612,14 @@
+@@ -1992,14 +2614,14 @@
              {
                  TileEntity tileentity1 = (TileEntity)this.addedTileEntityList.get(k);
  
@@ -1172,7 +1174,7 @@
                  {
                      if (this.chunkExists(tileentity1.xCoord >> 4, tileentity1.zCoord >> 4))
                      {
-@@ -2016,17 +2636,25 @@
+@@ -2016,17 +2638,25 @@
              this.addedTileEntityList.clear();
          }
  
@@ -1201,7 +1203,7 @@
      }
  
      public void updateEntity(Entity p_72870_1_)
-@@ -2036,11 +2664,16 @@
+@@ -2036,11 +2666,16 @@
  
      public void updateEntityWithOptionalForce(Entity p_72866_1_, boolean p_72866_2_)
      {
@@ -1221,7 +1223,7 @@
  
          if (!canUpdate)
          {
-@@ -2048,9 +2681,30 @@
+@@ -2048,9 +2683,30 @@
              MinecraftForge.EVENT_BUS.post(event);
              canUpdate = event.canUpdate;
          }
@@ -1253,7 +1255,7 @@
              p_72866_1_.lastTickPosX = p_72866_1_.posX;
              p_72866_1_.lastTickPosY = p_72866_1_.posY;
              p_72866_1_.lastTickPosZ = p_72866_1_.posZ;
-@@ -2134,6 +2788,7 @@
+@@ -2134,6 +2790,7 @@
                      p_72866_1_.riddenByEntity = null;
                  }
              }
@@ -1261,7 +1263,7 @@
          }
      }
  
-@@ -2517,6 +3172,16 @@
+@@ -2517,6 +3174,16 @@
              int l;
              TileEntity tileentity1;
  
@@ -1278,7 +1280,7 @@
              if (this.field_147481_N)
              {
                  for (l = 0; l < this.addedTileEntityList.size(); ++l)
-@@ -2570,7 +3235,7 @@
+@@ -2570,7 +3237,7 @@
              return;
          }
  
@@ -1287,7 +1289,7 @@
          {
              if (this.field_147481_N)
              {
-@@ -2606,13 +3271,33 @@
+@@ -2606,13 +3273,33 @@
      public void removeTileEntity(int p_147475_1_, int p_147475_2_, int p_147475_3_)
      {
          Chunk chunk = getChunkFromChunkCoords(p_147475_1_ >> 4, p_147475_3_ >> 4);
@@ -1322,7 +1324,7 @@
      }
  
      public boolean func_147469_q(int p_147469_1_, int p_147469_2_, int p_147469_3_)
-@@ -2718,7 +3403,15 @@
+@@ -2718,7 +3405,15 @@
  
                      if (i <= 0)
                      {
@@ -1339,7 +1341,7 @@
                      }
                  }
  
-@@ -2754,7 +3447,15 @@
+@@ -2754,7 +3449,15 @@
  
                      if (j <= 0)
                      {
@@ -1356,7 +1358,7 @@
                      }
                  }
  
-@@ -2777,8 +3478,41 @@
+@@ -2777,8 +3480,41 @@
      protected void setActivePlayerChunksAndCheckLight()
      {
          this.activeChunkSet.clear();
@@ -1399,7 +1401,7 @@
          int i;
          EntityPlayer entityplayer;
          int j;
-@@ -2788,17 +3522,28 @@
+@@ -2788,17 +3524,28 @@
          for (i = 0; i < this.playerEntities.size(); ++i)
          {
              entityplayer = (EntityPlayer)this.playerEntities.get(i);
@@ -1434,7 +1436,7 @@
          }
  
          this.theProfiler.endSection();
-@@ -2810,7 +3555,7 @@
+@@ -2810,7 +3557,7 @@
  
          this.theProfiler.startSection("playerCheckLight");
  
@@ -1443,7 +1445,7 @@
          {
              i = this.rand.nextInt(this.playerEntities.size());
              entityplayer = (EntityPlayer)this.playerEntities.get(i);
-@@ -3034,9 +3779,9 @@
+@@ -3034,9 +3781,9 @@
          }
      }
  
@@ -1455,7 +1457,7 @@
          {
              return false;
          }
-@@ -3166,6 +3911,28 @@
+@@ -3166,6 +3913,28 @@
                  }
              }
  
@@ -1484,7 +1486,7 @@
              this.theProfiler.endSection();
              return true;
          }
-@@ -3188,7 +3955,7 @@
+@@ -3188,7 +3957,7 @@
  
      public List getEntitiesWithinAABBExcludingEntity(Entity p_94576_1_, AxisAlignedBB p_94576_2_, IEntitySelector p_94576_3_)
      {
@@ -1493,7 +1495,7 @@
          int i = MathHelper.floor_double((p_94576_2_.minX - MAX_ENTITY_RADIUS) / 16.0D);
          int j = MathHelper.floor_double((p_94576_2_.maxX + MAX_ENTITY_RADIUS) / 16.0D);
          int k = MathHelper.floor_double((p_94576_2_.minZ - MAX_ENTITY_RADIUS) / 16.0D);
-@@ -3219,7 +3986,7 @@
+@@ -3219,7 +3988,7 @@
          int j = MathHelper.floor_double((p_82733_2_.maxX + MAX_ENTITY_RADIUS) / 16.0D);
          int k = MathHelper.floor_double((p_82733_2_.minZ - MAX_ENTITY_RADIUS) / 16.0D);
          int l = MathHelper.floor_double((p_82733_2_.maxZ + MAX_ENTITY_RADIUS) / 16.0D);
@@ -1502,7 +1504,7 @@
  
          for (int i1 = i; i1 <= j; ++i1)
          {
-@@ -3284,8 +4051,21 @@
+@@ -3284,8 +4053,21 @@
          {
              Entity entity = (Entity)this.loadedEntityList.get(j);
  
@@ -1525,7 +1527,7 @@
                  ++i;
              }
          }
-@@ -3298,6 +4078,7 @@
+@@ -3298,6 +4080,7 @@
          for (int i = 0; i < p_72868_1_.size(); ++i)
          {
              Entity entity = (Entity)p_72868_1_.get(i);
@@ -1533,7 +1535,7 @@
              if (!MinecraftForge.EVENT_BUS.post(new EntityJoinWorldEvent(entity, this)))
              {
                  loadedEntityList.add(entity);
-@@ -3314,8 +4095,17 @@
+@@ -3314,8 +4097,17 @@
      public boolean canPlaceEntityOnSide(Block p_147472_1_, int p_147472_2_, int p_147472_3_, int p_147472_4_, boolean p_147472_5_, int p_147472_6_, Entity p_147472_7_, ItemStack p_147472_8_)
      {
          Block block1 = this.getBlock(p_147472_2_, p_147472_3_, p_147472_4_);
@@ -1552,7 +1554,7 @@
      }
  
      public PathEntity getPathEntityToEntity(Entity p_72865_1_, Entity p_72865_2_, float p_72865_3_, boolean p_72865_4_, boolean p_72865_5_, boolean p_72865_6_, boolean p_72865_7_)
-@@ -3464,6 +4254,12 @@
+@@ -3464,6 +4256,12 @@
          for (int i = 0; i < this.playerEntities.size(); ++i)
          {
              EntityPlayer entityplayer1 = (EntityPlayer)this.playerEntities.get(i);
@@ -1565,7 +1567,7 @@
              double d5 = entityplayer1.getDistanceSq(p_72977_1_, p_72977_3_, p_72977_5_);
  
              if ((p_72977_7_ < 0.0D || d5 < p_72977_7_ * p_72977_7_) && (d4 == -1.0D || d5 < d4))
-@@ -3489,7 +4285,12 @@
+@@ -3489,7 +4287,12 @@
          for (int i = 0; i < this.playerEntities.size(); ++i)
          {
              EntityPlayer entityplayer1 = (EntityPlayer)this.playerEntities.get(i);
@@ -1579,7 +1581,7 @@
              if (!entityplayer1.capabilities.disableDamage && entityplayer1.isEntityAlive())
              {
                  double d5 = entityplayer1.getDistanceSq(p_72846_1_, p_72846_3_, p_72846_5_);
-@@ -3660,6 +4461,18 @@
+@@ -3660,6 +4463,18 @@
  
      public void updateAllPlayersSleepingFlag() {}
  
@@ -1598,7 +1600,7 @@
      public float getWeightedThunderStrength(float p_72819_1_)
      {
          return (this.prevThunderingStrength + (this.thunderingStrength - this.prevThunderingStrength) * p_72819_1_) * this.getRainStrength(p_72819_1_);
-@@ -3932,8 +4745,8 @@
+@@ -3932,8 +4747,8 @@
       */
      public void addTileEntity(TileEntity entity)
      {
@@ -1609,7 +1611,7 @@
          {
              dest.add(entity);
          }
-@@ -4029,4 +4842,138 @@
+@@ -4029,4 +4844,138 @@
          }
          return count;
      }
