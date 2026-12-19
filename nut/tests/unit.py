@@ -15,7 +15,16 @@ with tempfile.TemporaryDirectory() as temp:
     cp = os.pathsep.join(map(str, [temp] + deps))
     subprocess.run(["javac", "--release", "8", "-Xlint:-options", "-proc:none", "-cp", cp, "-d", temp,
                     root / "src/main/java/net/minecraftforge/cauldron/configuration/WorldSaveBatch.java",
-                    root / "nut/tests/BatchTest.java", root / "nut/tests/YamlBench.java"], cwd=temp, check=True)
+                    *sorted((root / "nut/tests").glob("*Test.java")), root / "nut/tests/YamlBench.java"],
+                   cwd=temp, check=True)
+    def run(target, *args, flags=()):
+        subprocess.run(["java", "-Xmx384M", "-XX:ActiveProcessorCount=3", *flags, "-cp", cp, target, *args],
+                       cwd=temp, check=True, timeout=120)
+    run("UnloadQueueTest")
+    run("ChunkMapTest", flags=["-Dnut.sparseChunks=false"])
+    run("ChunkMapTest", *(["bench"] if len(sys.argv) > 3 else []))
+    for workers in (0, 1, 2, 4):
+        run("io.github.crucible.nut.GzipTest", flags=["-Dnut.gzipWorkers=" + str(workers)])
     for flags in ([], ["-Dnut.mergeWorldConfigs=false", "-Dnut.saveTimings=false"]):
         with tempfile.TemporaryDirectory(dir=temp) as run:
             output = subprocess.check_output(["java", *flags, "-cp", cp, "BatchTest"], cwd=run, text=True,
