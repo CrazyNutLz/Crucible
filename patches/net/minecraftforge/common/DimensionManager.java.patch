@@ -349,8 +349,8 @@
 +    // Bukkit requests retain their normal timing, even for empty worlds.
 +    public static void nutUnloadEmptyWorld(WorldServer w) {
 +        int id = w.provider.dimensionId;
-+        if (nutEmpty.enabled() && id != 0 && !unloadQueue.contains(id)) nutEmpty.request(id, w);
-+        else unloadWorld(id);
++        if (!nutEmpty.enabled() || id == 0) unloadWorld(id);
++        else if (!unloadQueue.contains(id)) nutEmpty.request(id, w);
 +    }
 +
      public static void unloadWorld(int id) {

@@ -992,13 +992,21 @@ public final class CraftServer implements Server {
 
         if (save) {
             try {
+                boolean timings = Boolean.getBoolean("nut.unloadTimings");
+                long begin = timings ? System.nanoTime() : 0L;
                 handle.saveAllChunks(true, null);
+                long saved = timings ? System.nanoTime() : 0L;
                 handle.flush();
+                if (timings) {
+                    FMLLog.info("[NutUnload] dim=%d saveMs=%.3f flushMs=%.3f",
+                            handle.provider.dimensionId, (saved - begin) / 1e6, (System.nanoTime() - saved) / 1e6);
+                }
                 WorldSaveEvent event = new WorldSaveEvent(handle.getWorld());
                 getPluginManager().callEvent(event);
             } catch (net.minecraft.world.MinecraftException ex) {
                 getLogger().log(Level.SEVERE, null, ex);
                 FMLLog.log(org.apache.logging.log4j.Level.ERROR, ex, "Failed to save world " + handle.getWorld().getName() + " while unloading it.");
+                return false; // Never detach a world after a failed session lock / save.
             }
         }
         MinecraftForge.EVENT_BUS.post(new WorldEvent.Unload(handle)); // Cauldron - fire unload event before removing world
