@@ -25,13 +25,13 @@ def check_cycles(source, scratch):
     from pack_lab import verify_cycles
 
     world = "PERSONAL_DIM_1100"
-    args = SimpleNamespace(cycle_worlds=1, machines=int((source / ".machines").read_text()),
+    args = SimpleNamespace(cycle_worlds=1, pack_lists=True, machines=int((source / ".machines").read_text()),
                            products=int((source / ".products").read_text()), refilled=(source / ".refilled").is_file())
     log = (source / "console.txt").read_text("utf8", errors="replace")
     if (source / ".unique").is_file():
         (scratch / ".unique").touch()
-    for path in ("autosave/World.dat", f"World/{world}/uid.dat"):
-        (scratch / path).parent.mkdir(parents=True)
+    for path in ("autosave/World.dat", f"World/{world}/uid.dat", "World/level.dat"):
+        (scratch / path).parent.mkdir(parents=True, exist_ok=True)
         (scratch / path).write_bytes((source / path).read_bytes())
     for lap in (1, 2):
         folder = Path(f"cycle-{lap}") / world
@@ -55,10 +55,48 @@ def check_cycles(source, scratch):
             path.write_bytes(before)
 
 
+def check_industrial(source):
+    """Mutate decoded copies only, keeping the actual region file immutable."""
+    import json
+    from industrial_check import check_chunk
+
+    region = source / "World/PERSONAL_DIM_1100/region/r.0.0.mca"
+    count = int((source / ".industrial").read_text())
+    state = json.loads((source / ".industry.json").read_text())
+    original = next(t[b"TileEntities"] for x, z, t in region_check.chunks(region) if not x and not z)
+    check_chunk(original, count, state)
+    edits = [((4, 105, 1), b"mStoredEnergy", 2061, "electric furnace state"),
+             ((4, 105, 1), b"mStoredEnergy", 2048, "electric furnace state"),
+             ((1, 105, 1), b"mFluid", {b"FluidName": b"steam", b"Amount": 3284}, "turbine state"),
+             ((2, 105, 1), b"mConnections", 16, "cable disconnected"),
+             ((4, 106, 1), b"Items", [{b"Count": 1}], "hopper inventory"),
+             ((4, 95, 4), b"id", b"wrong", "missing anchor")]
+    if int(state["completed"]):
+        edits.append(((8, 201, 8), b"Inventory", [], "multi-block products"))
+        edits.append(((8, 201, 8), b"mOutputItem2", {b"id": 1, b"Damage": 0, b"Count": 1}, "stale pending"))
+    else:
+        edits.append(((8, 201, 8), b"mOutputItem2", {}, "pending multi-block products"))
+        edits.append(((8, 201, 8), b"mProgresstime", 0, "blast did not save progress"))
+    for pos, key, value, reason in edits:
+        tiles = [dict(t) for t in original]
+        tile, = (t for t in tiles if (t[b"x"], t[b"y"], t[b"z"]) == pos)
+        tile[key] = value
+        try:
+            check_chunk(tiles, count, state)
+        except RuntimeError as error:
+            if reason not in str(error):
+                raise
+            print("PASS rejected", reason)
+        else:
+            raise AssertionError(f"Undetected industrial edit at {pos} to {key}")
+
+
 def check(source):
     build = Path(__file__).resolve().parents[2] / "build"
     if source.parent != build or not source.name.startswith("nut-pack-") or not (source / ".passed").is_file():
         raise ValueError("Use a completed, stopped pack lab")
+    if (source / ".industrial").is_file():
+        check_industrial(source)
     world = source / "World"
     original = (world / "level.dat").read_bytes()
     raw = level_check.unpack_bytes(original)
