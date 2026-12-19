@@ -23,6 +23,7 @@ public abstract class EmptyWorldUnloads<W, B> {
         final Group<B> group;
         final long start = System.nanoTime();
         int ticks;
+        boolean forgeJoined;
 
         Request(int id, W world, Group<B> group) {
             this.id = id;
@@ -53,6 +54,22 @@ public abstract class EmptyWorldUnloads<W, B> {
     }
 
     public final void cancel(int id) { pending.remove(id); }
+
+    /**
+     * A later Forge queue request can join a last-chunk request which
+     * already waited a tick. Never create a request, extend its lifetime
+     * or convert a standalone or reentrant explicit unload to an auto one.
+     */
+    public final boolean joinForge(int id, W world) {
+        Request<W, B> request = pending.get(id);
+        if (!enabled() || request == null || request.ticks == 0 || world == null || request.world != world
+                || active != null || !stillEmpty(id, world) || !canWait(world)) return false;
+        if (!request.forgeJoined) {
+            request.forgeJoined = true;
+            report(id, "joinForge", request.ticks, elapsed(request.start), 0);
+        }
+        return true;
+    }
 
     // Bukkit listeners run synchronously and can make the original empty
     // world check stale. Scope the recheck to this exact automatic unload.

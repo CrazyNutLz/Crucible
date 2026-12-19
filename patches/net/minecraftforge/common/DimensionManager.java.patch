@@ -356,11 +356,13 @@
      }
  
      static
-@@ -306,7 +526,21 @@
+@@ -306,7 +526,28 @@
      }
  
-+    // Only the core's last-chunk transition is eligible. Direct Forge and
-+    // Bukkit requests retain their normal timing, even for empty worlds.
++    private static final boolean nutJoinForge = Boolean.getBoolean("nut.joinForgeUnloads");
++
++    // Only the core's last-chunk transition can start a deferred unload.
++    // A standalone Forge request always uses the original explicit queue.
 +    public static void nutUnloadEmptyWorld(WorldServer w) {
 +        int id = w.provider.dimensionId;
 +        if (!nutEmpty.enabled() || id == 0) unloadWorld(id);
@@ -373,13 +375,18 @@
 +
      public static void unloadWorld(int id) {
 -        unloadQueue.add(id);
-+        if (nutEmpty.enabled()) nutEmpty.cancel(id);
++        if (nutEmpty.enabled()) {
++            if (nutJoinForge && id != 0 && MinecraftServer.getServer() != null
++                    && Thread.currentThread() == MinecraftServer.getServer().primaryThread
++                    && !unloadQueue.contains(id) && nutEmpty.joinForge(id, worlds.get(id))) return;
++            nutEmpty.cancel(id);
++        }
 +        if (!shouldLoadSpawn(id)) // Cauldron - prevent mods from force unloading if we have it disabled
 +            unloadQueue.add(id);
      }
  
      /*
-@@ -315,26 +549,10 @@
+@@ -315,26 +556,10 @@
      public static void unloadWorlds(Hashtable<Integer, long[]> worldTickTimes) {
          for (int id : unloadQueue) {
              WorldServer w = worlds.get(id);
@@ -409,7 +416,7 @@
          }
          unloadQueue.clear();
 +        nutEmpty.tick();
-@@ -425,4 +643,45 @@
+@@ -425,4 +650,45 @@
              return null;
          }
      }

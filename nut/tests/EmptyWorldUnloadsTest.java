@@ -166,6 +166,41 @@ public final class EmptyWorldUnloadsTest {
         late.tick();
         late.empty = false;
         expect(late.mayDetach(another));
+        Fixture join = new Fixture(3);
+        expect(!join.joinForge(7, new Object()));
+        Object pending = join.add(7);
+        expect(!join.joinForge(7, pending));
+        join.tick();
+        expect(!join.joinForge(7, new Object()) && !join.joinForge(7, null));
+        join.canWait = false;
+        expect(!join.joinForge(7, pending));
+        join.canWait = true;
+        for (int i = 0; i < 3; ++i) {
+            expect(join.joinForge(7, pending));
+            join.tick();
+        }
+        expect(join.events.size() == 1 && join.events.get(0) == pending);
+        expect(join.reports.size() == 3 && join.reports.contains("7/joinForge/1")
+                && join.reports.contains("7/limit/3") && !join.joinForge(7, pending));
+        Object next = join.add(8);
+        join.tick();
+        expect(join.joinForge(8, next));
+        join.empty = false;
+        expect(!join.joinForge(8, next));
+        join.tick();
+        join.empty = true;
+        join.busy = false;
+        join.tick();
+        expect(join.events.size() == 1 && join.reports.contains("8/cancel/1"));
+        join.busy = true;
+        join.add(9);
+        Object other = join.add(10);
+        join.tick();
+        join.busy = false;
+        join.listener = () -> expect(!join.joinForge(10, other));
+        join.tick();
+        expect(join.events.size() == 3);
+        System.out.println("PASS: duplicate Forge queue, active world, original deadline and one-time delivery");
         System.out.println("PASS: empty dimension deadline, reactivation, identity, cancellation, reentrant listeners");
     }
 }
