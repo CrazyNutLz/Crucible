@@ -30,6 +30,10 @@ with tempfile.TemporaryDirectory() as temp:
     for workers, switch in [(0, "true"), (2, "false"), (1, "true"), (2, "true"), (3, "true"), (4, "true")]:
         run_test("io.github.crucible.nut.ChunkDeflaterTest",
                  flags=["-Dnut.gzipWorkers=" + str(workers), "-Dnut.parallelChunks=" + switch])
+    for mode in ("true", "false"):
+        extra = ["-Dnut.sharedListBlocks=true", "-Dnut.gzipWorkers=2", "-Dnut.reuseDeflaters=" + mode]
+        run_test("io.github.crucible.nut.GzipTest", flags=extra)
+        run_test("io.github.crucible.nut.ChunkDeflaterTest", flags=[*extra, "-Dnut.parallelChunks=true"])
     dev = root / "eclipse/cauldron/build/libs/cauldron.jar"
     dev_cp = os.pathsep.join(map(str, [dev.resolve(strict=True), temp] + deps[1:] + sorted(libs.rglob("koloboke*.jar"))))
     subprocess.run(["javac", "--release", "8", "-Xlint:-options", "-encoding", "UTF-8", "-proc:none",

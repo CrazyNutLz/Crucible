@@ -162,6 +162,41 @@ public final class GzipTest {
         }
     }
 
+    static void listFragments() throws Exception {
+        Random random = new Random(0x291701);
+        int checks = 0;
+        for (int n : new int[]{4095, 4096, 13715, 44633, block - 1}) {
+            byte[] data = new byte[n];
+            random.nextBytes(data);
+            ByteArrayOutputStream rows = new ByteArrayOutputStream();
+            rows.write(data);
+            ParallelGzip.Payload list = new ParallelGzip.Payload(rows);
+            for (int gap : new int[]{0, 1, 11, 47, 111, 127, 128, 255, 256, 257, 2047, 8193, block + 17}) {
+                byte[] prefix = new byte[gap];
+                random.nextBytes(prefix);
+                ByteArrayOutputStream plain = new ByteArrayOutputStream();
+                for (int j = 0; j < 3; j++) {
+                    plain.write(prefix);
+                    plain.write(data);
+                }
+                ByteArrayOutputStream packed = new ByteArrayOutputStream();
+                ParallelGzip.writeFile(packed, out -> {
+                    for (int j = 0; j < 3; j++) {
+                        out.write(prefix);
+                        if (!list.writeTo(out)) throw new AssertionError("payload");
+                    }
+                    if (out.size() != plain.size()) throw new AssertionError("position");
+                });
+                verify(plain.toByteArray(), packed.toByteArray());
+                checks++;
+            }
+        }
+        if (Boolean.getBoolean("nut.sharedListBlocks") && ParallelGzip.workersEnabled()
+                && !ParallelGzip.stats().contains("gzipSharedJobsTotal=5 gzipSharedWritesTotal=170 "))
+            throw new AssertionError(ParallelGzip.stats());
+        System.out.println("PASS: " + checks + " list thresholds and DEFLATE gap sizes");
+    }
+
     public static void main(String[] args) throws Exception {
         if (ParallelGzip.enabledFor(new ByteArrayOutputStream())) throw new AssertionError("memory stream");
         File f = File.createTempFile("nut-gzip", ".dat");
@@ -186,6 +221,7 @@ public final class GzipTest {
             }
         }
         shared();
+        listFragments();
         failures();
         contention();
         String stats = ParallelGzip.stats();

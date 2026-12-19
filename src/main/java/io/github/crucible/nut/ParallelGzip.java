@@ -33,6 +33,10 @@ public final class ParallelGzip extends OutputStream {
     static final int BLOCK = 128 * 1024;
     private static final int WORKERS = Math.max(0, Math.min(4, Integer.getInteger("nut.gzipWorkers", 0)));
     private static final int WINDOW = WORKERS + 1;
+    private static final boolean LISTS = Boolean.getBoolean("nut.sharedListBlocks");
+    private static final int SHARED_MIN = LISTS ? 4096 : BLOCK;
+    private static final ArrayBlockingQueue<Codec> REUSABLE = Boolean.getBoolean("nut.reuseDeflaters")
+            && WORKERS > 0 ? new ArrayBlockingQueue<Codec>(WORKERS + 2) : null;
     private static final byte[] HEADER = {31, (byte) 139, 8, 0, 0, 0, 0, 0, 0, (byte) 255};
     private static final byte[] ZLIB = {0x78, (byte) 0x9c};
     private static final AtomicLong parallelFiles = new AtomicLong();
@@ -146,7 +150,7 @@ public final class ParallelGzip extends OutputStream {
             original = new Block(source.size());
             source.writeTo(original);
             int n = original.size();
-            Part part = WORKERS > 0 && n >= BLOCK && n <= 4 * 1024 * 1024 ? original.seal(true) : null;
+            Part part = WORKERS > 0 && n >= SHARED_MIN && n <= 4 * 1024 * 1024 ? original.seal(true) : null;
             shared = part != null && part.future != null ? part : null;
             if (shared != null) sharedJobs.incrementAndGet();
         }
@@ -181,7 +185,11 @@ public final class ParallelGzip extends OutputStream {
 
         void append(Part part) throws IOException {
             flush();
-            if (gzip.current.size() != 0) gzip.dispatch();
+            if (gzip.current.size() != 0) {
+                gzip.enqueue(gzip.current.seal(false));
+                // After a shared image the next field may be just a tag ID and name.
+                gzip.current = new Block(LISTS ? 2048 : BLOCK);
+            }
             gzip.enqueue(part);
             written = (int) Math.min(Integer.MAX_VALUE, (long) written + part.length);
         }
@@ -200,8 +208,25 @@ public final class ParallelGzip extends OutputStream {
         }
     }
 
+    /** One exclusive lease. Never return an unfinished or failed codec to the pool. */
+    private static final class Codec {
+        final Deflater zip = new Deflater(Deflater.DEFAULT_COMPRESSION, true);
+        final byte[] scratch = new byte[8192];
+        ByteArrayOutputStream output = new ByteArrayOutputStream(8192);
+
+        void release() {
+            zip.reset();
+            if (output.size() > 65536) output = new ByteArrayOutputStream(8192);
+            else output.reset();
+            if (!REUSABLE.offer(this)) zip.end();
+        }
+    }
+
     private static byte[] deflate(byte[] buf, int offset, int length, boolean last) throws IOException {
-        Deflater zip = new Deflater(Deflater.DEFAULT_COMPRESSION, true);
+        Codec codec = REUSABLE == null ? null : REUSABLE.poll();
+        if (codec == null) codec = new Codec();
+        Deflater zip = codec.zip;
+        boolean complete = false;
         try {
             // Only chunk slices have a nonzero offset. Seed the raw compressor
             // with bytes the decoder already saw in this same stream. Never
@@ -210,8 +235,8 @@ public final class ParallelGzip extends OutputStream {
             if (history != 0) zip.setDictionary(buf, offset - history, history);
             zip.setInput(buf, offset, length);
             if (last) zip.finish();
-            ByteArrayOutputStream result = new ByteArrayOutputStream(8192);
-            byte[] temp = new byte[8192];
+            ByteArrayOutputStream result = codec.output;
+            byte[] temp = codec.scratch;
             for (;;) {
                 // SYNC_FLUSH terminates a non-final block on a byte boundary.
                 int n = last ? zip.deflate(temp) : zip.deflate(temp, 0, temp.length, Deflater.SYNC_FLUSH);
@@ -220,9 +245,12 @@ public final class ParallelGzip extends OutputStream {
                 if (n == 0) throw new IOException("Deflater made no progress");
             }
             if (zip.getBytesRead() != length) throw new IOException("Unconsumed DEFLATE input");
-            return result.toByteArray();
+            byte[] detached = result.toByteArray();
+            complete = true;
+            return detached;
         } finally {
-            zip.end();
+            if (complete && REUSABLE != null) codec.release();
+            else zip.end();
         }
     }
 
@@ -231,12 +259,24 @@ public final class ParallelGzip extends OutputStream {
         final int offset, length;
         final boolean shared;
         Future<byte[]> future;
+        private byte[] stored;
 
         Part(byte[] buf, int offset, int length, boolean shared) {
             this.buf = buf;
             this.offset = offset;
             this.length = length;
             this.shared = shared;
+            if (LISTS && !shared && length <= 256) {
+                // A non-final RFC 1951 stored block at a byte boundary avoids a
+                // task and a compressor reset for the tiny gaps between lists.
+                stored = new byte[5 + length];
+                stored[1] = (byte) length;
+                stored[2] = (byte) (length >>> 8);
+                stored[3] = (byte) ~stored[1];
+                stored[4] = (byte) ~stored[2];
+                System.arraycopy(buf, offset, stored, 5, length);
+                return;
+            }
             try {
                 future = Pool.executor.submit(() -> deflate(buf, offset, length, false));
             } catch (RejectedExecutionException full) {
@@ -249,6 +289,7 @@ public final class ParallelGzip extends OutputStream {
         }
 
         byte[] bytes(boolean region) throws IOException {
+            if (stored != null) return stored;
             if (future != null) {
                 try {
                     byte[] bytes = future.get(2, TimeUnit.SECONDS);
