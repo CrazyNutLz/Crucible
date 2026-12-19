@@ -14,7 +14,7 @@ class MachineTags(NBT):
     def tag(self, kind, depth):
         start = self.pos
         item = super().tag(kind, depth)
-        if kind == 10 and depth == 3 and item.get(b"id") == b"BaseMetaTileEntity":
+        if kind == 10 and depth == 3 and b"id" in item:
             item = self.Tile(item)
             item.encoded = bytes(self.data[start:self.pos])
         return item
@@ -37,7 +37,7 @@ def machines_in(folder, dim, meta):
     path = folder / "World" / ("PERSONAL_DIM_%d" % dim) / "region/r.0.0.mca"
     tiles, = [t[b"TileEntities"] for x, z, t in chunks(path, MachineTags) if x == z == 0]
     check_machines(tiles, *meta[1:5])
-    records = {(t[b"x"], t[b"y"], t[b"z"]): t.encoded for t in tiles if isinstance(t, MachineTags.Tile)}
+    records = {(t[b"x"], t[b"y"], t[b"z"]): t.encoded for t in tiles if t[b"id"] == b"BaseMetaTileEntity"}
     if len(records) != meta[1]:
         raise ValueError("Missing or repeated machine")
     return records
