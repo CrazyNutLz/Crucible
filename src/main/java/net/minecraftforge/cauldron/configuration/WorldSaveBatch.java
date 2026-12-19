@@ -1,5 +1,6 @@
 package net.minecraftforge.cauldron.configuration;
 
+import io.github.crucible.nut.EmptyTicketFiles;
 import io.github.crucible.nut.ParallelGzip;
 import io.github.crucible.nut.RegistryBatch;
 import io.github.crucible.nut.RegistryHandoff;
@@ -25,6 +26,9 @@ public final class WorldSaveBatch implements AutoCloseable {
 
     private static final boolean PACK_LISTS = Boolean.getBoolean("nut.packSaveLists");
     private static final boolean UNLOAD_LISTS = PACK_LISTS && PACK_UNLOAD && Boolean.getBoolean("nut.packUnloadLists");
+    private static final boolean COMPARE_TICKETS = Boolean.getBoolean("nut.compareEmptyTickets");
+    private final EmptyTicketFiles ticketFiles;
+    private Object ticketWorld;
     private final SaveLists lists;
     private final RegistryBatch registry;
     private final WorldSaveBatch previous = CURRENT.get();
@@ -49,7 +53,22 @@ public final class WorldSaveBatch implements AutoCloseable {
             registry = silent && PACK_ITEMS ? new RegistryBatch() : null;
         }
         lists = silent && PACK_LISTS ? new SaveLists() : null;
+        ticketFiles = COMPARE_TICKETS && silent && previous == null && UNLOAD.get() == null
+                ? new EmptyTicketFiles() : null;
         CURRENT.set(this);
+    }
+
+    public void expectTickets(Object world) {
+        if (ticketFiles != null) ticketWorld = world;
+    }
+
+    /** At most one comparison in the exact world being saved by the batch. */
+    public static EmptyTicketFiles takeTickets(Object world) {
+        if (!COMPARE_TICKETS || world == null) return null;
+        WorldSaveBatch batch = CURRENT.get();
+        if (batch == null || batch.ticketWorld != world || UNLOAD.get() != null) return null;
+        batch.ticketWorld = null;
+        return batch.ticketFiles;
     }
 
     public static SaveLists lists() {
@@ -190,6 +209,7 @@ public final class WorldSaveBatch implements AutoCloseable {
 
     @Override
     public void close() {
+        ticketWorld = null;
         if (previous == null) CURRENT.remove();
         else CURRENT.set(previous);
         // Also flush earlier worlds when a later chunk save or listener throws.
@@ -210,6 +230,7 @@ public final class WorldSaveBatch implements AutoCloseable {
                 worlds == 0 ? "-" : Integer.toString(slowestDimension), slowest / 1e6, (end - started) / 1e6,
                 level / 1e6, fml / 1e6, chunkProvider / 1e6, (chunks - level - chunkProvider) / 1e6,
                 ParallelGzip.stats() + (registry == null ? "" : " " + registry.stats())
-                        + (lists == null ? "" : lists.stats())));
+                        + (lists == null ? "" : lists.stats())
+                        + (ticketFiles == null ? "" : ticketFiles.stats())));
     }
 }

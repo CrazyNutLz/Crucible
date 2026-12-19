@@ -60,6 +60,9 @@ with tempfile.TemporaryDirectory() as temp:
     run_test("ChunkRangeTest", *(["bench"] if len(sys.argv) > 3 else []), classpath=dev_cp)
     run_test("ChunkRangeTest", flags=["-Dnut.compactChunkIndex=true"], classpath=dev_cp)
     region_cp = dev_cp + os.pathsep + str(next(libs.rglob("jopt-simple-4.5.jar")))
+    for mode in ("true", "false"):
+        run_test("EmptyTicketFilesTest", classpath=region_cp,
+                 flags=["-Dnut.compareEmptyTickets=" + mode, "-Dnut.saveTimings=false"])
     for flags in ([], ["-Dnut.parallelChunks=true", "-Dnut.gzipWorkers=2", "-Dnut.reuseChunkBytes=true",
                        "-Dnut.bulkRegionHeaders=true"]):
         run_test("RegionCommitTest", flags=["-Dnut.stageRegionWrites=true", *flags], classpath=region_cp)

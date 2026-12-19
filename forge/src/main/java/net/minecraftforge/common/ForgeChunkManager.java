@@ -879,7 +879,10 @@ public class ForgeChunkManager
         }
         try
         {
-            CompressedStreamTools.write(forcedChunkData, chunkLoaderData);
+            io.github.crucible.nut.EmptyTicketFiles checks =
+                    net.minecraftforge.cauldron.configuration.WorldSaveBatch.takeTickets(worldServer);
+            if (checks == null || !checks.unchanged(chunkLoaderData, forcedChunkData, ticketList))
+                CompressedStreamTools.write(forcedChunkData, chunkLoaderData);
         }
         catch (IOException e)
         {

@@ -15,6 +15,7 @@ import zipfile
 from lab import ROOT, SEED, FILES
 from level_check import compare, metadata, parse_items, unpack, unpack_bytes
 import region_check
+import ticket_check
 import report_profile
 import report_parallel
 import industrial_check
@@ -372,6 +373,8 @@ def launch(folder, args):
         flags.append("-Dnut.fastIntervals=true")
     if args.single_ticket:
         flags.append("-Dnut.singleTicketLookup=true")
+    if args.compare_empty_tickets:
+        flags.append("-Dnut.compareEmptyTickets=true")
     if args.direct_registry:
         flags.append("-Dnut.directRegistryCheck=true")
     if args.cpu_report:
@@ -430,6 +433,8 @@ def launch(folder, args):
                 # Inspect the automatic output separately. The later stop uses the
                 # original per-world FML path and could otherwise hide a regression.
                 saved = snapshot(folder, sample, args)
+                if args.compare_empty_tickets:
+                    ticket_check.verify(folder / "World", args.dimensions, args.industrial_lines)
                 if args.cycle_worlds:
                     send("nutcycle")
                     wait_for("NutProbe cycleComplete worlds=%d" % args.cycle_worlds, 190)
@@ -727,6 +732,14 @@ def launch(folder, args):
     for index, (row, (events, unique)) in enumerate(zip(rows, probes)):
         require(row["complete"] == "true" and row["worlds"] == events == unique and row["attempts"] == "3"
                 and int(events) >= args.dimensions + 1, (row, events, unique))
+        if args.compare_empty_tickets:
+            empty, hits, occupied = (int(row[k]) for k in ("emptyTicketChecks", "emptyTicketHits", "occupiedTicketWrites"))
+            require(occupied == (args.dimensions if args.industrial_lines else 0)
+                    and empty + occupied == int(events) - len(disabled[index]) and 0 <= hits <= empty, row)
+            if index:
+                require(hits > 0, "no verified empty ticket files")
+        else:
+            require("emptyTicketHits" not in row, "unexpected empty ticket comparison")
         if args.pack_lists:
             require(int(row["modListHits"]) == int(row["fluidListHits"]) and row["listChanges"] == "0"
                     and int(row["modListHits"]) == int(events) - len(disabled[index]) - 1, row)
@@ -748,6 +761,8 @@ def launch(folder, args):
             require(int(rows[-1]["gzipSharedWritesTotal"]) > 0, "shared blocks were not exercised")
     if args.parallel_chunks and args.machines >= 256:
         require(int(rows[-1]["zlibChunksTotal"]) > 0, "parallel chunk path was not exercised")
+    if args.compare_empty_tickets:
+        ticket_check.verify(folder / "World", args.dimensions, args.industrial_lines)
     files = list((folder / "World").rglob("level.dat"))
     autosaves = list(saved.glob("*.dat"))
     require(len(files) >= args.dimensions + 1 and len(autosaves) >= args.dimensions + 1, "incomplete world metadata")
@@ -832,6 +847,7 @@ if __name__ == "__main__":
     parser.add_argument("--reuse-deflaters", action="store_true", help="reuse bounded private compression workspaces")
     parser.add_argument("--region-timings", action="store_true", help="time region opens at ready and drain")
     parser.add_argument("--bulk-region-headers", action="store_true", help="read both Anvil header tables together")
+    parser.add_argument("--compare-empty-tickets", action="store_true", help="compare exact empty Forge files in silent saves")
     parser.add_argument("--stage-regions", action="store_true", help="stage new sectors before changing Anvil locations")
     parser.add_argument("--stage-failure", action="store_true", help="inject a short write to a scratch file after drain")
     parser.add_argument("--reserve-tile-tags", action="store_true", help="pre-size exact GT machine NBT maps")
@@ -870,6 +886,7 @@ if __name__ == "__main__":
     require(not args.region_timings or args.cpu_report, "region timings need CPU report")
     require(not args.stage_regions or (args.region_timings and args.bulk_region_headers),
             "staged region test requires --region-timings --bulk-region-headers")
+    require(not args.compare_empty_tickets or args.unload_scenario != "stop", "need complete checks")
     require(not args.stage_failure or (args.stage_regions and args.dimensions and not args.cycle_worlds
             and not args.in_flight and not args.industrial_lines and args.unload_scenario in ("auto", "overlap")
             and not args.stall_ms), "staged failure needs an independent staged run with personal dimensions")

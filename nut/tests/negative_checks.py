@@ -8,6 +8,7 @@ import zlib
 
 import level_check
 import region_check
+import ticket_check
 
 
 def expect_failure(name, read):
@@ -129,6 +130,17 @@ def check(source):
     if (source / ".industrial").is_file():
         check_industrial(source)
     world = source / "World"
+    empty = (world / "forcedchunks.dat").read_bytes()
+    ticket_check.verify_file(empty, False)
+    expect_failure("trailing empty ticket data", lambda: ticket_check.verify_file(empty + b"\0", False))
+    if (source / ".industrial").is_file():
+        anchor = (world / "PERSONAL_DIM_1100/forcedchunks.dat").read_bytes()
+        ticket_check.verify_file(anchor, True)
+        expect_failure("unexpected ticket", lambda: ticket_check.verify_file(anchor, False))
+        expect_failure("lost anchor", lambda: ticket_check.verify_file(empty, True))
+        changed = anchor.replace(b"Railcraft", b"Rai1craft")
+        expect_failure("wrong ticket owner", lambda: ticket_check.verify_file(changed, True))
+        expect_failure("trailing anchor data", lambda: ticket_check.verify_file(anchor + b"\0", True))
     original = (world / "level.dat").read_bytes()
     raw = level_check.unpack_bytes(original)
     _, records = level_check.parse_items(raw)
