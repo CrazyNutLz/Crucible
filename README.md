@@ -3,7 +3,9 @@
 ![](https://img.shields.io/discord/682358465175355393?color=blue&label=Discord&logo=Discord&style=flat-square)
 ![Crucible](logo.png)
 
-**Crucible Nut 1.1 development branch** · [GTNH core changes and isolated tests / 中文说明](nut/README.md)
+**Crucible Nut 1.1.1-dev** · [GTNH 隔离测试说明](nut/README.md) · [开发进度](nut/开发进度.md) · [卸载验证记录](nut/1.1.1验证记录.md)
+
+本阶段的核心代码包括[空维度卸载调度](src/main/java/io/github/crucible/nut/EmptyWorldUnloads.java)、[Forge 维度管理补丁](patches/net/minecraftforge/common/DimensionManager.java.patch)和[并行压缩](src/main/java/io/github/crucible/nut/ParallelGzip.java)。卸载调度和并行压缩默认关闭。
 
 ### What's Crucible?
 
