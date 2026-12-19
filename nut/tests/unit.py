@@ -25,6 +25,9 @@ with tempfile.TemporaryDirectory() as temp:
     run_test("ChunkMapTest", *(["bench"] if len(sys.argv) > 3 else []))
     for workers in (0, 1, 2, 4):
         run_test("io.github.crucible.nut.GzipTest", flags=["-Dnut.gzipWorkers=" + str(workers)])
+    for workers, switch in [(0, "true"), (2, "false"), (2, "true"), (4, "true")]:
+        run_test("io.github.crucible.nut.ChunkDeflaterTest",
+                 flags=["-Dnut.gzipWorkers=" + str(workers), "-Dnut.parallelChunks=" + switch])
     dev = root / "eclipse/cauldron/build/libs/cauldron.jar"
     dev_cp = os.pathsep.join(map(str, [dev.resolve(strict=True), temp] + deps[1:] + sorted(libs.rglob("koloboke*.jar"))))
     subprocess.run(["javac", "--release", "8", "-Xlint:-options", "-encoding", "UTF-8", "-proc:none",

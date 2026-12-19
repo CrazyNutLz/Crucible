@@ -165,6 +165,7 @@ def launch(folder, args):
              "-Dnut.lab.machines=" + str(args.machines), "-Dnut.lab.rounds=" + str(args.rounds),
              "-Dnut.lab.inflight=" + str(args.in_flight).lower(), "-Dnut.lab.resume=" + str(args.resume).lower(),
              "-Dnut.lab.products=" + str(args.products),
+             "-Dnut.parallelChunks=" + str(args.parallel_chunks).lower(),
              "-Dnut.lab.unique=" + str((folder / ".unique").is_file()).lower(),
              "-Dnut.sparseChunks=" + str(not args.stock_tables).lower(),
              "-Dnut.rangeChecks=" + str(not args.stock_tables).lower(),
@@ -258,6 +259,8 @@ def launch(folder, args):
         require(int(rows[-1]["gzipBlocksTotal"]) > 0, "parallel compression was not exercised")
         if args.pack_items and "gzipSharedWritesTotal" in rows[-1]:
             require(int(rows[-1]["gzipSharedWritesTotal"]) > 0, "shared blocks were not exercised")
+    if args.parallel_chunks and args.machines >= 256:
+        require(int(rows[-1]["zlibChunksTotal"]) > 0, "parallel chunk path was not exercised")
     files = list((folder / "World").rglob("level.dat"))
     autosaves = list(saved.glob("*.dat"))
     require(len(files) >= args.dimensions + 1 and len(autosaves) >= args.dimensions + 1, "incomplete world metadata")
@@ -288,8 +291,10 @@ if __name__ == "__main__":
     parser.add_argument("--stock-tables", action="store_true")
     parser.add_argument("--poll-io", action="store_true")
     parser.add_argument("--pack-items", action="store_true")
+    parser.add_argument("--parallel-chunks", action="store_true")
     parser.add_argument("--compact", action="store_true", help="keep only each test marker's chunk loaded")
     args = parser.parse_args()
+    require(not args.parallel_chunks or args.workers > 0, "parallel chunks needs workers")
     require(0 <= args.dimensions <= 256 and args.rounds >= 3 and args.period >= 60, "invalid scenario")
     require(args.dimensions <= 32 or args.compact, "use --compact above 32 synthetic dimensions")
     require(0 <= args.machines <= 2048 and args.machines * args.dimensions <= 8192, "invalid GT load")

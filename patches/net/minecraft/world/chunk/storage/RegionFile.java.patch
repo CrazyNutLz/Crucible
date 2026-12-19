@@ -319,7 +319,7 @@
 -    {
 -        return this.outOfBounds(p_76710_1_, p_76710_2_) ? null : new DataOutputStream(new DeflaterOutputStream(new RegionFile.ChunkBuffer(p_76710_1_, p_76710_2_)));
 +    public DataOutputStream getChunkDataOutputStream(int x, int z) {
-+        return this.outOfBounds(x, z) ? null : new DataOutputStream(new java.io.BufferedOutputStream(new DeflaterOutputStream(new RegionFile.ChunkBuffer(x, z)))); // Spigot - use a BufferedOutputStream to greatly improve file write performance
++        return this.outOfBounds(x, z) ? null : new DataOutputStream(new java.io.BufferedOutputStream(io.github.crucible.nut.ChunkDeflater.wrap(new RegionFile.ChunkBuffer(x, z))));
      }
  
 -    protected synchronized void write(int p_76706_1_, int p_76706_2_, byte[] p_76706_3_, int p_76706_4_)

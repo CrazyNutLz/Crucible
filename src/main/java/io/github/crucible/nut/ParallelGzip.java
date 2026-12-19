@@ -19,12 +19,14 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.zip.Adler32;
+import java.util.zip.Checksum;
 import java.util.zip.CRC32;
 import java.util.zip.Deflater;
 import java.util.zip.GZIPOutputStream;
 
 /**
- * One gzip member, multiple independent raw DEFLATE blocks. Only the producer
+ * One gzip member or zlib stream, multiple independent raw DEFLATE blocks. Only the producer
  * touches NBT, CRC and the destination. Workers own sealed byte buffers. They
  * cannot publish a file, reorder writes or hold up an earlier save in a queue.
  */
@@ -33,6 +35,7 @@ public final class ParallelGzip extends OutputStream {
     private static final int WORKERS = Math.max(0, Math.min(4, Integer.getInteger("nut.gzipWorkers", 0)));
     private static final int WINDOW = WORKERS + 1;
     private static final byte[] HEADER = {31, (byte) 139, 8, 0, 0, 0, 0, 0, 0, (byte) 255};
+    private static final byte[] ZLIB = {0x78, (byte) 0x9c};
     private static final AtomicLong parallelFiles = new AtomicLong();
     private static final AtomicLong completed = new AtomicLong();
     private static final AtomicLong fallbacks = new AtomicLong();
@@ -61,10 +64,13 @@ public final class ParallelGzip extends OutputStream {
         return WORKERS > 0 && target.getClass() == FileOutputStream.class;
     }
 
+    static boolean workersEnabled() { return WORKERS > 0; }
+
     public static String stats() {
         return "gzipWorkers=" + WORKERS + " gzipFilesTotal=" + parallelFiles.get()
                 + " gzipBlocksTotal=" + completed.get() + " gzipSharedJobsTotal=" + sharedJobs.get()
-                + " gzipSharedWritesTotal=" + sharedWrites.get() + " gzipFallbacksTotal=" + fallbacks.get();
+                + " gzipSharedWritesTotal=" + sharedWrites.get() + " " + ChunkDeflater.stats()
+                + " gzipFallbacksTotal=" + fallbacks.get();
     }
 
     @FunctionalInterface
@@ -81,18 +87,33 @@ public final class ParallelGzip extends OutputStream {
                 }
                 return;
             }
-            ParallelGzip gzip = new ParallelGzip(out);
+            ParallelGzip gzip = new ParallelGzip(out, false);
             try {
                 DataOutputStream data = new EncoderStream(gzip);
                 encoder.write(data);
                 data.flush();
                 gzip.finish();
             } finally {
-                if (gzip.pending != null) {
-                    for (Part part : gzip.pending) part.cancel();
-                }
+                gzip.cancelPending();
             }
         }
+    }
+
+    static ByteArrayOutputStream region(byte[] raw) throws IOException {
+        if (WORKERS == 0 || raw.length <= BLOCK) throw new IllegalArgumentException("Expected a large chunk");
+        ByteArrayOutputStream staged = new ByteArrayOutputStream(16384);
+        ParallelGzip stream = new ParallelGzip(staged, true);
+        try {
+            stream.write(raw, 0, raw.length);
+            stream.finish();
+            return staged;
+        } finally {
+            stream.cancelPending();
+        }
+    }
+
+    private void cancelPending() {
+        if (pending != null) for (Part part : pending) part.cancel();
     }
 
     /**
@@ -154,7 +175,7 @@ public final class ParallelGzip extends OutputStream {
 
         DataInputStream open() { return new DataInputStream(new ByteArrayInputStream(buf, 0, count)); }
 
-        void checksum(CRC32 crc) { crc.update(buf, 0, count); }
+        void checksum(Checksum sum) { sum.update(buf, 0, count); }
 
         byte[] deflate(boolean last) throws IOException {
             Deflater zip = new Deflater(Deflater.DEFAULT_COMPRESSION, true);
@@ -218,13 +239,16 @@ public final class ParallelGzip extends OutputStream {
     }
 
     private final OutputStream target;
-    private Block current = new Block(8192);
+    private final boolean region;
+    private Block current;
     private ArrayDeque<Part> pending;
-    private CRC32 crc;
+    private Checksum checksum;
     private long size;
 
-    private ParallelGzip(OutputStream target) {
+    private ParallelGzip(OutputStream target, boolean region) {
         this.target = target;
+        this.region = region;
+        current = new Block(region ? BLOCK : 8192);
     }
 
     @Override public void write(int b) throws IOException {
@@ -251,11 +275,11 @@ public final class ParallelGzip extends OutputStream {
     private void enqueue(Part part) throws IOException {
         if (pending == null) {
             pending = new ArrayDeque<>(WINDOW);
-            crc = new CRC32();
-            target.write(HEADER);
+            checksum = region ? new Adler32() : new CRC32();
+            target.write(region ? ZLIB : HEADER);
         }
         if (pending.size() >= WINDOW) target.write(pending.removeFirst().bytes());
-        part.block.checksum(crc);
+        part.block.checksum(checksum);
         size += part.block.size();
         pending.addLast(part);
     }
@@ -267,14 +291,20 @@ public final class ParallelGzip extends OutputStream {
             }
             return;
         }
-        current.checksum(crc);
+        current.checksum(checksum);
         size += current.size();
         // Keep the producer busy with the tail while earlier blocks run in parallel.
         byte[] last = current.deflate(true);
         while (!pending.isEmpty()) target.write(pending.removeFirst().bytes());
         target.write(last);
+        if (region) {
+            // RFC 1950 uses a big-endian Adler-32, without an uncompressed size.
+            long value = checksum.getValue();
+            for (int i = 3; i >= 0; --i) target.write((int) (value >>> (8 * i)));
+            return;
+        }
         byte[] trailer = new byte[8];
-        long crc32 = crc.getValue();
+        long crc32 = checksum.getValue();
         for (int i = 0; i < 4; i++) {
             trailer[i] = (byte) (crc32 >>> (8 * i));
             trailer[i + 4] = (byte) (size >>> (8 * i));
