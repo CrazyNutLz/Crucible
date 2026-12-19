@@ -281,6 +281,8 @@ def launch(folder, args):
         flags.append("-Dnut.packUnloadLists=true")
     if args.shared_list_blocks:
         flags.append("-Dnut.sharedListBlocks=true")
+    if args.carry_registry:
+        flags.append("-Dnut.carryRegistry=true")
     if args.reuse_deflaters:
         flags.append("-Dnut.reuseDeflaters=true")
     if args.compact_index:
@@ -420,7 +422,8 @@ def launch(folder, args):
             jobs, writes = (int(counters[1][k]) - int(counters[0][k]) for k in
                             ("gzipSharedJobsTotal", "gzipSharedWritesTotal"))
             need_writes = 3 * args.rounds * (args.dimensions - 1)
-            require(jobs >= 3 * args.rounds and writes >= max(need_writes, 1), ("shared work", jobs, writes))
+            expected_jobs = 2 * args.rounds + ((args.rounds + 7) // 8 if args.carry_registry else args.rounds)
+            require(jobs >= expected_jobs and writes >= max(need_writes, 1), ("shared work", jobs, writes))
             print("verified shared jobs, writes and reuses", jobs, writes, writes - jobs)
         print("worker blocks between ready and final drain", delta)
         if args.workers and not any(t > 0 for t in workers):
@@ -577,6 +580,11 @@ def launch(folder, args):
                     and int(row["modListHits"]) == int(events) - len(disabled[index]) - 1, row)
         if args.pack_items:
             require(int(row["itemDataHits"]) > 0 and row["itemDataInvalidations"] == "0", row)
+            expected_age = index % 8 if args.carry_registry else 0
+            require(int(row.get("itemDataAge", "0")) == expected_age, ("registry age", index, row))
+            if args.carry_registry:
+                require(int(row["itemDataHits"]) == int(events) - len(disabled[index]) - (expected_age == 0),
+                        ("unchecked first world", row))
             if args.direct_registry:
                 require(int(row["directRegistryChecks"]) == 2 * int(row["itemDataHits"]), row)
     if args.workers:
@@ -654,6 +662,7 @@ if __name__ == "__main__":
     parser.add_argument("--compact-index", action="store_true", help="retire empty Thermos buckets and test replacements")
     parser.add_argument("--fast-intervals", action="store_true", help="avoid division by one without skipping clock reads")
     parser.add_argument("--single-ticket", action="store_true", help="one weak-map lookup per persistent ticket query")
+    parser.add_argument("--carry-registry", action="store_true", help="check first-world revalidation across silent saves")
     parser.add_argument("--direct-registry", action="store_true", help="verify vanilla slot order, still check names and IDs")
     parser.add_argument("--join-forge-unloads", action="store_true", help="join a later Forge request to an existing wait")
     parser.add_argument("--duplicate-forge", action="store_true", help="also request the waiting dimension through Forge")
@@ -669,6 +678,7 @@ if __name__ == "__main__":
     require(not args.profile_stride or (1 <= args.profile_stride <= 65536
             and not (args.profile_stride & (args.profile_stride - 1)) and 100 <= args.period <= 12000),
             "invalid profile interval or stride")
+    require(not args.carry_registry or (args.pack_items and args.pack_lists), "carry test requires full wire verification")
     require(not args.direct_registry or args.pack_items, "direct check requires packed ItemData")
     require(not args.pack_unload_lists or (args.pack_unload_items and args.pack_lists and args.cycle_worlds > 1),
             "unload list coverage needs grouped unloads and both packing options")

@@ -2,6 +2,7 @@ package net.minecraftforge.cauldron.configuration;
 
 import io.github.crucible.nut.ParallelGzip;
 import io.github.crucible.nut.RegistryBatch;
+import io.github.crucible.nut.RegistryHandoff;
 import io.github.crucible.nut.SaveLists;
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
@@ -17,6 +18,8 @@ public final class WorldSaveBatch implements AutoCloseable {
     private static final boolean MERGE = Boolean.parseBoolean(System.getProperty("nut.mergeWorldConfigs", "true"));
     private static final ThreadLocal<WorldSaveBatch> CURRENT = new ThreadLocal<>();
     private static final boolean PACK_ITEMS = Boolean.getBoolean("nut.packItemData");
+    private static final RegistryHandoff HANDOFF = PACK_ITEMS && Boolean.getBoolean("nut.carryRegistry")
+            ? new RegistryHandoff() : null;
     private static final boolean PACK_UNLOAD = PACK_ITEMS && Boolean.getBoolean("nut.packUnloadItemData");
     private static final ThreadLocal<UnloadScope> UNLOAD = new ThreadLocal<>();
 
@@ -32,12 +35,19 @@ public final class WorldSaveBatch implements AutoCloseable {
     private int worlds, requests, attempts, slowestDimension;
     private long chunks, events, configs, slowest;
     private long level, chunkProvider, fml;
-    private boolean complete;
+    private boolean complete, eligible;
 
     public WorldSaveBatch(boolean silent) {
         // Crucible uses a silent pass for periodic saves. Keep verbose shutdown saves inline.
         merge = silent && MERGE;
-        registry = silent && PACK_ITEMS ? new RegistryBatch() : null;
+        if (HANDOFF != null) {
+            eligible = silent && previous == null && UNLOAD.get() == null;
+            if (previous != null) previous.eligible = false;
+            RegistryBatch offered = HANDOFF.take(eligible);
+            registry = !silent ? null : offered == null ? new RegistryBatch() : offered;
+        } else {
+            registry = silent && PACK_ITEMS ? new RegistryBatch() : null;
+        }
         lists = silent && PACK_LISTS ? new SaveLists() : null;
         CURRENT.set(this);
     }
@@ -188,6 +198,7 @@ public final class WorldSaveBatch implements AutoCloseable {
             ++attempts;
             base.save();
         }
+        if (complete && eligible) HANDOFF.publish(registry);
         if (!TIMINGS) return;
         long end = now();
         if (merge) configs += end - start;

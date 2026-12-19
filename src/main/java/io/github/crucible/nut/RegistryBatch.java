@@ -26,6 +26,21 @@ public final class RegistryBatch {
     private boolean attempted;
     private int hits;
     private int invalidations;
+    private int generation;
+
+    /** No game registries, world data, mod instances or mutable NBT are handed
+     * off. Reset the counters and share only read-only order arrays and image.
+     * Periodically exercise the original serializer even in a static pack. */
+    RegistryBatch nextPass() {
+        if (image == null || hits == 0 || invalidations != 0 || generation >= 7) return null;
+        RegistryBatch next = new RegistryBatch();
+        next.blocks = new Order<>(blocks);
+        next.items = new Order<>(items);
+        next.image = image;
+        next.generation = generation + 1;
+        next.attempted = true;
+        return next;
+    }
     private SaveLists unloadLists;
 
     /** Created lazily only for an explicitly matched automatic unload group. */
@@ -63,7 +78,7 @@ public final class RegistryBatch {
     public String stats() {
         return "itemDataHits=" + hits + " itemDataInvalidations=" + invalidations
                 + " directRegistryChecks=" + (blocks == null || items == null ? 0 : blocks.direct + items.direct)
-                + (unloadLists == null ? "" : unloadLists.stats());
+                + " itemDataAge=" + generation + (unloadLists == null ? "" : unloadLists.stats());
     }
 
     private static final class Order<T> {
@@ -72,6 +87,14 @@ public final class RegistryBatch {
         final int[] ids;
         int size, direct;
         boolean valid;
+
+        Order(Order<T> source) {
+            prefix = source.prefix;
+            names = source.names;
+            ids = source.ids;
+            size = source.size;
+            valid = source.valid;
+        }
 
         Order(FMLControlledNamespacedRegistry<T> registry, Map<String, Integer> remaining) {
             prefix = registry.nutDiscriminator();

@@ -60,6 +60,10 @@ with tempfile.TemporaryDirectory() as temp:
         run_test("cpw.mods.fml.common.registry.ItemDataTest", flags=["-Dnut.packItemData=true",
                  "-Dnut.packUnloadItemData=true", "-Dnut.packSaveLists=true", "-Dnut.packUnloadLists=" + mode,
                  "-Dnut.saveTimings=false"], classpath=dev_cp)
+    for mode in ("true", "false"):
+        run_test("io.github.crucible.nut.RegistryHandoffTest", classpath=dev_cp,
+                 flags=["-Dnut.packItemData=true", "-Dnut.packUnloadItemData=true", "-Dnut.saveTimings=false",
+                        "-Dnut.directRegistryCheck=" + mode, "-Dnut.carryRegistry=" + mode])
     for flags in ([], ["-Dnut.mergeWorldConfigs=false", "-Dnut.saveTimings=false"]):
         with tempfile.TemporaryDirectory(dir=temp) as run:
             output = subprocess.check_output(["java", *flags, "-cp", cp, "BatchTest"], cwd=run, text=True,
