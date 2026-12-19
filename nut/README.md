@@ -20,6 +20,7 @@
 | `nut.magicTreeGuard` | `true` | 同一个魔法树生成器递归进入时隔离其状态。关闭会重新暴露已复现的生成卡死风险，仅用于诊断。 |
 | `nut.gzipWorkers` | `0` | 压缩线程总数限制在 0 至 4。0 关闭并行压缩。建议先在隔离服试 2。 |
 | `nut.packItemData` | `false` | 自动保存时按轮次复用逐项验证过的 FML.ItemData。任何映射不一致都会让余下世界走原路径。 |
+| `nut.packUnloadItemData` | `false` | 与 `nut.packItemData` 和空维度卸载调度一起启用。仅在同一刻提交的多个自动卸载请求中复用经逐项验证的注册表字节。不同批次各自生成。 |
 | `nut.parallelChunks` | `false` | 与非零线程数共同启用。仅对一次提交、原始大小为 64 KiB 至 4 MiB 的区块使用并行 zlib。 |
 | `nut.unloadDelayTicks` | `0` | 0 关闭。仅允许最后一个区块离开的空维度在写入繁忙时延后自动卸载，最高 1200 刻。隔离配置使用 900 刻。 |
 | `nut.unloadsPerTick` | `1` | 只在上述调度开启时生效。多个空维度同时就绪时，每刻按请求顺序尝试的数量。0 取消数量限制。到达等待上限时优先执行卸载。 |

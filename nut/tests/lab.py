@@ -63,7 +63,8 @@ def test(jar, configs, mode, previous=None):
                 "-Dnut.notifyIO=false"]
     if mode == "on":
         cmd += ["-Dnut.gzipWorkers=2", "-Dnut.parallelChunks=true", "-Dnut.packItemData=true",
-                "-Dnut.unloadDelayTicks=900", "-Dnut.unloadsPerTick=1", "-Dnut.unloadTimings=true"]
+                "-Dnut.unloadDelayTicks=900", "-Dnut.unloadsPerTick=1", "-Dnut.unloadTimings=true",
+                "-Dnut.packUnloadItemData=true"]
     cmd += ["@crucible-java9args.txt", "-jar", jar.name, "nogui"]
     output = folder / "console.txt"
     def log():

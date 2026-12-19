@@ -1,6 +1,7 @@
 # For a disposable, loopback-only GTNH lab. This file sets core flags only.
 -Dnut.gzipWorkers=2
 -Dnut.packItemData=true
+-Dnut.packUnloadItemData=true
 -Dnut.parallelChunks=true
 -Dnut.sparseChunks=true
 -Dnut.rangeChecks=true
