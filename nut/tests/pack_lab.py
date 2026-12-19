@@ -219,12 +219,14 @@ def verify_cycles(folder, result, args):
     for lap in (1, 2):
         begin = result.index(f"NutProbe cycleStart lap={lap} ")
         end = result.index(f"NutProbe cycleSnapshot lap={lap} ", begin)
+        histories = []
         clocks = dict(re.findall(r"NutProbe unloadSave=(PERSONAL_DIM_\d+) waitMs=[\d.]+ day=(-?\d+)", result[begin:end]))
         for i in range(args.cycle_worlds):
             name = f"PERSONAL_DIM_{1100 + i}"
             saved = folder / f"cycle-{lap}" / name
             require((saved / "uid.dat").read_bytes() == (folder / "World" / name / "uid.dat").read_bytes(), name)
             for filename in ("level.dat", "level.dat_old"):
+                histories.append(saved / filename)
                 tag = metadata(unpack(saved / filename), items)
                 require(tag[b"FML"] == registry and tag[b"Data"][b"LevelName"] == name.encode("ascii"), saved)
                 if filename == "level.dat":
@@ -234,6 +236,8 @@ def verify_cycles(folder, result, args):
             region_check.check_chest(tiles, i + 1, (folder / ".unique").is_file(), lap & 1)
             if args.machines:
                 region_check.check_machines(tiles, args.machines, args.products, False, args.refilled)
+        if args.pack_lists:
+            compare(folder / "autosave/World.dat", histories, folder / "World/level.dat")
         print("verified pre-hotload snapshots, lap", lap, "worlds", args.cycle_worlds, "machines",
               args.machines * args.cycle_worlds, "including backups, clocks and inventory edits")
 
@@ -273,6 +277,8 @@ def launch(folder, args):
                       "-Dnut.profileGT=true"])
     if args.pack_lists:
         flags.append("-Dnut.packSaveLists=true")
+    if args.pack_unload_lists:
+        flags.append("-Dnut.packUnloadLists=true")
     if args.shared_list_blocks:
         flags.append("-Dnut.sharedListBlocks=true")
     if args.reuse_deflaters:
@@ -432,6 +438,13 @@ def launch(folder, args):
             expected_hits = [(str(i), "0") for i in range(args.cycle_worlds)] * 2
             require(hits == expected_hits, "expected one validated registry per group, got " + str(hits[:12]))
             print("verified independent unload registry groups", len(hits), "writes,", 2 * (args.cycle_worlds - 1), "hits")
+            list_hits = re.findall(r"\[NutUnload\] dim=\d+ itemDataHits=\d+[^\n]*?modListHits=(\d+) "
+                                   r"fluidListHits=(\d+) listChanges=(\d+)", result)
+            if args.pack_unload_lists:
+                require(list_hits == [(i, i, "0") for i, _ in expected_hits], "incomplete unload list reuse")
+                print("verified independent unload list groups", len(list_hits))
+            else:
+                require(not list_hits, "unexpected unload list hits")
         if args.machines:
             require(result.count("NutProbe cycleGT GT machines=%d " % (args.cycle_worlds * args.machines)) == 2,
                     "missing hotloaded GT machines")
@@ -635,6 +648,7 @@ if __name__ == "__main__":
     parser.add_argument("--pack-items", action="store_true")
     parser.add_argument("--profile-stride", type=int, default=0, help="sample one tile per power-of-two group")
     parser.add_argument("--pack-lists", action="store_true", help="check packed mod and fluid list wire bytes")
+    parser.add_argument("--pack-unload-lists", action="store_true", help="reuse matched group lists during empty-world saves")
     parser.add_argument("--shared-list-blocks", action="store_true", help="precompress sealed lists as shared DEFLATE blocks")
     parser.add_argument("--reuse-deflaters", action="store_true", help="reuse bounded private compression workspaces")
     parser.add_argument("--compact-index", action="store_true", help="retire empty Thermos buckets and test replacements")
@@ -656,6 +670,8 @@ if __name__ == "__main__":
             and not (args.profile_stride & (args.profile_stride - 1)) and 100 <= args.period <= 12000),
             "invalid profile interval or stride")
     require(not args.direct_registry or args.pack_items, "direct check requires packed ItemData")
+    require(not args.pack_unload_lists or (args.pack_unload_items and args.pack_lists and args.cycle_worlds > 1),
+            "unload list coverage needs grouped unloads and both packing options")
     require(not args.reuse_deflaters or args.workers, "compression pool requires workers")
     require(not args.shared_list_blocks or (args.workers and args.pack_lists and args.pack_items and args.cpu_report),
             "shared blocks require both packed list paths, workers and CPU telemetry")

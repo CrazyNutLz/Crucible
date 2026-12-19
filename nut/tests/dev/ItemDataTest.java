@@ -144,6 +144,61 @@ public final class ItemDataTest {
         copies();
         validation();
         unloadScope();
+        unloadLists();
+    }
+
+    private static void unloadLists() throws Exception {
+        RegistryBatch group = WorldSaveBatch.forUnloadGroup();
+        boolean enabled = Boolean.getBoolean("nut.packUnloadLists") && Boolean.getBoolean("nut.packSaveLists")
+                && group != null;
+        Object h = new Object(), info = new Object();
+        require(WorldSaveBatch.lists() == null && WorldSaveBatch.enterMetadata(h, info) == null);
+        if (group == null) return;
+        for (int i = 0; i < 2; i++) {
+            try (WorldSaveBatch.UnloadScope owner = new WorldSaveBatch.UnloadScope(group, h, info)) {
+                require(WorldSaveBatch.lists() == null);
+                try (WorldSaveBatch.MetadataScope other = WorldSaveBatch.enterMetadata(new Object(), info)) {
+                    require(WorldSaveBatch.lists() == null);
+                    if (enabled) try (WorldSaveBatch.MetadataScope inner = WorldSaveBatch.enterMetadata(h, info)) {
+                        require(WorldSaveBatch.lists() == null && WorldSaveBatch.registry(h, info) == null);
+                    }
+                }
+                try (WorldSaveBatch.MetadataScope active = WorldSaveBatch.enterMetadata(h, info)) {
+                    require((active != null) == enabled);
+                    require(WorldSaveBatch.lists() == (enabled ? group.unloadLists() : null));
+                    if (enabled) {
+                        java.util.concurrent.FutureTask<Boolean> test = new java.util.concurrent.FutureTask<>(() ->
+                                WorldSaveBatch.enterMetadata(h, info) == null && WorldSaveBatch.lists() == null);
+                        new Thread(test).start();
+                        require(test.get());
+                        try (WorldSaveBatch.MetadataScope same = WorldSaveBatch.enterMetadata(h, info)) {
+                            require(WorldSaveBatch.lists() == null && WorldSaveBatch.registry(h, info) == null);
+                            throw new java.io.IOException("nested");
+                        } catch (java.io.IOException expected) { }
+                        try (WorldSaveBatch shutdown = new WorldSaveBatch(false)) {
+                            require(WorldSaveBatch.lists() == null && WorldSaveBatch.enterMetadata(h, info) == null);
+                        }
+                        try (WorldSaveBatch auto = new WorldSaveBatch(true)) {
+                            require(WorldSaveBatch.lists() != null && WorldSaveBatch.lists() != group.unloadLists());
+                        }
+                        RegistryBatch sibling = WorldSaveBatch.forUnloadGroup();
+                        try (WorldSaveBatch.UnloadScope other = new WorldSaveBatch.UnloadScope(sibling, h, info)) {
+                            require(WorldSaveBatch.lists() == null);
+                            try (WorldSaveBatch.MetadataScope inner = WorldSaveBatch.enterMetadata(h, info)) {
+                                require(WorldSaveBatch.lists() == sibling.unloadLists());
+                            }
+                        }
+                    }
+                    require(WorldSaveBatch.registry(h, info) == group);
+                    require(WorldSaveBatch.lists() == (enabled ? group.unloadLists() : null));
+                }
+                try (WorldSaveBatch.MetadataScope second = WorldSaveBatch.enterMetadata(h, info)) {
+                    require(WorldSaveBatch.lists() == null && WorldSaveBatch.registry(h, info) == null);
+                }
+            }
+        }
+        require(WorldSaveBatch.lists() == null);
+        System.out.println("PASS: metadata callback identity, nesting, worker exclusion and one-use lists=" + enabled);
     }
 
     private static void unloadScope() throws Exception {

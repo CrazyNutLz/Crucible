@@ -34,6 +34,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.World;
 import net.minecraft.world.storage.SaveHandler;
 import net.minecraft.world.storage.WorldInfo;
+import net.minecraftforge.cauldron.configuration.WorldSaveBatch;
 
 import org.apache.logging.log4j.Level;
 import org.apache.logging.log4j.Logger;
@@ -365,15 +366,18 @@ public class FMLCommonHandler
 
     public void handleWorldDataSave(SaveHandler handler, WorldInfo worldInfo, NBTTagCompound tagCompound)
     {
-        for (ModContainer mc : Loader.instance().getModList())
+        try (WorldSaveBatch.MetadataScope ignored = WorldSaveBatch.enterMetadata(handler, worldInfo))
         {
-            if (mc instanceof InjectedModContainer)
+            for (ModContainer mc : Loader.instance().getModList())
             {
-                WorldAccessContainer wac = ((InjectedModContainer)mc).getWrappedWorldAccessContainer();
-                if (wac != null)
+                if (mc instanceof InjectedModContainer)
                 {
-                    NBTTagCompound dataForWriting = wac.getDataForWriting(handler, worldInfo);
-                    tagCompound.setTag(mc.getModId(), dataForWriting);
+                    WorldAccessContainer wac = ((InjectedModContainer)mc).getWrappedWorldAccessContainer();
+                    if (wac != null)
+                    {
+                        NBTTagCompound dataForWriting = wac.getDataForWriting(handler, worldInfo);
+                        tagCompound.setTag(mc.getModId(), dataForWriting);
+                    }
                 }
             }
         }

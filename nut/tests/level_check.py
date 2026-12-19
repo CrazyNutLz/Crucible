@@ -96,7 +96,7 @@ def compare(reference, files, local=None):
                         raise ValueError(f"Changed wire bytes for {key!r}")
                 if root[b"Forge"][b"DefaultFluidList"] != fluid_rows:
                     raise ValueError("Different active fluid list")
-            name = file.parent.name if file.name == "level.dat" else file.stem
+            name = file.parent.name if file.name in ("level.dat", "level.dat_old") else file.stem
             if root[b"FML"] != registry or root[b"Data"][b"LevelName"] != name.encode("ascii"):
                 raise ValueError("Unexpected FML registry or level name")
         except Exception as error:

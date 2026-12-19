@@ -21,6 +21,7 @@ public final class WorldSaveBatch implements AutoCloseable {
     private static final ThreadLocal<UnloadScope> UNLOAD = new ThreadLocal<>();
 
     private static final boolean PACK_LISTS = Boolean.getBoolean("nut.packSaveLists");
+    private static final boolean UNLOAD_LISTS = PACK_LISTS && PACK_UNLOAD && Boolean.getBoolean("nut.packUnloadLists");
     private final SaveLists lists;
     private final RegistryBatch registry;
     private final WorldSaveBatch previous = CURRENT.get();
@@ -44,7 +45,9 @@ public final class WorldSaveBatch implements AutoCloseable {
     public static SaveLists lists() {
         if (!PACK_LISTS) return null;
         WorldSaveBatch batch = CURRENT.get();
-        return batch == null ? null : batch.lists;
+        if (batch != null) return batch.lists;
+        UnloadScope current = UNLOAD_LISTS ? UNLOAD.get() : null;
+        return current == null ? null : current.visible;
     }
 
     public static RegistryBatch registry() {
@@ -62,6 +65,9 @@ public final class WorldSaveBatch implements AutoCloseable {
         private final UnloadScope previous = UNLOAD.get();
         private final Object handler, info;
         private RegistryBatch group;
+        private SaveLists visible;
+        private boolean claimed;
+        private int depth;
 
         public UnloadScope(RegistryBatch group, Object handler, Object info) {
             this.group = group;
@@ -76,12 +82,44 @@ public final class WorldSaveBatch implements AutoCloseable {
         }
     }
 
+    /** One exact FML world-data callback. Nested saves temporarily mask the
+     * surrounding authorization, including calls with the same handler. */
+    public static final class MetadataScope implements AutoCloseable {
+        private final UnloadScope owner;
+        private final SaveLists previous;
+
+        private MetadataScope(UnloadScope owner, SaveLists lists) {
+            this.owner = owner;
+            previous = owner.visible;
+            owner.depth++;
+            owner.visible = lists;
+        }
+
+        @Override public void close() {
+            owner.visible = previous;
+            owner.depth--;
+        }
+    }
+
+    public static MetadataScope enterMetadata(Object handler, Object info) {
+        if (!UNLOAD_LISTS) return null;
+        UnloadScope current = UNLOAD.get();
+        if (current == null || CURRENT.get() != null) return null;
+        if (current.depth == 0 && current.handler == handler && current.info == info
+                && current.group != null && !current.claimed) {
+            current.claimed = true;
+            return new MetadataScope(current, current.group.unloadLists());
+        }
+        return new MetadataScope(current, null);
+    }
+
     public static RegistryBatch registry(Object handler, Object info) {
         WorldSaveBatch batch = CURRENT.get();
         if (batch != null) return batch.registry;
         if (!PACK_UNLOAD) return null;
         UnloadScope current = UNLOAD.get();
         if (current == null || current.handler != handler || current.info != info) return null;
+        if (current.depth != 0 && current.visible == null) return null;
         RegistryBatch result = current.group;
         current.group = null; // at most one matching FML write per actual unload
         return result;

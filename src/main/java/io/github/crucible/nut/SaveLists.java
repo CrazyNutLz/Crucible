@@ -15,7 +15,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * One silent world save on the server thread. Read every source value once
+ * One silent save pass or a matched unload group. Read each source value once
  * in vanilla order for each world. Never retain a mod instance or fluid.
  */
 public final class SaveLists {

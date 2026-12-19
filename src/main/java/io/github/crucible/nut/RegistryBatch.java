@@ -26,6 +26,13 @@ public final class RegistryBatch {
     private boolean attempted;
     private int hits;
     private int invalidations;
+    private SaveLists unloadLists;
+
+    /** Created lazily only for an explicitly matched automatic unload group. */
+    public SaveLists unloadLists() {
+        if (unloadLists == null) unloadLists = new SaveLists();
+        return unloadLists;
+    }
 
     public NBTTagList reuse() {
         if (image == null) return null;
@@ -55,7 +62,8 @@ public final class RegistryBatch {
 
     public String stats() {
         return "itemDataHits=" + hits + " itemDataInvalidations=" + invalidations
-                + " directRegistryChecks=" + (blocks == null || items == null ? 0 : blocks.direct + items.direct);
+                + " directRegistryChecks=" + (blocks == null || items == null ? 0 : blocks.direct + items.direct)
+                + (unloadLists == null ? "" : unloadLists.stats());
     }
 
     private static final class Order<T> {
