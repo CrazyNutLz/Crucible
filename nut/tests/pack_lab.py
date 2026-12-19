@@ -743,7 +743,7 @@ def launch(folder, args):
                 require(row[1:4] == ("0", "0", str(int(total) * index))
                         and int(row[4]) == int(total) * 1536, (index, row))
         elif args.resume:
-            require(int(checks[-1][4]) == int(total) * 1024, "energy mismatch after processing second input")
+            region_check.verify_resume(args.base, args.dimensions, args.machines, checks)
         elif args.base:
             require(checks[0][:5] == checks[-1][:5], "inventory or energy drift after restart")
             require(checks[0][4] == (args.base / ".energy").read_text(), "lost energy on restart")

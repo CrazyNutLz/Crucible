@@ -136,6 +136,42 @@ def check_machines(tiles, count, products, in_flight, refilled):
         raise ValueError(f"Lost {len(remaining)} machines")
 
 
+def check_resumed_ticks(steps, samples):
+    """Match the synchronized, fully charged 4 EU/t fixture at each probe, including timer zero."""
+    total = len(steps)
+    if not total or len(samples) < 2 or not all(0 < step < 128 for step in steps):
+        raise ValueError("Missing or invalid in-progress furnace sample")
+    previous = -1
+    for i, sample in enumerate(samples):
+        machines, inputs, running, outputs, stored, timer = map(int, sample)
+        if timer <= previous or (i == 0 and timer != 0):
+            raise ValueError("Expected an initial pre-tick read and increasing GT timers")
+        # No fuel or input is ever added to this second batch after restart.
+        # Each completed furnace holds its previous stone and one new stone.
+        remaining = [max(0, 128 - step - timer) for step in steps]
+        active = sum(t > 0 for t in remaining)
+        expected = (total, 0, active, 2 * total - active, 1024 * total + 4 * sum(remaining))
+        if (machines, inputs, running, outputs, stored) != expected:
+            raise ValueError(f"Bad resumed GT sample at timer {timer}, expected {expected}")
+        previous = timer
+    if active:
+        raise ValueError("Second batch did not finish")
+
+
+def verify_resume(base, dimensions, machines, samples):
+    # .energy is sampled BEFORE the in-flight second batch starts. Read
+    # actual stopped chunk payloads instead of trusting this older counter.
+    steps = []
+    for dim in range(1100, 1100 + dimensions):
+        path = base / "World" / f"PERSONAL_DIM_{dim}" / "region/r.0.0.mca"
+        tiles, = [t[b"TileEntities"] for x, z, t in chunks(path) if x == z == 0]
+        check_machines(tiles, machines, 1, True, False)
+        steps.extend(t[b"mProgresstime"] for t in tiles if t[b"id"] == b"BaseMetaTileEntity")
+    check_resumed_ticks(steps, samples)
+    print("verified in-flight restart", len(steps), "furnaces,", len(samples), "samples, remaining EU cost",
+          4 * sum(128 - step for step in steps))
+
+
 def occupied(root):
     """Track all saved slots, including unmarked chunks in otherwise empty worlds."""
     entries = set()
