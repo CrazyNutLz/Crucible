@@ -2,6 +2,7 @@ package io.github.crucible.nut;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.DataOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -128,6 +129,14 @@ public final class GzipTest {
         ParallelGzip.Payload image = new ParallelGzip.Payload(rows);
         rows.reset();
         rows.write(0);
+        OutputStream retaining = new OutputStream() {
+            public void write(int b) { throw new AssertionError("unexpected single-byte write"); }
+            public void write(byte[] buffer, int off, int len) { Arrays.fill(buffer, (byte) 0); }
+        };
+        if (!image.writeTo(new DataOutputStream(retaining))) throw new AssertionError("plain stream");
+        byte[] copy = new byte[source.length];
+        image.open().readFully(copy);
+        if (!Arrays.equals(copy, source)) throw new AssertionError("shared bytes escaped");
         for (int n : new int[]{0, 1, 8191, 8192, 8193, block, block * 3 + 1}) {
             byte[] prefix = new byte[n];
             byte[] suffix = new byte[n == 0 ? 0 : n + 21];

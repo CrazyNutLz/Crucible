@@ -120,8 +120,12 @@ public final class ParallelGzip extends OutputStream {
         public boolean writeTo(DataOutput out) throws IOException {
             if (out instanceof EncoderStream && shared != null) {
                 ((EncoderStream) out).append(shared);
-            } else if (out instanceof EncoderStream || out.getClass() == DataOutputStream.class) {
+            } else if (out instanceof EncoderStream) {
                 original.writeTo((DataOutputStream) out);
+            } else if (out.getClass() == DataOutputStream.class) {
+                // A plain DataOutputStream can delegate to an arbitrary mod
+                // stream. Never let it retain the shared registry's backing array.
+                out.write(original.toByteArray());
             } else {
                 return false;
             }
