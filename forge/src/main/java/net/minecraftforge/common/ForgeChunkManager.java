@@ -85,6 +85,7 @@ public class ForgeChunkManager
     private static Map<String, LoadingCallback> callbacks = Maps.newHashMap();
 
     private static Map<World, ImmutableSetMultimap<ChunkCoordIntPair,Ticket>> forcedChunks = new MapMaker().weakKeys().makeMap();
+    private static final boolean SINGLE_LOOKUP = Boolean.getBoolean("nut.singleTicketLookup");
     private static BiMap<UUID,Ticket> pendingEntities = HashBiMap.create();
 
     private static Map<World,Cache<Long, Chunk>> dormantChunkCache = new MapMaker().weakKeys().makeMap();
@@ -814,7 +815,12 @@ public class ForgeChunkManager
      */
     public static ImmutableSetMultimap<ChunkCoordIntPair, Ticket> getPersistentChunksFor(World world)
     {
-        return forcedChunks.containsKey(world) ? forcedChunks.get(world) : ImmutableSetMultimap.<ChunkCoordIntPair,Ticket>of();
+        if (!SINGLE_LOOKUP)
+            return forcedChunks.containsKey(world) ? forcedChunks.get(world) : ImmutableSetMultimap.<ChunkCoordIntPair,Ticket>of();
+        // MapMaker's weak-key map has no null values. Hold the exact immutable
+        // snapshot seen by this call, never cache it across a force or unforce.
+        ImmutableSetMultimap<ChunkCoordIntPair, Ticket> current = forcedChunks.get(world);
+        return current != null ? current : ImmutableSetMultimap.<ChunkCoordIntPair, Ticket>of();
     }
 
     static void saveWorld(World world)

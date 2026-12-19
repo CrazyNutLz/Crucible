@@ -9,8 +9,9 @@ import java.util.Collection;
 public class ChunkBlockHashMap {
     public static final boolean RANGE_CHECKS = Boolean.parseBoolean(System.getProperty("nut.rangeChecks", "true"));
 
-    //private final ConcurrentHashMap<Integer, Chunk[][]> map = new ConcurrentHashMap<Integer, Chunk[][]>();
-    private final LongObjMap<Chunk[][]> map = HashLongObjMaps.newMutableMap(1000);
+    private static final boolean COMPACT = Boolean.getBoolean("nut.compactChunkIndex");
+    private final LongObjMap<Chunk[][]> map = HashLongObjMaps.newMutableMap(COMPACT ? 8 : 1000);
+    private boolean exposed;
     private int size = 0;
 
 	/*public static long chunk_hash(int x, int z)
@@ -41,6 +42,9 @@ public class ChunkBlockHashMap {
     private Chunk last1, last2, last3, last4;
 
     public LongObjMap<Chunk[][]> raw() {
+        // A caller can retain a bucket. After exposing it do not replace the
+        // array merely because its last occupied slot was removed.
+        exposed = true;
         return this.map;
     }
 
@@ -163,7 +167,6 @@ public class ChunkBlockHashMap {
     public void put(Chunk chunk) {
         if (chunk == null)
             return;
-        size++;
         int x = chunk.xPosition, z = chunk.zPosition;
 
         long chunkhash = (((long) (x >> 4)) << 32L) ^ (z >> 4);
@@ -176,30 +179,58 @@ public class ChunkBlockHashMap {
         x = (x + (x >> 31)) ^ (x >> 31);
         z = (z + (z >> 31)) ^ (z >> 31);
 
-        if (temp_chunk_bunch != null) {
-            temp_chunk_bunch[x][z] = chunk;
+        boolean fresh = temp_chunk_bunch == null;
+        if (fresh) temp_chunk_bunch = new Chunk[16][16];
+        Chunk previous = temp_chunk_bunch[x][z];
+        if (!COMPACT || previous == null) {
+            size++;
         } else {
-            temp_chunk_bunch = new Chunk[16][16];
-            temp_chunk_bunch[x][z] = chunk;
-            this.map.put(chunkhash, temp_chunk_bunch); //Thermos
+            if (previous == chunk) return;
+            // Do not let a replaced chunk reappear via the four-entry cache.
+            forget(previous);
         }
-        if (chunk != null) {
-            last4 = last3;
-            last3 = last2;
-            last2 = last1;
-            last1 = chunk;
-        }
+        temp_chunk_bunch[x][z] = chunk;
+        if (fresh) this.map.put(chunkhash, temp_chunk_bunch);
+        last4 = last3;
+        last3 = last2;
+        last2 = last1;
+        last1 = chunk;
+    }
+
+    private void forget(Chunk chunk) {
+        if (last1 == chunk) last1 = null;
+        if (last2 == chunk) last2 = null;
+        if (last3 == chunk) last3 = null;
+        if (last4 == chunk) last4 = null;
+    }
+
+    private static boolean empty(Chunk[][] bucket) {
+        for (Chunk[] row : bucket)
+            for (Chunk chunk : row)
+                if (chunk != null) return false;
+        return true;
     }
 
     public void remove(Chunk chunk) {
         int x = chunk.xPosition, z = chunk.zPosition;
-        Chunk[][] temp_chunk_bunch = this.map.get((((long) (x >> 4)) << 32L) ^ (z >> 4));
+        long key = ((long) (x >> 4) << 32) ^ (z >> 4);
+        Chunk[][] temp_chunk_bunch = this.map.get(key);
 
         x %= 16;
         z %= 16;
 
         x = (x + (x >> 31)) ^ (x >> 31);
         z = (z + (z >> 31)) ^ (z >> 31);
+
+        if (COMPACT) {
+            // A delayed callback for a replaced instance cannot retire its successor.
+            if (temp_chunk_bunch == null || temp_chunk_bunch[x][z] != chunk) return;
+            temp_chunk_bunch[x][z] = null;
+            size--;
+            forget(chunk);
+            if (!exposed && empty(temp_chunk_bunch)) map.remove(key);
+            return;
+        }
 
         if (temp_chunk_bunch != null) {
             if (temp_chunk_bunch[x][z] != null) {

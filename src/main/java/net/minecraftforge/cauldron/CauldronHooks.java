@@ -240,7 +240,7 @@ public class CauldronHooks {
         }
 
         // Skip tick interval
-        if (seCache.tickInterval > 0 && (world.getWorldInfo().getWorldTotalTime() % seCache.tickInterval == 0L)) {
+        if (seCache.tickInterval > 0 && due(world.getWorldInfo().getWorldTotalTime(), seCache.tickInterval)) {
             return 0;
         }
 
@@ -269,6 +269,14 @@ public class CauldronHooks {
         return world.activity.containsKey(chunk) || world.getPersistentChunks().containsKey(chunk);
     }
 
+    private static final boolean FAST_INTERVALS = Boolean.getBoolean("nut.fastIntervals");
+
+    // Evaluate the original clock and the second interval read in the
+    // original order. Only avoid long division for the common interval 1.
+    static boolean due(long tick, int interval) {
+        return (FAST_INTERVALS && interval == 1) || tick % interval == 0L;
+    }
+
     public static boolean canTileEntityTick(TileEntity tileEntity, World world) {
         if (tileEntity == null || world.tileentityConfig == null) return false;
         if (MinecraftServer.tileEntityConfig.skipTileEntityTicks.getValue()) {
@@ -286,7 +294,7 @@ public class CauldronHooks {
             }
 
             // Skip tick interval
-            if (teCache.tickInterval > 0 && (world.getWorldInfo().getWorldTotalTime() % teCache.tickInterval == 0L)) {
+            if (teCache.tickInterval > 0 && due(world.getWorldInfo().getWorldTotalTime(), teCache.tickInterval)) {
                 return true;
             }
 

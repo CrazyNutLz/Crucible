@@ -40,6 +40,11 @@ with tempfile.TemporaryDirectory() as temp:
                     "-cp", dev_cp, "-d", temp, *sorted((root / "nut/tests/dev").glob("*Test.java"))],
                    cwd=temp, check=True)
     run_test("ChunkRangeTest", *(["bench"] if len(sys.argv) > 3 else []), classpath=dev_cp)
+    run_test("ChunkRangeTest", flags=["-Dnut.compactChunkIndex=true"], classpath=dev_cp)
+    for mode in ("false", "true"):
+        run_test("net.minecraftforge.cauldron.IntervalTest", flags=["-Dnut.fastIntervals=" + mode], classpath=dev_cp)
+        run_test("ChunkIndexTest", *(["bench"] if len(sys.argv) > 3 else []),
+                 flags=["-Dnut.compactChunkIndex=" + mode], classpath=dev_cp)
     run_test("FlushTest", classpath=dev_cp + os.pathsep + str(next(libs.rglob("jopt-simple-4.5.jar"))))
     run_test("AsyncReadTest", classpath=dev_cp)
     run_test("io.github.crucible.nut.SaveListsTest",

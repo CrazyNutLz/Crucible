@@ -1,0 +1,127 @@
+import java.lang.management.ManagementFactory;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Random;
+import net.minecraft.world.chunk.Chunk;
+import net.minecraft.world.chunk.EmptyChunk;
+import thermos.wrapper.ChunkBlockHashMap;
+import thermos.wrapper.VanillaChunkHashMap;
+import org.bukkit.craftbukkit.v1_7_R4.util.LongHash;
+
+public final class ChunkIndexTest {
+    private static volatile Object keep;
+
+    private static long key(int x, int z) {
+        return ((long) x << 32) ^ (z & 0xFFFFFFFFL);
+    }
+
+    private static void replace(boolean observe) {
+        ChunkBlockHashMap index = new ChunkBlockHashMap();
+        Chunk a = new EmptyChunk(null, -16, -1), b = new EmptyChunk(null, -16, -1);
+        index.put(a);
+        index.put(a);
+        index.put(b);
+        int size = index.size();
+        if (index.get(-16, -1) != b) throw new AssertionError("replacement not visible");
+        index.remove(b);
+        boolean stale = index.get(-16, -1) != null;
+        if (observe) {
+            System.out.printf("duplicate put: occupied=%d after remove=%d stale=%b retained buckets=%d%n",
+                    size, index.size(), stale, index.raw().size());
+            return;
+        }
+        if (size != 1 || index.size() != 0 || stale || !index.raw().isEmpty())
+            throw new AssertionError("duplicate or replacement survived unload");
+        index.put(a);
+        index.put(b);
+        index.remove(a);
+        if (index.size() != 1 || index.get(-16, -1) != b) throw new AssertionError("stale removal");
+        index.remove(b);
+        if (index.size() != 0 || index.get(-16, -1) != null) throw new AssertionError("cache invalidation");
+        // A caller can retain a bucket after inspecting raw(). Keep those
+        // bucket identities stable even across empty / refill transitions.
+        Chunk[][] bucket = index.raw().values().iterator().next();
+        index.put(a);
+        if (bucket[0][1] != a) throw new AssertionError("exposed bucket");
+    }
+
+    private static void churn() {
+        ChunkBlockHashMap index = new ChunkBlockHashMap();
+        Map<Long, Chunk> reference = new HashMap<>();
+        Random rng = new Random(710);
+        Chunk[] pool = new Chunk[2048];
+        for (int i = 0; i < pool.length; i++) {
+            int x = (i % 32) - 16, z = (i / 32 % 32) - 16;
+            pool[i] = new EmptyChunk(null, x, z);
+        }
+        for (int j = 0; j < 200000; j++) {
+            Chunk c = pool[rng.nextInt(pool.length)];
+            int x = c.xPosition, z = c.zPosition;
+            long k = key(x, z);
+            if (rng.nextBoolean()) {
+                reference.put(k, c);
+                index.put(c);
+            } else {
+                if (reference.get(k) == c) reference.remove(k);
+                index.remove(c);
+            }
+            if (reference.size() != index.size() || reference.get(k) != index.get(x, z)
+                    || (reference.get(k) != null) != index.containsRange(x, z, x, z))
+                throw new AssertionError("chunk mismatch at " + j);
+        }
+        for (Chunk c : reference.values()) index.remove(c);
+        if (index.size() != 0 || !index.raw().isEmpty()) throw new AssertionError("bucket leak");
+    }
+
+    private static void wrapper() {
+        ChunkBlockHashMap index = new ChunkBlockHashMap();
+        VanillaChunkHashMap wrapped = new VanillaChunkHashMap(index);
+        for (int x : new int[]{Integer.MIN_VALUE, -1875000, -17, -16, -1, 0, 15, 16, 1874999, Integer.MAX_VALUE}) {
+            int z = ~x;
+            long key = LongHash.toLong(x, z);
+            Chunk first = new EmptyChunk(null, x, z), latest = new EmptyChunk(null, x, z);
+            wrapped.add(key, first);
+            wrapped.add(key, latest);
+            if (wrapped.size() != 1 || wrapped.getValueByKey(key) != latest || index.get(x, z) != latest)
+                throw new AssertionError("wrapper divergence " + x);
+            if (wrapped.remove(key) != latest || index.get(x, z) != null || wrapped.size() != 0
+                    || wrapped.getValueByKey(key) != null || wrapped.remove(key) != null)
+                throw new AssertionError("retire " + x);
+        }
+        if (!index.raw().isEmpty()) throw new AssertionError("wrapper retained bucket");
+    }
+
+    private static void memory() {
+        com.sun.management.ThreadMXBean memory = (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();
+        long tid = Thread.currentThread().getId();
+        Chunk c = new EmptyChunk(null, 0, 0);
+        ArrayList<ChunkBlockHashMap> maps = new ArrayList<>();
+        long start = memory.getThreadAllocatedBytes(tid);
+        for (int i = 0; i < 261; i++) {
+            ChunkBlockHashMap map = new ChunkBlockHashMap();
+            map.put(c);
+            maps.add(map);
+        }
+        System.out.println("261 one-chunk worlds, index bytes allocated=" + (memory.getThreadAllocatedBytes(tid) - start));
+        keep = maps;
+        ChunkBlockHashMap travel = new ChunkBlockHashMap();
+        for (int i = -1500; i < 1500; i++) {
+            Chunk temp = new EmptyChunk(null, i * 16, -i * 16);
+            travel.put(temp);
+            travel.remove(temp);
+        }
+        System.out.println("3000 empty regions retained buckets=" + travel.raw().size());
+    }
+
+    public static void main(String[] args) {
+        boolean enabled = Boolean.getBoolean("nut.compactChunkIndex");
+        replace(!enabled);
+        if (enabled) {
+            churn();
+            wrapper();
+        }
+        if (args.length > 0) memory();
+        if (enabled) System.out.println("PASS: replacements, stale removal, exposure, signed coordinates and 200000 mutations");
+    }
+}
