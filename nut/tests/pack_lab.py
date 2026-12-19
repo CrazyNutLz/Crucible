@@ -1,6 +1,7 @@
 """Reproducible, loopback-only GTNH 2.9.0 save/restart tests. No live server input."""
 import argparse
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -241,6 +242,9 @@ def launch(folder, args):
              "-Dnut.lab.cycleWorlds=" + str(args.cycle_worlds),
              "-Dnut.lab.cycleSnapshots=" + str(args.cycle_snapshots).lower(),
              "-Dnut.lab.cpuReport=" + str(args.cpu_report).lower(),
+             "-Dnut.lab.watchIO=" + str(args.watch_io).lower(),
+             "-Dnut.joinForgeUnloads=" + str(args.join_forge_unloads).lower(),
+             "-Dnut.lab.duplicateForge=" + str(args.duplicate_forge).lower(),
              "-Dnut.lab.priority=" + str(args.probe_priority).lower(),
              "-Dnut.lab.flush=" + str(args.flush_probe).lower(),
              "-Dnut.lab.alternate=" + str(args.alternate_priority).lower(),
@@ -269,7 +273,16 @@ def launch(folder, args):
         expected = dict(before)
         expected[Path("mods/ic2/EJML-core-0.26.jar")] = hashlib.sha256(ic2.read("lib/EJML-core-0.26.jar")).hexdigest()
     priority = "NORMAL_PRIORITY_CLASS" if args.normal_process else "BELOW_NORMAL_PRIORITY_CLASS"
-    print("jar", sha(args.jar), "mods", len(before), "lab process", priority, "flags", flags[1:], flush=True)
+    jar_hash = sha(args.jar)
+    if args.watch_io:
+        # Keep settings local and exclude the absolute lab root. Permit a
+        # comparison only when the base, process and other flags agree.
+        mods_key = json.dumps(sorted((p.as_posix(), h) for p, h in before.items())).encode()
+        record = {"jar": jar_hash, "mods": hashlib.sha256(mods_key).hexdigest(),
+                  "base": args.base.name if args.base else None, "priority": priority,
+                  "jvm": cmd[1:6], "flags": flags[1:]}
+        (folder / "writer-run.json").write_text(json.dumps(record, indent=2), encoding="utf8")
+    print("jar", jar_hash, "mods", len(before), "lab process", priority, "flags", flags[1:], flush=True)
     with output.open("wb") as stream:
         proc = subprocess.Popen(cmd, cwd=folder, stdin=subprocess.PIPE, stdout=stream, stderr=subprocess.STDOUT,
                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -293,7 +306,8 @@ def launch(folder, args):
         try:
             wait_for("NutProbe ready", 600)
             if args.unload_scenario == "stop":
-                sample = wait_for("[NutUnload] dim=1 action=defer", 120 + args.period / 5)
+                point = "NutProbe explicitForgeQueued" if args.duplicate_forge else "[NutUnload] dim=1 action=defer"
+                sample = wait_for(point, 120 + args.period / 5)
                 require("NutProbe stallQueuedMs=" in sample and "NutProbe stallFinishedMs=" not in sample, "late stop")
             else:
                 sample = wait_for("NutProbe round=%d " % args.rounds, 120 + args.period * args.rounds / 5)
@@ -338,6 +352,11 @@ def launch(folder, args):
     if args.base:
         region_check.verify_preserved(args.base, folder)
     verify_end(folder, sample)
+    if args.watch_io:
+        waits = re.findall(r"NutProbe writer round=(\d+) status=(idle|nextSave) checks=(\d+) ms=([\d.]+)", sample)
+        require([int(i) for i, *rest in waits] == list(range(1, args.rounds))
+                and all(int(n) > 0 and float(ms) >= 0 for _, _, n, ms in waits), "missing writer samples")
+        print("first observed idle after last save event (round, status, tick samples, ms)", waits)
     if args.cpu_report:
         totals = dict(re.findall(r"NutProbe cpu thread=([\w-]+) ms=([\d.]+)", sample))
         require("File_IO_Thread" in totals and "Server_thread" in totals, "isolated CPU counters unavailable")
@@ -376,6 +395,16 @@ def launch(folder, args):
         print("verified two unload / hotload cycles (lap, ticks, peak ms, total ms)", laps)
     if args.unload_scenario in ("reactivate", "veto", "stop", "savefail"):
         verify_end_chest(folder, result, args.unload_scenario)
+    if args.duplicate_forge or (args.unload_scenario == "forge" and args.join_forge_unloads):
+        prefix = "[NutUnload] dim=1 action="
+        require(result.count(prefix + "joinForge ") == 1 and result.count("NutProbe explicitForgeQueued") == 1
+                and result.index(prefix + "defer ") < result.index(prefix + "joinForge ticks=1 ")
+                < result.index("NutProbe explicitForgeQueued") < result.index("NutProbe stallFinishedMs="),
+                "Forge duplicate did not join the waiting world")
+        require(result.count("Unloading dimension 1\n") == 1, "wrong final End removal count")
+        print("verified duplicate Forge request at tick 1 and exactly one End removal")
+    elif args.join_forge_unloads:
+        require("[NutUnload] dim=1 action=joinForge " not in sample, "unrelated Forge request joined")
     if args.unload_scenario == "stop":
         require(result.index("Stopping server") < result.index("NutProbe stallFinishedMs=")
                 < result.index("Unloading dimension 1\n") and result.count("Unloading dimension 1\n") == 1,
@@ -414,6 +443,19 @@ def launch(folder, args):
                         < sample.index(dim + "declined") < sample.index("NutProbe asyncPublished ")
                         < sample.index("NutProbe releasedEnd") < sample.index("NutProbe endUnload ")
                         < sample.index("Unloading dimension 1\n"), "lost read submitted during unload event")
+        elif args.unload_scenario == "forgeFirst":
+            require(sample.index("NutProbe explicitForgeQueued") < sample.index("NutProbe endUnload ")
+                    < sample.index("NutProbe stallFinishedMs=") < sample.index("Unloading dimension 1\n")
+                    and int(ticks) == 0 and "completed=false chunks=0" in sample
+                    and float(wait) >= args.stall_ms - 100 and dim not in sample,
+                    "standalone Forge request was changed")
+        elif args.unload_scenario == "forge" and not args.join_forge_unloads:
+            require(sample.index(dim + "defer") < sample.index("NutProbe explicitForgeQueued")
+                    < sample.index("NutProbe endUnload ") < sample.index("NutProbe stallFinishedMs=")
+                    < sample.index("Unloading dimension 1\n"), "incorrect explicit Forge unload order")
+            require(int(ticks) == 1 and "completed=false chunks=0" in sample and float(wait) >= args.stall_ms - 1000
+                    and sample.count(dim) == 1 and sample.count("Unloading dimension 1\n") == 1,
+                    "stale scheduled request or early Forge removal")
         elif args.unload_scenario == "direct":
             require("NutProbe directEnd removed=true" in sample and int(ticks) == 1
                     and "completed=false chunks=0" in sample and float(wait) >= args.stall_ms - 1000, "direct unload changed")
@@ -498,6 +540,7 @@ if __name__ == "__main__":
     parser.add_argument("--cycle-worlds", type=int, default=0, help="empty and hotload N private worlds twice after sampling")
     parser.add_argument("--cycle-snapshots", action="store_true", help="capture unload output before hotload, validation only")
     parser.add_argument("--cpu-report", action="store_true", help="sample live JVM threads after the last flush and log GC")
+    parser.add_argument("--watch-io", action="store_true", help="observe idle queue on ticks without flushing")
     parser.add_argument("--normal-process", action="store_true", help="use normal priority for this isolated Windows JVM")
     parser.add_argument("--machines", type=int, default=0, help="GT LV electric furnaces per synthetic private world")
     parser.add_argument("--in-flight", action="store_true", help="stop during a second furnace recipe, then retest with --base")
@@ -507,7 +550,7 @@ if __name__ == "__main__":
     parser.add_argument("--unload-delay-ticks", type=int, default=0, help="maximum deferral of empty automatic unload")
     parser.add_argument("--unloads-per-tick", type=int, default=1, help="target for eligible automatic unloads, 0 unlimited")
     parser.add_argument("--unload-scenario", default="auto",
-                        choices=("auto", "reactivate", "veto", "limit", "stop", "direct", *NO_STALL))
+                        choices=("auto", "reactivate", "veto", "limit", "stop", "direct", "forge", "forgeFirst", *NO_STALL))
     parser.add_argument("--probe-priority", action="store_true", help="test normal writer priority during that flush only")
     parser.add_argument("--alternate-priority", action="store_true", help="alternate diagnostic priority on successive flushes")
     parser.add_argument("--pulse-priority", action="store_true", help="alternate priority each second during a diagnostic flush")
@@ -519,6 +562,8 @@ if __name__ == "__main__":
     parser.add_argument("--stock-tables", action="store_true")
     parser.add_argument("--poll-io", action="store_true")
     parser.add_argument("--pack-items", action="store_true")
+    parser.add_argument("--join-forge-unloads", action="store_true", help="join a later Forge request to an existing wait")
+    parser.add_argument("--duplicate-forge", action="store_true", help="also request the waiting dimension through Forge")
     parser.add_argument("--pack-unload-items", action="store_true", help="reuse verified ItemData in one group of requests")
     parser.add_argument("--parallel-chunks", action="store_true")
     parser.add_argument("--compact", action="store_true", help="keep only each test marker's chunk loaded")
@@ -529,7 +574,12 @@ if __name__ == "__main__":
     require(0 <= args.stall_ms <= 45000 and 0 <= args.unload_delay_ticks <= 1200, "invalid delay")
     require(0 <= args.unloads_per_tick <= 256, "invalid automatic unload limit")
     require(not args.pack_unload_items or args.pack_items and args.unload_delay_ticks, "enable pack-items and unload scheduling")
+    require(not args.join_forge_unloads or args.unload_delay_ticks, "Forge joining needs an existing delay")
+    require(not args.duplicate_forge or (args.join_forge_unloads
+            and args.unload_scenario in ("reactivate", "veto", "limit", "stop")), "invalid duplicate scenario")
     require(not args.stall_ms or not args.flush_probe, "independent probes only")
+    require(not args.watch_io or (not args.stall_ms and not args.flush_probe
+            and args.unload_scenario in ("auto", "overlap")), "writer sampling needs unmodified file queue timing")
     if args.unload_scenario in NO_STALL:
         require(not args.stall_ms and not args.flush_probe, "no artificial delay in this scenario")
     elif args.unload_scenario != "auto":

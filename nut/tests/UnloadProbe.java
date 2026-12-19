@@ -189,6 +189,7 @@ final class UnloadProbe implements Listener, Runnable {
             started = last = System.nanoTime();
             queue.getMethod("func_75735_a", type).invoke(io, task);
             plugin.getLogger().info("NutProbe stallQueuedMs=" + delay);
+            if (scenario.equals("forgeFirst")) queueForge();
             Bukkit.getScheduler().runTaskTimer(plugin, this, 1L, 1L);
         } catch (Exception e) {
             plugin.getLogger().severe("NutProbe FAILED queue delay " + e);
@@ -244,12 +245,31 @@ final class UnloadProbe implements Listener, Runnable {
         return true;
     }
 
+    private void queueForge() throws Exception {
+        World end = Bukkit.getWorld("DIM1");
+        // Exercise the public Forge queue only. Do not trigger an
+        // End reset or any third-party deletion workflow.
+        Class.forName("net.minecraftforge.common.DimensionManager")
+                .getMethod("unloadWorld", int.class).invoke(null, 1);
+        if (end == null || Bukkit.getWorld("DIM1") != end || finished != 0)
+            throw new IllegalStateException("explicit request detached synchronously");
+        plugin.getLogger().info("NutProbe explicitForgeQueued");
+    }
+
     @Override public void run() {
         if (last == 0) return;
         long now = System.nanoTime();
         longest = Math.max(longest, now - last);
         last = now;
         if (finished == 0) ticks++;
+        if (ticks == 1 && !saved && (scenario.equals("forge") || Boolean.getBoolean("nut.lab.duplicateForge"))) {
+            try {
+                queueForge();
+            } catch (Exception e) {
+                plugin.getLogger().severe("NutProbe FAILED explicit Forge unload " + e);
+            }
+            return;
+        }
         if (scenario.equals("direct") && ticks == 1 && !saved) {
             boolean removed = Bukkit.unloadWorld("DIM1", true);
             if (!removed || finished == 0) plugin.getLogger().severe("NutProbe FAILED direct unload");

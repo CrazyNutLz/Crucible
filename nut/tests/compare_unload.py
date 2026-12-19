@@ -20,7 +20,7 @@ def read(folder):
     trigger = text.index("NutProbe stallQueuedMs=")
     if not start < armed < trigger < text.index("NutProbe round=2 "):
         raise ValueError(f"{folder} did not trigger immediately after the first save")
-    chunks, scenario = one(r"NutProbe armedEnd chunks=(\d+) scenario=(auto|overlap)\b", text)
+    chunks, scenario = one(r"NutProbe armedEnd chunks=(\d+) scenario=(auto|overlap|forge)\b", text)
     delay = one(r"NutProbe stallQueuedMs=(\d+)", text)
     ticks, gap, wall = one(r"NutProbe stallResult ticks=(\d+) maxGapMs=([\d.]+) wallMs=([\d.]+)", text)
     wait = one(r"NutProbe unloadSave=DIM1 waitMs=([\d.]+)", text)
@@ -38,8 +38,20 @@ def read(folder):
     queued = re.findall(r"\[NutUnload\] dim=1 action=unload ticks=(\d+) ", text)
     if "dim=1 action=limit" in text or len(queued) > 1:
         raise ValueError(f"{folder} reached a deadline or ran multiple releases")
+    deferred = int(queued[0]) if queued else 0
+    if scenario == "forge":
+        if text.count("NutProbe explicitForgeQueued") != 1 or "dim=1 action=defer" not in text:
+            raise ValueError(f"{folder} has no matched duplicate Forge request")
+        if queued:
+            if "dim=1 action=joinForge ticks=1 " not in text:
+                raise ValueError(f"{folder} missed the duplicate at tick 1")
+        else:
+            # The explicit queue took over after one already-deferred tick.
+            if int(ticks) != 1 or "dim=1 action=joinForge " in text:
+                raise ValueError(f"{folder} lacks the explicit control")
+            deferred = 1
     results = {
-        "deferredTicks": int(queued[0]) if queued else 0,
+        "deferredTicks": deferred,
         "maxHeartbeatGapMs": float(gap), "saveAndFlushMs": float(wait),
         "timeUntilRemovalObservedMs": float(wall), "peakTickAfterFirstSaveMs": max(float(p) for _, p in windows[1:]),
     }

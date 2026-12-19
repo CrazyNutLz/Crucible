@@ -44,6 +44,50 @@ public final class InventoryProbe extends JavaPlugin implements Listener, Runnab
     private boolean second;
     private long unloadStart;
 
+    // For ordinary saves only. Observe the global queue from the server
+    // scheduler. Do not flush, open files or add tasks to the file writer.
+    // The next sample can miss a short idle gap between unrelated writes.
+    private final class WriterWatch implements Runnable {
+        private final Object io;
+        private final java.lang.reflect.Method pending;
+        private int round, checks;
+        private long lastEvent;
+
+        WriterWatch() throws Exception {
+            Class<?> type = Class.forName("net.minecraft.world.storage.ThreadedFileIOBase", true,
+                    Bukkit.getServer().getClass().getClassLoader());
+            io = type.getField("field_75741_a").get(null);
+            pending = type.getMethod("nutHasPendingWrites");
+        }
+
+        void event(int current) {
+            if (round != 0 && current != round) end("nextSave");
+            // The very last round has a separately timed explicit drain.
+            if (current == expectedRounds) return;
+            round = current;
+            lastEvent = System.nanoTime();
+        }
+
+        @Override public void run() {
+            if (round == 0) return;
+            try {
+                ++checks;
+                if (!((Boolean) pending.invoke(io))) end("idle");
+            } catch (Exception e) {
+                round = 0;
+                getLogger().severe("NutProbe FAILED checking file writer " + e);
+            }
+        }
+
+        private void end(String status) {
+            getLogger().info("NutProbe writer round=" + round + " status=" + status
+                    + " checks=" + checks + " ms=" + (System.nanoTime() - lastEvent) / 1e6);
+            round = checks = 0;
+        }
+    }
+
+    private WriterWatch watch;
+
     @Override public void onEnable() {
         try {
             File root = new File(".").getCanonicalFile();
@@ -221,6 +265,7 @@ public final class InventoryProbe extends JavaPlugin implements Listener, Runnab
         // writes when the next autosave starts. That extra window can extend
         // beyond vanilla's 1200-tick playerless sleep. It is not a test batch.
         if (!ready || rounds >= expectedRounds) return;
+        if (watch != null) watch.event(rounds + 1);
         names.add(event.getWorld().getName());
         if (rounds + 1 == expectedRounds && (event.getWorld().getName().equals("World")
                 || event.getWorld().getName().startsWith("PERSONAL_DIM_"))) {
@@ -273,6 +318,10 @@ public final class InventoryProbe extends JavaPlugin implements Listener, Runnab
             }
             if (!ready) {
                 if (Boolean.getBoolean("nut.lab.cpuReport")) compressionCounters("ready");
+                if (Boolean.getBoolean("nut.lab.watchIO")) {
+                    watch = new WriterWatch();
+                    Bukkit.getScheduler().runTaskTimer(this, watch, 1L, 1L);
+                }
                 ready = true;
                 getLogger().info("NutProbe ready seed=" + seed + " inventories=" + (worlds + 1));
             } else {
