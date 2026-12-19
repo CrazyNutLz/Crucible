@@ -11,7 +11,7 @@ public final class EmptyWorldUnloadsTest {
         final List<Object> events = new ArrayList<>();
         final List<Object> groups = new ArrayList<>();
         final List<String> reports = new ArrayList<>();
-        boolean empty = true, canWait = true, busy = true, accept = true;
+        boolean empty = true, canWait = true, busy = true, reading, accept = true;
         Runnable listener;
 
         Fixture(int ticks) { this(ticks, 0); }
@@ -26,6 +26,7 @@ public final class EmptyWorldUnloadsTest {
 
         protected boolean stillEmpty(int id, Object world) { return worlds.get(id) == world && empty; }
         protected boolean busy() { return busy; }
+        protected boolean reading(Object world) { return reading; }
         protected boolean canWait(Object world) { return canWait; }
         protected Object createBatch() { return new Object(); }
         protected boolean unload(Object world, Object group) {
@@ -125,6 +126,19 @@ public final class EmptyWorldUnloadsTest {
         expect(grouped.events.size() == 2 && grouped.reports.contains("2/spread/0"));
         grouped.tick();
         expect(grouped.events.size() == 7 && grouped.reports.contains("6/limit/1"));
+        Fixture inFlight = new Fixture(2);
+        inFlight.busy = false;
+        inFlight.reading = true;
+        inFlight.add(1);
+        inFlight.tick();
+        inFlight.tick();
+        inFlight.tick();
+        expect(inFlight.events.isEmpty() && inFlight.reports.contains("1/cancelRead/2"));
+        inFlight.add(2);
+        inFlight.tick();
+        inFlight.reading = false;
+        inFlight.tick();
+        expect(inFlight.events.size() == 1 && inFlight.events.get(0) == inFlight.worlds.get(2));
         System.out.println("PASS: empty dimension deadline, reactivation, identity, cancellation, reentrant listeners");
     }
 }

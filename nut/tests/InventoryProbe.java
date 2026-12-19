@@ -1,6 +1,9 @@
 package nut.test;
 
 import java.io.File;
+import java.lang.management.ManagementFactory;
+import java.lang.management.ThreadInfo;
+import java.lang.management.ThreadMXBean;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
@@ -53,7 +56,8 @@ public final class InventoryProbe extends JavaPlugin implements Listener, Runnab
         }
         Bukkit.getPluginManager().registerEvents(this, this);
         int delay = Integer.getInteger("nut.lab.stallMs", 0);
-        if (delay > 0 || "overlap".equals(System.getProperty("nut.lab.unloadScenario")))
+        String scenario = System.getProperty("nut.lab.unloadScenario");
+        if (delay > 0 || "overlap".equals(scenario) || "read".equals(scenario))
             unloadProbe = new UnloadProbe(this, delay);
         Bukkit.getScheduler().runTaskLater(this, this, 20L);
     }
@@ -110,6 +114,21 @@ public final class InventoryProbe extends JavaPlugin implements Listener, Runnab
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true) public void unload(WorldUnloadEvent event) {
         unloadStart = System.nanoTime();
         unloading.add(event.getWorld());
+    }
+
+    // Sample the isolated JVM after the last measured tick and flush. These
+    // are lifetime CPU counters of live threads, not elapsed times or TPS.
+    private void sampleThreads() {
+        ThreadMXBean bean = ManagementFactory.getThreadMXBean();
+        if (!bean.isThreadCpuTimeSupported() || !bean.isThreadCpuTimeEnabled()) return;
+        for (ThreadInfo thread : bean.getThreadInfo(bean.getAllThreadIds(), 0)) {
+            if (thread == null) continue;
+            String name = thread.getThreadName();
+            if (!name.equals("File IO Thread") && !name.equals("Server thread") && !name.startsWith("Nut-Gzip-"))
+                continue;
+            long time = bean.getThreadCpuTime(thread.getThreadId());
+            if (time >= 0) getLogger().info("NutProbe cpu thread=" + name.replace(' ', '_') + " ms=" + time / 1e6);
+        }
     }
 
     // Controlled reproduction of the synchronous flush used by CraftServer
@@ -250,6 +269,7 @@ public final class InventoryProbe extends JavaPlugin implements Listener, Runnab
                         // The final sample has already ended. Only signal Python
                         // when the original writer is done rotating level.dat.
                         flushProbe(true);
+                        if (Boolean.getBoolean("nut.lab.cpuReport")) sampleThreads();
                     }
                     getLogger().info("NutProbe round=" + (++rounds) + " events=" + count + " unique=" + names.size());
                     if (rounds == 1 && unloadProbe != null) unloadProbe.arm();

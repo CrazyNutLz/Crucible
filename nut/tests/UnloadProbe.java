@@ -34,6 +34,7 @@ final class UnloadProbe implements Listener, Runnable {
     private boolean saved;
     private boolean armed;
     private boolean reloaded;
+    private boolean readQueued;
     private boolean released;
     private boolean vetoed;
     private int x, z;
@@ -85,6 +86,29 @@ final class UnloadProbe implements Listener, Runnable {
         plugin.getLogger().info("NutProbe endChest x=" + markerX + " z=" + markerZ + " count=" + amount);
     }
 
+    // Called after this tick's ChunkIOExecutor.tick(). Even a very fast
+    // disk read must wait until the following tick to publish the chunk.
+    private void readOtherChunk(World world) throws Exception {
+        z = x == 0 && z == -1 ? 0 : -1;
+        x = 0;
+        if (world.isChunkLoaded(x, z) || world.getLoadedChunks().length != 1)
+            throw new IllegalStateException("expected a single unrelated End chunk");
+        Object handle = world.getClass().getMethod("getHandle").invoke(world);
+        Object provider = handle.getClass().getMethod("func_72863_F").invoke(handle);
+        Runnable callback = () -> {
+            if (!readQueued || reloaded || !Bukkit.isPrimaryThread() || Bukkit.getWorld("DIM1") != world
+                    || !world.isChunkLoaded(x, z)) {
+                plugin.getLogger().severe("NutProbe FAILED stale or synchronous chunk callback");
+                return;
+            }
+            reloaded = true;
+            plugin.getLogger().info("NutProbe asyncPublished x=" + x + " z=" + z);
+        };
+        provider.getClass().getMethod("loadChunk", int.class, int.class, Runnable.class).invoke(provider, x, z, callback);
+        readQueued = true;
+        plugin.getLogger().info("NutProbe asyncQueued x=" + x + " z=" + z);
+    }
+
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void retain(ChunkUnloadEvent event) {
         if ((!armed || reloaded && !released) && event.getWorld().getName().equals("DIM1")
@@ -101,6 +125,7 @@ final class UnloadProbe implements Listener, Runnable {
             z = event.getChunk().getZ();
             if (delay == 0) {
                 started = last = finished = System.nanoTime();
+                if (scenario.equals("read")) readOtherChunk(world);
                 plugin.getLogger().info("NutProbe stallQueuedMs=0");
                 Bukkit.getScheduler().runTaskTimer(plugin, this, 1L, 1L);
                 return;
@@ -165,7 +190,7 @@ final class UnloadProbe implements Listener, Runnable {
         longest = Math.max(longest, now - last);
         last = now;
         if (finished == 0) ticks++;
-        if (scenario.equals("direct") && ticks == 1) {
+        if (scenario.equals("direct") && ticks == 1 && !saved) {
             boolean removed = Bukkit.unloadWorld("DIM1", true);
             if (!removed || finished == 0) plugin.getLogger().severe("NutProbe FAILED direct unload");
             plugin.getLogger().info("NutProbe directEnd removed=" + removed);

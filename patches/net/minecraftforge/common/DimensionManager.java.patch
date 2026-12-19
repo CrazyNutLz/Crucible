@@ -36,7 +36,7 @@
  
  public class DimensionManager
  {
-@@ -46,6 +59,43 @@
+@@ -46,6 +59,46 @@
      private static BitSet dimensionMap = new BitSet(Long.SIZE << 4);
      private static ConcurrentMap<World, World> weakWorldMap = new MapMaker().weakKeys().weakValues().<World,World>makeMap();
      private static Multiset<Integer> leakedWorlds = HashMultiset.create();
@@ -59,6 +59,9 @@
 +        protected boolean busy() {
 +            return ThreadedFileIOBase.threadedIOInstance.nutHasPendingWrites();
 +        }
++        protected boolean reading(WorldServer w) {
++            return net.minecraftforge.common.chunkio.ChunkIOExecutor.nutHasPendingRead(w);
++        }
 +        protected RegistryBatch createBatch() {
 +            return WorldSaveBatch.forUnloadGroup();
 +        }
@@ -80,7 +83,7 @@
  
      public static boolean registerProviderType(int id, Class<? extends WorldProvider> provider, boolean keepLoaded)
      {
-@@ -53,7 +103,23 @@
+@@ -53,7 +106,23 @@
          {
              return false;
          }
@@ -104,7 +107,7 @@
          spawnSettings.put(id, keepLoaded);
          return true;
      }
-@@ -157,28 +223,33 @@
+@@ -157,28 +226,33 @@
  
      public static Integer[] getIDs(boolean check)
      {
@@ -152,7 +155,7 @@
          return getIDs();
      }
      public static Integer[] getIDs()
-@@ -191,12 +262,24 @@
+@@ -191,12 +265,24 @@
 +        if (nutEmpty.enabled()) nutEmpty.cancel(id);
          if (world != null)
          {
@@ -178,7 +181,7 @@
              worlds.remove(id);
              MinecraftServer.getServer().worldTickTimes.remove(id);
              FMLLog.info("Unloading dimension %d", id);
-@@ -224,6 +307,7 @@
+@@ -224,6 +310,7 @@
      }
  
      public static void initDimension(int dim) {
@@ -186,7 +189,7 @@
          WorldServer overworld = getWorld(0);
          if (overworld == null)
          {
-@@ -231,6 +315,12 @@
+@@ -231,6 +318,12 @@
          }
          try
          {
@@ -199,7 +202,7 @@
              DimensionManager.getProviderType(dim);
          }
          catch (Exception e)
-@@ -242,9 +332,63 @@
+@@ -242,9 +335,63 @@
          ISaveHandler savehandler = overworld.getSaveHandler();
          WorldSettings worldSettings = new WorldSettings(overworld.getWorldInfo());
  
@@ -264,7 +267,7 @@
          if (!mcServer.isSinglePlayer())
          {
              world.getWorldInfo().setGameType(mcServer.getGameType());
-@@ -253,6 +397,79 @@
+@@ -253,6 +400,79 @@
          mcServer.func_147139_a(mcServer.func_147135_j());
      }
  
@@ -344,7 +347,7 @@
      public static WorldServer getWorld(int id)
      {
          return worlds.get(id);
-@@ -266,7 +483,7 @@
+@@ -266,7 +486,7 @@
      public static boolean shouldLoadSpawn(int dim)
      {
          int id = getProviderType(dim);
@@ -353,7 +356,7 @@
      }
  
      static
-@@ -306,7 +523,17 @@
+@@ -306,7 +526,17 @@
      }
  
 +    // Only the core's last-chunk transition is eligible. Direct Forge and
@@ -372,7 +375,7 @@
      }
  
      /*
-@@ -315,26 +542,10 @@
+@@ -315,26 +545,10 @@
      public static void unloadWorlds(Hashtable<Integer, long[]> worldTickTimes) {
          for (int id : unloadQueue) {
              WorldServer w = worlds.get(id);
@@ -402,7 +405,7 @@
          }
          unloadQueue.clear();
 +        nutEmpty.tick();
-@@ -425,4 +636,45 @@
+@@ -425,4 +639,45 @@
              return null;
          }
      }

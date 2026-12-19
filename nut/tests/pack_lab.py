@@ -97,6 +97,11 @@ def setup(args):
         previous_count = int(expected.read_text()) if expected.is_file() else 0
         require(previous_count == (0 if args.sustain else args.machines), "different GT workload")
         check_tree(previous / "World")
+        if args.unload_scenario == "read":
+            for x, z in ((0, 0), (0, -1)):
+                file = previous / "World" / "DIM1" / "region" / f"r.{x >> 5}.{z >> 5}.mca"
+                require(file.is_file() and any((a, b) == (x, z) for a, b, _ in region_check.chunks(file)),
+                        "read requires both End chunks (0,0) and (0,-1)")
         shutil.copytree(previous / "World", folder / "World")
     else:
         source = SEED / "World/PERSONAL_DIM_1100/personalspace_metadata.cfg"
@@ -205,6 +210,7 @@ def launch(folder, args):
              "-Dnut.packUnloadItemData=" + str(args.pack_unload_items).lower(),
              "-Dnut.lab.unloadScenario=" + args.unload_scenario,
              "-Dnut.lab.cycleWorlds=" + str(args.cycle_worlds),
+             "-Dnut.lab.cpuReport=" + str(args.cpu_report).lower(),
              "-Dnut.lab.priority=" + str(args.probe_priority).lower(),
              "-Dnut.lab.flush=" + str(args.flush_probe).lower(),
              "-Dnut.lab.alternate=" + str(args.alternate_priority).lower(),
@@ -218,6 +224,8 @@ def launch(folder, args):
              "-Dnut.notifyIO=" + str(not args.poll_io).lower(),
              "-Dnut.lab.compact=" + str(args.compact).lower(),
              "-Dnut.packItemData=" + str(args.pack_items).lower()]
+    if args.cpu_report:
+        flags.append("-Xlog:gc=info:file=gc-lab.log:time,uptime,level,tags")
     cmd = ["java", "-XX:ActiveProcessorCount=4", "-Xms1G", "-Xmx9G", "-Duser.language=en",
            "-Dcrucible.skipLibraryVerification=true", *flags, "@crucible-java9args.txt", "-jar", args.jar.name, "nogui"]
     output = folder / "console.txt"
@@ -284,12 +292,22 @@ def launch(folder, args):
     require(proc.returncode == 0 and "Stopping server" in result and "Unloading dimension" in result, output)
     for error in ("NutProbe FAILED", "Could not save ", "Failed to save ", "Failed to write ",
                   "Encountered an unexpected exception", "A fatal exception occurred", "Critical injection failure",
+                  "[File IO Thread/ERROR]", "[File IO Thread/FATAL]", "[File IO Thread/INFO] [STDERR]",
+                  "java.nio.file.AccessDeniedException", "java.nio.file.FileSystemException",
                   "Error handling file saving", "Exception in thread", "Exception ticking world"):
         require(error not in result, error + " in " + str(output))
     require("Forge Mod Loader has successfully loaded" in result and "Done (" in result, output)
     if args.base:
         region_check.verify_preserved(args.base, folder)
     verify_end(folder, sample)
+    if args.cpu_report:
+        totals = dict(re.findall(r"NutProbe cpu thread=([\w-]+) ms=([\d.]+)", sample))
+        require("File_IO_Thread" in totals and "Server_thread" in totals, "isolated CPU counters unavailable")
+        workers = [float(t) for name, t in totals.items() if name.startswith("Nut-Gzip-")]
+        require(len(workers) <= args.workers and (not args.workers or any(t > 0 for t in workers)), "worker CPU missing")
+        pauses = [float(n) for n in re.findall(r"Pause .*? ([\d.]+)ms", (folder / "gc-lab.log").read_text("utf8"))]
+        print("live thread CPU ms at final checkpoint", totals, "whole JVM GC pauses", len(pauses),
+              "max ms", max(pauses, default=0))
     if args.cycle_worlds:
         laps = re.findall(r"NutProbe cycleReleased lap=(\d+) ticks=(\d+) maxGapMs=([\d.]+) wallMs=([\d.]+)", result)
         require([lap[0] for lap in laps] == ["1", "2"], "incomplete unload cycle")
@@ -318,7 +336,7 @@ def launch(folder, args):
         region_check.verify(folder)
         print("PASS pending stop, MOD hashes unchanged", folder)
         return
-    if args.stall_ms or args.unload_scenario == "overlap":
+    if args.stall_ms or args.unload_scenario in ("overlap", "read"):
         elapsed = "0"
         if args.stall_ms:
             elapsed, = re.findall(r"NutProbe stallFinishedMs=([\d.]+)", sample)
@@ -330,8 +348,13 @@ def launch(folder, args):
                 < sample.index("NutProbe stallQueuedMs=") < sample.index("NutProbe round=2 "), "unmatched trigger")
         dim = "[NutUnload] dim=1 action="
         print("End stall ms", elapsed, "ticks during wait", ticks, "longest gap ms", gap, "unload ms", wait, "wall ms", wall)
-        if args.unload_scenario == "overlap":
+        if args.unload_scenario in ("overlap", "read"):
             require("completed=true chunks=0" in sample and "NutProbe stallFinishedMs=" not in sample, "synthetic delay")
+            if args.unload_scenario == "read":
+                require(sample.index("NutProbe asyncQueued ") < sample.index(dim + "reading")
+                        < sample.index("NutProbe asyncPublished ") < sample.index(dim + "cancel ")
+                        < sample.index("NutProbe releasedEnd") < sample.index("NutProbe endUnload "),
+                        "read did not protect the world through publication")
         elif args.unload_scenario == "direct":
             require("NutProbe directEnd removed=true" in sample and int(ticks) == 1
                     and "completed=false chunks=0" in sample and float(wait) >= args.stall_ms - 1000, "direct unload changed")
@@ -414,6 +437,7 @@ if __name__ == "__main__":
     parser.add_argument("jar", type=Path)
     parser.add_argument("--dimensions", type=int, default=16)
     parser.add_argument("--cycle-worlds", type=int, default=0, help="empty and hotload N private worlds twice after sampling")
+    parser.add_argument("--cpu-report", action="store_true", help="sample live JVM threads after the last flush and log GC")
     parser.add_argument("--machines", type=int, default=0, help="GT LV electric furnaces per synthetic private world")
     parser.add_argument("--in-flight", action="store_true", help="stop during a second furnace recipe, then retest with --base")
     parser.add_argument("--sustain", action="store_true", help="refill each furnace after every verified batch")
@@ -422,7 +446,7 @@ if __name__ == "__main__":
     parser.add_argument("--unload-delay-ticks", type=int, default=0, help="maximum deferral of empty automatic unload")
     parser.add_argument("--unloads-per-tick", type=int, default=1, help="target for eligible automatic unloads, 0 unlimited")
     parser.add_argument("--unload-scenario", default="auto",
-                        choices=("auto", "reactivate", "veto", "limit", "stop", "direct", "overlap"))
+                        choices=("auto", "reactivate", "veto", "limit", "stop", "direct", "overlap", "read"))
     parser.add_argument("--probe-priority", action="store_true", help="test normal writer priority during that flush only")
     parser.add_argument("--alternate-priority", action="store_true", help="alternate diagnostic priority on successive flushes")
     parser.add_argument("--pulse-priority", action="store_true", help="alternate priority each second during a diagnostic flush")
@@ -444,9 +468,14 @@ if __name__ == "__main__":
     require(0 <= args.unloads_per_tick <= 256, "invalid automatic unload limit")
     require(not args.pack_unload_items or args.pack_items and args.unload_delay_ticks, "enable pack-items and unload scheduling")
     require(not args.stall_ms or not args.flush_probe, "independent probes only")
-    require(args.unload_scenario == "auto" or (args.unload_scenario == "overlap" and not args.stall_ms)
-            or (args.unload_scenario != "overlap" and args.unload_delay_ticks and args.stall_ms), "invalid scenario")
-    require(args.unload_scenario != "stop" or (not args.machines and not args.in_flight), "stop uses inventory fixture")
+    if args.unload_scenario in ("overlap", "read"):
+        require(not args.stall_ms and not args.flush_probe, "no artificial delay in this scenario")
+    elif args.unload_scenario != "auto":
+        require(args.unload_delay_ticks and args.stall_ms, "missing scheduling or test delay")
+    if args.unload_scenario == "read":
+        require(args.base and args.unload_delay_ticks, "read needs a previous End region and scheduling")
+    require(args.unload_scenario != "stop" or (not args.machines and not args.in_flight and not args.cpu_report),
+            "stop uses the inventory fixture without a final snapshot")
     require(not args.parallel_chunks or args.workers > 0, "parallel chunks needs workers")
     require(not (args.probe_priority or args.alternate_priority) or args.flush_probe, "priority test requires --flush-probe")
     require(not args.pulse_priority or (args.flush_probe and args.workers and not args.probe_priority), "invalid pulse probe")

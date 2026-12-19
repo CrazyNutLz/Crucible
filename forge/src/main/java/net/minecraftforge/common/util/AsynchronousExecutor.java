@@ -358,4 +358,17 @@ public final class AsynchronousExecutor<P, T, C, E extends Throwable> {
     public void setActiveThreads(final int coreSize) {
         pool.setCorePoolSize(coreSize);
     }
+
+    /**
+     * Query from the same thread that calls add/drop/finishActive. The map
+     * includes completed background work awaiting its main-thread callback.
+     * The predicate must not call back into the executor.
+     */
+    public boolean nutHasTask(java.util.function.Predicate<? super P> match) {
+        if (tasks.isEmpty()) return false;
+        for (P parameter : tasks.keySet()) {
+            if (match.test(parameter)) return true;
+        }
+        return false;
+    }
 }

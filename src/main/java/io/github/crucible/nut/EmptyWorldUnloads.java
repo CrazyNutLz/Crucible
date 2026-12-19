@@ -56,6 +56,7 @@ public abstract class EmptyWorldUnloads<W, B> {
     protected abstract boolean stillEmpty(int id, W world);
     protected abstract boolean canWait(W world);
     protected abstract boolean busy();
+    protected abstract boolean reading(W world);
     protected abstract B createBatch();
     protected abstract boolean unload(W world, B batch);
     protected abstract void report(int id, String action, int ticks, long elapsedMs, long unloadMs);
@@ -81,7 +82,22 @@ public abstract class EmptyWorldUnloads<W, B> {
             // individual blocking saves in insertion order. Do not extend
             // the deadline or throttle explicit requests and shutdown.
             boolean full = attempts >= perTick;
-            boolean defer = enabled() && canWait(world) && (full || busy());
+            boolean eligible = enabled() && canWait(world);
+            boolean spread = eligible && full && request.ticks < limit;
+            // A chunk read can be queued before the world has any loaded
+            // chunks. Keep the world attached through stage 2 and callbacks.
+            // If all callbacks are dropped, check again on the next tick.
+            // Never force an unload at the deadline over an outstanding read.
+            if (enabled() && !spread && reading(world)) {
+                if (request.ticks >= limit) {
+                    pending.remove(id, request);
+                    report(id, "cancelRead", request.ticks, elapsed(request.start), 0);
+                } else if (request.ticks++ == 0) {
+                    report(id, "reading", 0, elapsed(request.start), 0);
+                }
+                continue;
+            }
+            boolean defer = eligible && (full || busy());
             if (defer && request.ticks < limit) {
                 if (request.ticks++ == 0) report(id, full ? "spread" : "defer", 0, elapsed(request.start), 0);
                 continue;
