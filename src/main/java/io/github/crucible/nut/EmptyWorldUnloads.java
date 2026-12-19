@@ -24,9 +24,11 @@ public abstract class EmptyWorldUnloads<W> {
 
     private final Map<Integer, Request<W>> pending = new LinkedHashMap<>();
     private final int limit;
+    private final int perTick;
 
-    protected EmptyWorldUnloads(int ticks) {
+    protected EmptyWorldUnloads(int ticks, int perTick) {
         limit = Math.max(0, Math.min(1200, ticks));
+        this.perTick = perTick <= 0 ? Integer.MAX_VALUE : perTick;
     }
 
     public final boolean enabled() { return limit > 0; }
@@ -46,6 +48,7 @@ public abstract class EmptyWorldUnloads<W> {
 
     public final void tick() {
         if (pending.isEmpty()) return;
+        int attempts = 0;
         // Bukkit callbacks may change another world, request it again, or
         // hotload a new instance with the same id. Never consume a new request.
         for (Request<W> request : new ArrayList<>(pending.values())) {
@@ -57,15 +60,20 @@ public abstract class EmptyWorldUnloads<W> {
                 report(id, "cancel", request.ticks, elapsed(request.start), 0);
                 continue;
             }
-            boolean waiting = enabled() && canWait(world) && busy();
-            if (waiting && request.ticks < limit) {
-                if (request.ticks++ == 0) report(id, "defer", 0, elapsed(request.start), 0);
+            // A whole group can become ready on the same tick. Spread their
+            // individual blocking saves in insertion order. Do not extend
+            // the deadline or throttle explicit requests and shutdown.
+            boolean full = attempts >= perTick;
+            boolean defer = enabled() && canWait(world) && (full || busy());
+            if (defer && request.ticks < limit) {
+                if (request.ticks++ == 0) report(id, full ? "spread" : "defer", 0, elapsed(request.start), 0);
                 continue;
             }
             if (!pending.remove(id, request)) continue;
+            ++attempts;
             long begin = System.nanoTime();
             boolean done = unload(world);
-            report(id, !done ? "declined" : waiting ? "limit" : "unload",
+            report(id, !done ? "declined" : defer ? "limit" : "unload",
                     request.ticks, elapsed(request.start), elapsed(begin));
         }
     }

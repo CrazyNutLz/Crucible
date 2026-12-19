@@ -13,7 +13,8 @@ public final class EmptyWorldUnloadsTest {
         boolean empty = true, canWait = true, busy = true, accept = true;
         Runnable listener;
 
-        Fixture(int ticks) { super(ticks); }
+        Fixture(int ticks) { this(ticks, 0); }
+        Fixture(int ticks, int perTick) { super(ticks, perTick); }
 
         Object add(int id) {
             Object world = new Object();
@@ -96,6 +97,22 @@ public final class EmptyWorldUnloadsTest {
         disabled.add(7);
         disabled.tick();
         expect(!disabled.enabled() && disabled.events.size() == 1);
+        Fixture burst = new Fixture(20, 1);
+        for (int i = 0; i < 8; ++i) burst.add(i);
+        burst.tick();
+        expect(burst.events.isEmpty());
+        burst.busy = false;
+        for (int i = 0; i < 8; ++i) {
+            burst.tick();
+            expect(burst.events.size() == i + 1 && burst.events.get(i) == burst.worlds.get(i));
+        }
+        Fixture grouped = new Fixture(1, 2);
+        grouped.busy = false;
+        for (int i = 0; i < 7; ++i) grouped.add(i);
+        grouped.tick();
+        expect(grouped.events.size() == 2 && grouped.reports.contains("2/spread/0"));
+        grouped.tick();
+        expect(grouped.events.size() == 7 && grouped.reports.contains("6/limit/1"));
         System.out.println("PASS: empty dimension deadline, reactivation, identity, cancellation, reentrant listeners");
     }
 }

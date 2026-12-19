@@ -44,7 +44,7 @@
 +    private static final String FILE_SEPARATOR = System.getProperty("file.separator");
 +    // Cauldron end
 +    private static final EmptyWorldUnloads<WorldServer> nutEmpty = new EmptyWorldUnloads<WorldServer>(
-+            Integer.getInteger("nut.unloadDelayTicks", 0)) {
++            Integer.getInteger("nut.unloadDelayTicks", 0), Integer.getInteger("nut.unloadsPerTick", 1)) {
 +        protected boolean stillEmpty(int id, WorldServer w) {
 +            return worlds.get(id) == w && w.provider.dimensionId == id && isDimensionRegistered(id)
 +                    && !shouldLoadSpawn(id) && w.playerEntities.isEmpty()
