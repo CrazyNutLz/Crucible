@@ -22,6 +22,7 @@ with tempfile.TemporaryDirectory() as temp:
                        cwd=temp, check=True, timeout=120)
     run_test("UnloadQueueTest")
     run_test("HashedIteratorTest")
+    run_test("io.github.crucible.nut.SharedChecksumTest")
     run_test("io.github.crucible.nut.TickProfileTest")
     run_test("io.github.crucible.nut.CompressionActivityTest")
     for workers in (0, 1, 2, 3):
@@ -37,7 +38,8 @@ with tempfile.TemporaryDirectory() as temp:
     for mode in ("true", "false"):
         extra = ["-Dnut.sharedListBlocks=true", "-Dnut.gzipWorkers=2", "-Dnut.reuseDeflaters=" + mode,
                  "-Dnut.workerTimings=" + mode]
-        run_test("io.github.crucible.nut.GzipTest", flags=extra)
+        run_test("io.github.crucible.nut.GzipTest", flags=[*extra, "-Dnut.sharedChecksums=true",
+                                                        "-Dnut.compactGzipBuffers=" + mode])
         run_test("io.github.crucible.nut.ChunkDeflaterTest",
                  flags=[*extra, "-Dnut.parallelChunks=true", "-Dnut.reuseChunkBytes=true"])
     dev = root / "eclipse/cauldron/build/libs/cauldron.jar"

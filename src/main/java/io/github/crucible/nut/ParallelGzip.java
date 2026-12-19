@@ -36,6 +36,8 @@ public final class ParallelGzip extends OutputStream {
     private static final CompressionActivity ACTIVITY = WORKERS > 0 && Boolean.getBoolean("nut.workerTimings")
             ? new CompressionActivity(System::nanoTime) : null;
     private static final boolean LISTS = Boolean.getBoolean("nut.sharedListBlocks");
+    private static final boolean SMALL = LISTS && Boolean.getBoolean("nut.compactGzipBuffers");
+    private static final boolean CHECKSUMS = Boolean.getBoolean("nut.sharedChecksums");
     private static final int SHARED_MIN = LISTS ? 4096 : BLOCK;
     private static final ArrayBlockingQueue<Codec> REUSABLE = Boolean.getBoolean("nut.reuseDeflaters")
             && WORKERS > 0 ? new ArrayBlockingQueue<Codec>(WORKERS + 2) : null;
@@ -48,6 +50,7 @@ public final class ParallelGzip extends OutputStream {
     private static final AtomicLong regionFallbacks = new AtomicLong();
     private static final AtomicLong sharedWrites = new AtomicLong();
     private static final AtomicLong sharedJobs = new AtomicLong();
+    private static final AtomicLong sharedCrcBytes = new AtomicLong();
 
     private static final class Pool {
         static final AtomicInteger ids = new AtomicInteger();
@@ -78,6 +81,7 @@ public final class ParallelGzip extends OutputStream {
                 + " gzipBlocksTotal=" + completed.get() + " gzipSharedJobsTotal=" + sharedJobs.get()
                 + " gzipSharedWritesTotal=" + sharedWrites.get() + " " + ChunkDeflater.stats()
                 + " zlibBlocksTotal=" + regionBlocks.get() + " zlibFallbacksTotal=" + regionFallbacks.get()
+                + (CHECKSUMS ? " gzipCrcBytesTotal=" + sharedCrcBytes.get() : "")
                 + " gzipFallbacksTotal=" + fallbacks.get() + (ACTIVITY == null ? "" : ACTIVITY.stats());
     }
 
@@ -192,7 +196,7 @@ public final class ParallelGzip extends OutputStream {
         private final ParallelGzip gzip;
 
         EncoderStream(ParallelGzip gzip) {
-            super(new BufferedOutputStream(gzip));
+            super(new BufferedOutputStream(gzip, SMALL ? 2048 : 8192));
             this.gzip = gzip;
         }
 
@@ -201,7 +205,7 @@ public final class ParallelGzip extends OutputStream {
             if (gzip.current.size() != 0) {
                 gzip.enqueue(gzip.current.seal(false));
                 // After a shared image the next field may be just a tag ID and name.
-                gzip.current = new Block(LISTS ? 2048 : BLOCK);
+                gzip.current = new Block(SMALL ? 128 : LISTS ? 2048 : BLOCK);
             }
             gzip.enqueue(part);
             written = (int) Math.min(Integer.MAX_VALUE, (long) written + part.length);
@@ -289,12 +293,15 @@ public final class ParallelGzip extends OutputStream {
         Future<byte[]> future;
         private byte[] stored;
         private boolean joined; // accessed only by the single region writer
+        final SharedChecksum prepared;
 
         Part(byte[] buf, int offset, int length, boolean shared) {
             this.buf = buf;
             this.offset = offset;
             this.length = length;
             this.shared = shared;
+            SharedChecksum crc = CHECKSUMS && shared ? new SharedChecksum() : null;
+            this.prepared = crc;
             if (LISTS && !shared && length <= 256) {
                 // A non-final RFC 1951 stored block at a byte boundary avoids a
                 // task and a compressor reset for the tiny gaps between lists.
@@ -308,7 +315,13 @@ public final class ParallelGzip extends OutputStream {
             }
             try {
                 long offered = ACTIVITY == null ? 0 : System.nanoTime();
-                future = Pool.executor.submit(() -> encode(buf, offset, length, false, true, offered));
+                future = Pool.executor.submit(() -> {
+                    byte[] result = encode(buf, offset, length, false, true, offered);
+                    // The encoder owns only these immutable bytes. The writer
+                    // never waits for a CRC and can always scan them itself.
+                    if (crc != null) crc.prepare(buf, offset, length);
+                    return result;
+                });
             } catch (RejectedExecutionException full) {
                 // The caller compresses this block in order. Never grow the queue.
             }
@@ -347,11 +360,12 @@ public final class ParallelGzip extends OutputStream {
     private Block current;
     private ArrayDeque<Part> pending;
     private CRC32 checksum;
-    private long size;
+    private long size, foldedAt;
+    private int folded;
 
     private ParallelGzip(OutputStream target) {
         this.target = target;
-        current = new Block(8192);
+        current = new Block(SMALL ? 128 : 8192);
     }
 
     @Override public void write(int b) throws IOException {
@@ -382,7 +396,18 @@ public final class ParallelGzip extends OutputStream {
             target.write(HEADER);
         }
         if (pending.size() >= WINDOW) target.write(pending.removeFirst().bytes(false));
-        checksum.update(part.buf, part.offset, part.length);
+        long ready = part.prepared == null ? -1 : part.prepared.ready();
+        if (ready < 0) {
+            checksum.update(part.buf, part.offset, part.length);
+        } else {
+            // Complete the private bytes preceding this payload, then fold
+            // the prepared segment. Keep the trailer in original wire order.
+            int before = SharedChecksum.shift(folded, size - foldedAt) ^ (int) checksum.getValue();
+            folded = SharedChecksum.shift(before, part.length) ^ (int) ready;
+            checksum.reset();
+            foldedAt = size + part.length;
+            sharedCrcBytes.addAndGet(part.length);
+        }
         size += part.length;
         pending.addLast(part);
     }
@@ -401,6 +426,7 @@ public final class ParallelGzip extends OutputStream {
         target.write(last);
         byte[] trailer = new byte[8];
         long crc32 = checksum.getValue();
+        if (foldedAt != 0) crc32 ^= SharedChecksum.shift(folded, size - foldedAt) & 0xffffffffL;
         for (int i = 0; i < 4; i++) {
             trailer[i] = (byte) (crc32 >>> (8 * i));
             trailer[i + 4] = (byte) (size >>> (8 * i));

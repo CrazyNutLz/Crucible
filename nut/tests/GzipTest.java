@@ -197,6 +197,53 @@ public final class GzipTest {
         System.out.println("PASS: " + checks + " list thresholds and DEFLATE gap sizes");
     }
 
+    private static long crcBytes() {
+        for (String part : ParallelGzip.stats().split(" ")) {
+            if (part.startsWith("gzipCrcBytesTotal=")) return Long.parseLong(part.split("=")[1]);
+        }
+        throw new AssertionError("no CRC counter");
+    }
+
+    private static void lateChecksum() throws Exception {
+        if (!Boolean.getBoolean("nut.sharedChecksums") || !ParallelGzip.workersEnabled()) return;
+        java.lang.reflect.Field field = Class.forName("io.github.crucible.nut.ParallelGzip$Pool")
+                .getDeclaredField("executor");
+        field.setAccessible(true);
+        java.util.concurrent.ThreadPoolExecutor executor = (java.util.concurrent.ThreadPoolExecutor) field.get(null);
+        CountDownLatch running = new CountDownLatch(executor.getCorePoolSize());
+        CountDownLatch release = new CountDownLatch(1);
+        byte[] source = new byte[block + 234];
+        new Random(231).nextBytes(source);
+        long before = crcBytes();
+        try {
+            for (int n = 0; n < executor.getCorePoolSize(); n++) {
+                executor.execute(() -> {
+                    running.countDown();
+                    try { release.await(); }
+                    catch (InterruptedException stopped) { Thread.currentThread().interrupt(); }
+                });
+            }
+            if (!running.await(10, java.util.concurrent.TimeUnit.SECONDS)) throw new AssertionError("no workers");
+            ByteArrayOutputStream buf = new ByteArrayOutputStream();
+            buf.write(source);
+            ParallelGzip.Payload list = new ParallelGzip.Payload(buf);
+            buf.reset();
+            buf.write(new byte[source.length]);
+            for (int pass = 0; pass <= 1; pass++) {
+                ByteArrayOutputStream packed = new ByteArrayOutputStream();
+                ParallelGzip.writeFile(packed, data -> {
+                    if (!list.writeTo(data)) throw new AssertionError("failed to append");
+                    // First pass must already have consumed the original bytes.
+                    release.countDown();
+                });
+                verify(source, packed.toByteArray());
+                if (crcBytes() != before + pass * source.length) throw new AssertionError("wrong CRC path");
+            }
+        } finally {
+            release.countDown();
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         if (ParallelGzip.enabledFor(new ByteArrayOutputStream())) throw new AssertionError("memory stream");
         File f = File.createTempFile("nut-gzip", ".dat");
@@ -222,11 +269,15 @@ public final class GzipTest {
         }
         shared();
         listFragments();
+        lateChecksum();
         failures();
         contention();
         String stats = ParallelGzip.stats();
         if (Integer.getInteger("nut.gzipWorkers", 0) > 0 && (stats.contains("gzipBlocksTotal=0 ")
                 || stats.endsWith("gzipFallbacksTotal=0"))) throw new AssertionError("missing coverage " + stats);
+        if (Boolean.getBoolean("nut.sharedChecksums") && ParallelGzip.workersEnabled()
+                && (!stats.contains("gzipCrcBytesTotal=") || stats.contains("gzipCrcBytesTotal=0 ")))
+            throw new AssertionError("no prepared checksum was used: " + stats);
         System.out.println("PASS: " + tests + " cases, failures, interrupt, 40 concurrent round trips. " + stats);
     }
 }
