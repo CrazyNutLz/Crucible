@@ -356,7 +356,7 @@
      }
  
      static
-@@ -306,7 +526,17 @@
+@@ -306,7 +526,21 @@
      }
  
 +    // Only the core's last-chunk transition is eligible. Direct Forge and
@@ -367,6 +367,10 @@
 +        else if (!unloadQueue.contains(id)) nutEmpty.request(id, w);
 +    }
 +
++    public static boolean nutMayDetach(WorldServer w) {
++        return nutEmpty.mayDetach(w);
++    }
++
      public static void unloadWorld(int id) {
 -        unloadQueue.add(id);
 +        if (nutEmpty.enabled()) nutEmpty.cancel(id);
@@ -375,7 +379,7 @@
      }
  
      /*
-@@ -315,26 +545,10 @@
+@@ -315,26 +549,10 @@
      public static void unloadWorlds(Hashtable<Integer, long[]> worldTickTimes) {
          for (int id : unloadQueue) {
              WorldServer w = worlds.get(id);
@@ -405,7 +409,7 @@
          }
          unloadQueue.clear();
 +        nutEmpty.tick();
-@@ -425,4 +639,45 @@
+@@ -425,4 +643,45 @@
              return null;
          }
      }

@@ -139,6 +139,33 @@ public final class EmptyWorldUnloadsTest {
         inFlight.reading = false;
         inFlight.tick();
         expect(inFlight.events.size() == 1 && inFlight.events.get(0) == inFlight.worlds.get(2));
+        Fixture late = new Fixture(3);
+        late.busy = false;
+        Object target = late.add(10);
+        late.listener = () -> {
+            expect(late.mayDetach(target));
+            late.reading = true;
+            expect(!late.mayDetach(target) && late.mayDetach(new Object()));
+            late.reading = false;
+            late.empty = false;
+            expect(!late.mayDetach(target));
+            late.empty = true;
+            late.worlds.put(10, new Object());
+            expect(!late.mayDetach(target));
+            throw new IllegalStateException("listener failed");
+        };
+        try {
+            late.tick();
+            throw new AssertionError("listener missing");
+        } catch (IllegalStateException expected) {
+            expect("listener failed".equals(expected.getMessage()));
+        }
+        expect(late.mayDetach(target));
+        late.listener = null;
+        Object another = late.add(11);
+        late.tick();
+        late.empty = false;
+        expect(late.mayDetach(another));
         System.out.println("PASS: empty dimension deadline, reactivation, identity, cancellation, reentrant listeners");
     }
 }

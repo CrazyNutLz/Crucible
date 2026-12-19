@@ -34,6 +34,7 @@ public abstract class EmptyWorldUnloads<W, B> {
 
     private final Map<Integer, Request<W, B>> pending = new LinkedHashMap<>();
     private Group<B> collecting;
+    private Request<W, B> active;
     private final int limit;
     private final int perTick;
 
@@ -52,6 +53,15 @@ public abstract class EmptyWorldUnloads<W, B> {
     }
 
     public final void cancel(int id) { pending.remove(id); }
+
+    // Bukkit listeners run synchronously and can make the original empty
+    // world check stale. Scope the recheck to this exact automatic unload.
+    // Explicit calls on other worlds and ordinary shutdown have no guard.
+    public final boolean mayDetach(W world) {
+        Request<W, B> current = active;
+        return current == null || current.world != world
+                || (stillEmpty(current.id, world) && !reading(world));
+    }
 
     protected abstract boolean stillEmpty(int id, W world);
     protected abstract boolean canWait(W world);
@@ -105,7 +115,14 @@ public abstract class EmptyWorldUnloads<W, B> {
             if (!pending.remove(id, request)) continue;
             ++attempts;
             long begin = System.nanoTime();
-            boolean done = unload(world, request.group.batch);
+            Request<W, B> previous = active;
+            boolean done;
+            active = request;
+            try {
+                done = unload(world, request.group.batch);
+            } finally {
+                active = previous;
+            }
             report(id, !done ? "declined" : defer ? "limit" : "unload",
                     request.ticks, elapsed(request.start), elapsed(begin));
         }
