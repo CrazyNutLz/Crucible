@@ -1,0 +1,78 @@
+"""Create a local-only, allowlisted archive from a passed, instrumented pack test."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+import zipfile
+
+
+ROOT = Path(__file__).resolve().parents[2]
+BUILD = ROOT / "build"
+NUT = ROOT / "nut"
+NOTES = ("README.md", "开发进度.md", "验证记录.md", "1.1验证记录.md", "1.1.1验证记录.md",
+         "1.2研发记录.md", "1.2验证记录.md", "isolated.jvmargs")
+
+
+def need(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args], cwd=ROOT, text=True, encoding="utf8").strip()
+
+
+def build(path, settings=None):
+    lab = path.resolve(strict=True)
+    need(lab.parent == BUILD and lab.name.startswith("nut-pack-"), "isolated test directory required")
+    need((lab / ".passed").read_bytes() == (lab / ".isolated").read_bytes(), "test did not pass")
+    run = json.loads((lab / "writer-run.json").read_text("utf8"))
+    need("-Dnut.lab.watchIO=true" in run["flags"], "missing run metadata")
+    jar, = lab.glob("Crucible-1.7.10-nut-1.2.0-dev-*-server.jar")
+    stem = jar.name.removeprefix("Crucible-1.7.10-nut-").removesuffix("-server.jar")
+    revision = stem.rsplit("-", 1)[1]
+    need(re.fullmatch(r"[a-f0-9]{7,12}", revision), "unknown core revision")
+    commit = git("rev-parse", "--verify", revision + "^{commit}")
+    source = BUILD / "nut-full" / jar.name
+    need(source.resolve(strict=True) == source and jar.resolve() == jar, "linked core")
+    payload = source.read_bytes()
+    need(run["jar"] == sha(payload) == sha(jar.read_bytes()), "tested core and archived bytes differ")
+    files = {jar.name: payload}
+    for name in NOTES + (("isolated-1.2.jvmargs",) if settings else ()):
+        doc = NUT / name
+        need(doc.resolve(strict=True) == doc, "linked note")
+        need(not git("status", "--porcelain", "--", doc.relative_to(ROOT).as_posix()), "uncommitted " + name)
+        files["nut/" + name] = doc.read_bytes()
+    files["REVISION.txt"] = ("Core " + commit + "\nNotes " + git("rev-parse", "HEAD")
+                             + "\nIsolated tests only. No world, plugin, MOD or server configuration included.\n").encode()
+    files["SHA256SUMS.txt"] = "".join(sha(data) + "  " + name + "\n" for name, data in files.items()).encode()
+    output = BUILD / "nut-artifacts"
+    output.mkdir(exist_ok=True)
+    need(output.resolve() == output, "linked destination")
+    name = "Crucible-Nut-" + stem + "-lab.zip"
+    final = output / name
+    need(not final.exists() and not (output / (name + ".sha256")).exists(), "preserve existing archive")
+    with zipfile.ZipFile(final, "x", zipfile.ZIP_DEFLATED, compresslevel=5) as z:
+        for name, data in files.items():
+            z.writestr(name, data)
+    with zipfile.ZipFile(final) as z:
+        need(set(z.namelist()) == set(files) and len(z.namelist()) == len(files), "unexpected archive entries")
+        need(z.testzip() is None and all(z.read(k) == v for k, v in files.items()), "archive mismatch")
+    digest = sha(final.read_bytes())
+    with (output / (final.name + ".sha256")).open("x", encoding="utf8") as out:
+        out.write(digest + "  " + final.name + "\n")
+    print("verified JAR", sha(payload), "ZIP", digest, final)
+
+
+if __name__ == "__main__":
+    cli = argparse.ArgumentParser()
+    cli.add_argument("lab", type=Path)
+    cli.add_argument("--with-settings", action="store_true", help="include the separate 1.2 lab profile")
+    args = cli.parse_args()
+    build(args.lab, args.with_settings)
