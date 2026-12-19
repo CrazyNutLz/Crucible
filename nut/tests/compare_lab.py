@@ -6,7 +6,7 @@ import re
 import statistics
 
 
-def read(folder, skip=1):
+def read(folder, skip=1, quiet=False):
     def field(name, fallback=""):
         f = folder / name
         return f.read_text().strip() if f.exists() else fallback
@@ -41,7 +41,8 @@ def read(folder, skip=1):
             fields[key] = statistics.median(float(row[key]) for row in batch)
     fields["maximumTickMs"] = max(float(row["peakMs"]) for row in ticks)
     fields["allTicksMeanMs"] = statistics.mean(float(row["meanMs"]) for row in ticks)
-    print(folder.name, "worlds", worlds, "worldPassMs", [float(s["worldPassMs"]) for s in saves])
+    if not quiet:
+        print(folder.name, "worlds", worlds, "worldPassMs", [float(s["worldPassMs"]) for s in saves])
     return identity, fields
 
 
