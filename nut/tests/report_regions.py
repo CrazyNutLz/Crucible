@@ -61,7 +61,30 @@ def payloads(root, relative):
     return {i: data[s * 4096 + 4:s * 4096 + 4 + length] for i, s, _, length, _ in layout(data, path)}
 
 
-def differences(x, y, relative, i):
+def diagnose_sections(first, second, relative, counts):
+    """Explain a failure, never treat a missing all-air section as byte-identical."""
+    from verify_blocks import sections, block
+
+    area = relative.parts[0]
+    if area.startswith("PERSONAL_DIM_"):
+        area = "private"
+    elif area not in ("DIM1", "region"):
+        area = "other"
+    left, right = (sections(level[b"Sections"]) for level in (first, second))
+    counts[area, "chunks"] += 1
+    counts[area, "unmatched section heights"] += len(left.keys() ^ right.keys())
+    for y in left.keys() | right.keys():
+        if left.get(y) == right.get(y):
+            continue
+        for offset in range(4096):
+            pos = offset & 15, (y << 4) + (offset >> 8), (offset >> 4) & 15
+            a = block(left, *pos) if y in left else (0, 0)
+            b = block(right, *pos) if y in right else (0, 0)
+            if a != b:
+                counts[area, "block/meta", a, b] += 1
+
+
+def differences(x, y, relative, i, diagnostic=None):
     if x == y:
         return "wire", set()
     a, b = [inflate(v, relative, i) for v in (x, y)]
@@ -70,9 +93,12 @@ def differences(x, y, relative, i):
     first, second = [StoredLists(raw).root()[b"Level"] for raw in (a, b)]
     if not all(isinstance(d.get(b"Sections"), StoredLists.Sequence) for d in (first, second)):
         raise ValueError("missing section list")
-    if first[b"Sections"].encoded != second[b"Sections"].encoded:
-        raise ValueError(f"Different section bytes in {relative} at slot {i}")
     fields = {k for k in first.keys() | second.keys() if first.get(k) != second.get(k)}
+    if first[b"Sections"].encoded != second[b"Sections"].encoded:
+        if diagnostic is None:
+            raise ValueError(f"Different section bytes in {relative} at slot {i}")
+        diagnose_sections(first, second, relative, diagnostic)
+        return "sections", fields
     return "nonsection", fields
 
 
@@ -111,22 +137,25 @@ def compare_sections(seed, left, right):
         raise ValueError("changed ItemData mapping")
     base, a, b = (s for _, s, _ in measurements)
     extra = validate_slots(base, a, b)
-    counts, fields = Counter(), Counter()
+    counts, fields, diagnostic = Counter(), Counter(), Counter()
     retained = [0, 0]
     for path in sorted({p for p, _ in a | b}):
         previous, x, y = [payloads(w, path) for w in roots]
         for j, current in enumerate((x, y)):
             retained[j] += sum(current[k] == value for k, value in previous.items())
         for i in x.keys() & y.keys():
-            key, changes = differences(x[i], y[i], path, i)
+            key, changes = differences(x[i], y[i], path, i, diagnostic)
             counts[key] += 1
             fields.update(changes)
     if sum(counts.values()) != len(a & b):
         raise ValueError("incomplete coverage")
-    print("verified exact Sections tags", len(a & b), "of which seed slots", len(base),
+    print("exact Sections payloads", len(a & b) - counts["sections"], "of", len(a & b), "seed slots", len(base),
           "unmatched new End slots", extra)
     print("unchanged compressed payloads vs seed", retained, "pair categories", dict(counts))
-    print("other decoded Level field differences", dict(fields))
+    print("decoded Level field differences", dict(fields))
+    if counts["sections"]:
+        print("section differences, absent treated as air only to count block changes", diagnostic.most_common(24))
+        raise ValueError(f"Different section bytes in {counts['sections']} common chunks")
 
 
 if __name__ == "__main__":
