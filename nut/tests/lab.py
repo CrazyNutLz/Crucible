@@ -169,4 +169,7 @@ if __name__ == "__main__":
             raise RuntimeError("config contents differ between modes")
         if legacy:
             print("Reading back a separate copy of the optimized world with", legacy.name, flush=True)
-            test(legacy, configs, "stock", folder)
+            _, restored = test(legacy, configs, "stock", folder)
+            if settings is not None:
+                from small_rollback import verify
+                verify(folder, restored)
