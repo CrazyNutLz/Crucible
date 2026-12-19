@@ -110,10 +110,11 @@ def setup(args):
     shutil.copyfile(args.jar, folder / args.jar.name)
     subprocess.run(["javac", "-proc:none", "--release", "8", "-Xlint:-options", "-cp", args.jar,
                     "-d", folder, ROOT / "nut/tests/InventoryProbe.java", ROOT / "nut/tests/MachineProbe.java",
-                    ROOT / "nut/tests/UnloadProbe.java"], check=True)
+                    ROOT / "nut/tests/UnloadProbe.java", ROOT / "nut/tests/CycleProbe.java"], check=True)
     with zipfile.ZipFile(folder / "plugins/InventoryProbe.jar", "w") as archive:
         archive.writestr("plugin.yml", "name: InventoryProbe\nversion: '1'\nmain: nut.test.InventoryProbe\n"
-                         + ("commands:\n  nutnext:\n    description: Run isolated second batch\n" if args.in_flight else ""))
+                         + ("commands:\n  nutnext:\n    description: Run isolated second batch\n" if args.in_flight else "")
+                         + ("commands:\n  nutcycle:\n    description: Exercise empty private worlds\n" if args.cycle_worlds else ""))
         for path in (folder / "nut/test").glob("*.class"):
             archive.write(path, path.relative_to(folder))
     return folder
@@ -178,6 +179,20 @@ def verify_end(folder, sample):
     print("verified End unload DayTime", days[-1], "backup", (root / "DIM1/level.dat_old").is_file())
 
 
+def verify_end_chest(folder, result, scenario):
+    edits = [(int(x), int(z), int(n)) for x, z, n in re.findall(
+        r"NutProbe endChest x=(-?\d+) z=(-?\d+) count=(\d+)", result)]
+    x, z, amount = edits[-1]
+    require(edits == ([(x, z, 37)] if scenario == "stop" else [(x, z, 37), (x, z, 38)]), "unmatched End edits")
+    region = folder / "World" / "DIM1" / "region" / f"r.{x >> 9}.{z >> 9}.mca"
+    chunk, = (tag for cx, cz, tag in region_check.chunks(region) if (cx, cz) == (x >> 4, z >> 4))
+    chest, = (te for te in chunk[b"TileEntities"] if (te[b"x"], te[b"y"], te[b"z"]) == (x, 200, z))
+    item, = chest[b"Items"]
+    require(chest[b"id"] == b"Chest" and (item[b"Slot"], item[b"id"], item[b"Count"], item[b"Damage"])
+            == (11, 388, amount, 0), "End inventory mismatch")
+    print("verified End chest edits", edits)
+
+
 def launch(folder, args):
     flags = ["-Dnut.lab.root=" + str(folder), "-Dnut.lab.seed=" + str(not args.base).lower(),
              "-Dnut.lab.dimensions=" + str(args.dimensions), "-Dnut.gzipWorkers=" + str(args.workers),
@@ -186,7 +201,9 @@ def launch(folder, args):
              "-Dnut.lab.products=" + str(args.products),
              "-Dnut.lab.stallMs=" + str(args.stall_ms), "-Dnut.unloadDelayTicks=" + str(args.unload_delay_ticks),
              "-Dnut.unloadTimings=true",
+             "-Dnut.unloadsPerTick=" + str(args.unloads_per_tick),
              "-Dnut.lab.unloadScenario=" + args.unload_scenario,
+             "-Dnut.lab.cycleWorlds=" + str(args.cycle_worlds),
              "-Dnut.lab.priority=" + str(args.probe_priority).lower(),
              "-Dnut.lab.flush=" + str(args.flush_probe).lower(),
              "-Dnut.lab.alternate=" + str(args.alternate_priority).lower(),
@@ -243,6 +260,9 @@ def launch(folder, args):
                 # Inspect the automatic output separately. The later stop uses the
                 # original per-world FML path and could otherwise hide a regression.
                 saved = snapshot(folder, sample, args)
+                if args.cycle_worlds:
+                    send("nutcycle")
+                    wait_for("NutProbe cycleComplete worlds=%d" % args.cycle_worlds, 190)
                 send("save-all")
                 wait_for("CONSOLE: Save complete.", 120)
                 if args.in_flight:
@@ -267,6 +287,17 @@ def launch(folder, args):
         require(error not in result, error + " in " + str(output))
     require("Forge Mod Loader has successfully loaded" in result and "Done (" in result, output)
     verify_end(folder, sample)
+    if args.cycle_worlds:
+        laps = re.findall(r"NutProbe cycleReleased lap=(\d+) ticks=(\d+) maxGapMs=([\d.]+) wallMs=([\d.]+)", result)
+        require([lap[0] for lap in laps] == ["1", "2"], "incomplete unload cycle")
+        for i in range(1100, 1100 + args.cycle_worlds):
+            require(result.count("NutProbe unloadSave=PERSONAL_DIM_%d " % i) == 2, "wrong unload event count")
+        if args.machines:
+            require(result.count("NutProbe cycleGT GT machines=%d " % (args.cycle_worlds * args.machines)) == 2,
+                    "missing hotloaded GT machines")
+        print("verified two unload / hotload cycles (lap, ticks, peak ms, total ms)", laps)
+    if args.unload_scenario in ("reactivate", "veto", "stop"):
+        verify_end_chest(folder, result, args.unload_scenario)
     if args.unload_scenario == "stop":
         require(result.index("Stopping server") < result.index("NutProbe stallFinishedMs=")
                 < result.index("Unloading dimension 1\n") and result.count("Unloading dimension 1\n") == 1,
@@ -374,12 +405,14 @@ if __name__ == "__main__":
     parser.add_argument("archive", type=Path)
     parser.add_argument("jar", type=Path)
     parser.add_argument("--dimensions", type=int, default=16)
+    parser.add_argument("--cycle-worlds", type=int, default=0, help="empty and hotload N private worlds twice after sampling")
     parser.add_argument("--machines", type=int, default=0, help="GT LV electric furnaces per synthetic private world")
     parser.add_argument("--in-flight", action="store_true", help="stop during a second furnace recipe, then retest with --base")
     parser.add_argument("--sustain", action="store_true", help="refill each furnace after every verified batch")
     parser.add_argument("--flush-probe", action="store_true", help="time a synchronous flush after the first autosave")
     parser.add_argument("--stall-ms", type=int, default=0, help="lab only, delay one queued callback at last End chunk")
     parser.add_argument("--unload-delay-ticks", type=int, default=0, help="maximum deferral of empty automatic unload")
+    parser.add_argument("--unloads-per-tick", type=int, default=1, help="target for eligible automatic unloads, 0 unlimited")
     parser.add_argument("--unload-scenario", default="auto",
                         choices=("auto", "reactivate", "veto", "limit", "stop", "direct", "overlap"))
     parser.add_argument("--probe-priority", action="store_true", help="test normal writer priority during that flush only")
@@ -396,7 +429,10 @@ if __name__ == "__main__":
     parser.add_argument("--parallel-chunks", action="store_true")
     parser.add_argument("--compact", action="store_true", help="keep only each test marker's chunk loaded")
     args = parser.parse_args()
+    require(0 <= args.cycle_worlds <= args.dimensions and (not args.cycle_worlds or (
+        args.compact and not args.in_flight and not args.sustain and not args.stall_ms)), "invalid cycle scenario")
     require(0 <= args.stall_ms <= 45000 and 0 <= args.unload_delay_ticks <= 1200, "invalid delay")
+    require(0 <= args.unloads_per_tick <= 256, "invalid automatic unload limit")
     require(not args.stall_ms or not args.flush_probe, "independent probes only")
     require(args.unload_scenario == "auto" or (args.unload_scenario == "overlap" and not args.stall_ms)
             or (args.unload_scenario != "overlap" and args.unload_delay_ticks and args.stall_ms), "invalid scenario")

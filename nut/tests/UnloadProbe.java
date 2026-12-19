@@ -4,12 +4,17 @@ import java.lang.reflect.Proxy;
 import java.util.concurrent.TimeUnit;
 import org.bukkit.Bukkit;
 import org.bukkit.Chunk;
+import org.bukkit.Material;
 import org.bukkit.World;
+import org.bukkit.block.Block;
+import org.bukkit.block.Chest;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.world.ChunkUnloadEvent;
 import org.bukkit.event.world.WorldUnloadEvent;
+import org.bukkit.inventory.Inventory;
+import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.java.JavaPlugin;
 
 /**
@@ -32,6 +37,7 @@ final class UnloadProbe implements Listener, Runnable {
     private boolean released;
     private boolean vetoed;
     private int x, z;
+    private int markerX, markerZ;
     private final String scenario = System.getProperty("nut.lab.unloadScenario", "auto");
 
     UnloadProbe(JavaPlugin plugin, int delay) {
@@ -47,12 +53,36 @@ final class UnloadProbe implements Listener, Runnable {
         World world = Bukkit.getWorld("DIM1");
         Chunk[] loaded = world.getLoadedChunks();
         if (loaded.length == 0) throw new IllegalStateException("missing End chunk");
+        if (scenario.equals("reactivate") || scenario.equals("veto") || scenario.equals("stop")) {
+            if (loaded.length != 1) throw new IllegalStateException("need exactly one End chunk for the marker");
+            markerX = loaded[0].getX() * 16 + 8;
+            markerZ = loaded[0].getZ() * 16 + 8;
+            mark(world, false);
+        }
         armed = true;
         for (Chunk chunk : loaded) {
             if (!world.unloadChunkRequest(chunk.getX(), chunk.getZ()))
                 throw new IllegalStateException("End chunk still in use");
         }
         plugin.getLogger().info("NutProbe armedEnd chunks=" + loaded.length + " scenario=" + scenario);
+    }
+
+    // This chest does not exist in the source snapshot. It must survive
+    // reactivation while the file writer is busy, including a second edit.
+    private void mark(World world, boolean again) {
+        Block block = world.getBlockAt(markerX, 200, markerZ);
+        if (!again) {
+            if (block.getType() != Material.AIR) throw new IllegalStateException("occupied marker location");
+            block.setType(Material.CHEST);
+        }
+        if (block.getType() != Material.CHEST) throw new IllegalStateException("lost pending chest");
+        Inventory slots = ((Chest) block.getState()).getBlockInventory();
+        ItemStack before = slots.getItem(11);
+        if (again && (before == null || before.getType() != Material.EMERALD || before.getAmount() != 37))
+            throw new IllegalStateException("lost pending items");
+        int amount = again ? 38 : 37;
+        slots.setItem(11, new ItemStack(Material.EMERALD, amount));
+        plugin.getLogger().info("NutProbe endChest x=" + markerX + " z=" + markerZ + " count=" + amount);
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
@@ -145,6 +175,12 @@ final class UnloadProbe implements Listener, Runnable {
             World world = Bukkit.getWorld("DIM1");
             if (world == null || !world.loadChunk(x, z, false)) {
                 plugin.getLogger().severe("NutProbe FAILED End reactivation");
+                return;
+            }
+            try {
+                mark(world, true);
+            } catch (RuntimeException e) {
+                plugin.getLogger().severe("NutProbe FAILED End reactivation " + e);
                 return;
             }
             reloaded = true;

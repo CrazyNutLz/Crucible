@@ -37,6 +37,7 @@ public final class InventoryProbe extends JavaPlugin implements Listener, Runnab
     private final boolean unique = Boolean.getBoolean("nut.lab.unique");
     private MachineProbe gt;
     private UnloadProbe unloadProbe;
+    private CycleProbe cycle;
     private boolean second;
     private long unloadStart;
 
@@ -100,6 +101,7 @@ public final class InventoryProbe extends JavaPlugin implements Listener, Runnab
     }
 
     @EventHandler public void keepMarker(ChunkUnloadEvent event) {
+        if (cycle != null && cycle.releasing(event.getWorld())) return;
         // Avoid loading a 25 x 25 spawn square in each of hundreds of test dimensions.
         if (compact && event.getChunk().getX() == 0 && event.getChunk().getZ() == 0
                 && event.getWorld().getName().startsWith("PERSONAL_DIM_")) event.setCancelled(true);
@@ -196,6 +198,17 @@ public final class InventoryProbe extends JavaPlugin implements Listener, Runnab
     }
 
     @Override public boolean onCommand(CommandSender sender, Command cmd, String label, String[] args) {
+        int cycles = Integer.getInteger("nut.lab.cycleWorlds", 0);
+        if (sender == Bukkit.getConsoleSender() && cmd.getName().equals("nutcycle") && cycles > 0
+                && rounds == expectedRounds && cycle == null) {
+            try {
+                cycle = new CycleProbe(this, cycles, machines);
+                cycle.begin();
+            } catch (Exception e) {
+                getLogger().severe("NutProbe FAILED begin cycle " + e);
+            }
+            return true;
+        }
         if (sender != Bukkit.getConsoleSender() || !cmd.getName().equals("nutnext")
                 || !Boolean.getBoolean("nut.lab.inflight") || gt == null || second || rounds != expectedRounds) return false;
         try {
