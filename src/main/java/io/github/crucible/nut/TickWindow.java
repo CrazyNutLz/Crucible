@@ -38,9 +38,24 @@ public final class TickWindow {
                 + "medianMs=%.4f p95Ms=%.4f p99Ms=%.4f saves=%d saveTickMs=%.4f",
                 ordinary.length, total / 1e6 / ordinary.length, peak / 1e6, count,
                 count == 0 ? 0 : ordinaryTotal / 1e6 / count, percentile(50), percentile(95), percentile(99),
-                saves, saves == 0 ? 0 : saveTotal / 1e6 / saves));
+                saves, saves == 0 ? 0 : saveTotal / 1e6 / saves) + slowTicks(ordinary, count));
         count = saves = 0;
         total = ordinaryTotal = saveTotal = peak = 0;
+    }
+
+    // A single outlier can disappear even at P99 in a 6000-tick window.
+    // Read only the sorted slow tail. Never compare a live tick to a budget.
+    static String slowTicks(long[] sorted, int n) {
+        int over = 0, hundred = 0, second = 0;
+        long excess = 0L;
+        for (int i = n - 1; i >= 0 && sorted[i] > 50000000L; --i) {
+            ++over;
+            if (sorted[i] > 100000000L) ++hundred;
+            if (sorted[i] > 1000000000L) ++second;
+            excess += sorted[i] - 50000000L;
+        }
+        return String.format(Locale.ROOT, " ordinaryPeakMs=%.4f over50=%d over100=%d over1000=%d excessMs=%.4f",
+                n == 0 ? 0 : sorted[n - 1] / 1e6, over, hundred, second, excess / 1e6);
     }
 
     private double percentile(int pct) {

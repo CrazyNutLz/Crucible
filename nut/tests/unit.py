@@ -25,6 +25,7 @@ with tempfile.TemporaryDirectory() as temp:
     run_test("HashedViewTest")
     run_test("io.github.crucible.nut.SharedChecksumTest")
     run_test("io.github.crucible.nut.TickProfileTest")
+    run_test("io.github.crucible.nut.TickWindowTest")
     for mode, stride in (("false", 1), ("true", 1), ("true", 32), ("true", 128)):
         run_test("io.github.crucible.nut.TileChecksTest", flags=["-Dnut.profileTicks=100",
                  "-Dnut.profileTileChecks=" + mode, "-Dnut.profileStride=" + str(stride)])
