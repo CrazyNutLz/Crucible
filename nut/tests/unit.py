@@ -55,10 +55,15 @@ with tempfile.TemporaryDirectory() as temp:
         run_test("io.github.crucible.nut.BulkPacketTest", flags=["-Dnut.packetWorkers=" + str(workers)], classpath=dev_cp)
     run_test("ChunkRangeTest", *(["bench"] if len(sys.argv) > 3 else []), classpath=dev_cp)
     run_test("ChunkRangeTest", flags=["-Dnut.compactChunkIndex=true"], classpath=dev_cp)
+    region_cp = dev_cp + os.pathsep + str(next(libs.rglob("jopt-simple-4.5.jar")))
+    for flags in ([], ["-Dnut.parallelChunks=true", "-Dnut.gzipWorkers=2", "-Dnut.reuseChunkBytes=true",
+                       "-Dnut.bulkRegionHeaders=true"]):
+        run_test("RegionCommitTest", flags=["-Dnut.stageRegionWrites=true", *flags], classpath=region_cp)
+    run_test("RegionHeaderTest", flags=["-Dnut.stageRegionWrites=true"], classpath=region_cp)
     for mode in ("false", "true"):
         run_test("RegionHeaderTest", *(["bench"] if len(sys.argv) > 3 else []),
                  flags=["-Dnut.bulkRegionHeaders=" + mode],
-                 classpath=dev_cp + os.pathsep + str(next(libs.rglob("jopt-simple-4.5.jar"))))
+                 classpath=region_cp)
         run_test("net.minecraft.nbt.NbtWriteTest", *(["bench"] if len(sys.argv) > 3 else []),
                  flags=["-Dnut.reserveTileTags=" + mode, "-Dnut.directTagWrite=" + mode], classpath=dev_cp)
         run_test("net.minecraftforge.cauldron.IntervalTest", flags=["-Dnut.fastIntervals=" + mode], classpath=dev_cp)

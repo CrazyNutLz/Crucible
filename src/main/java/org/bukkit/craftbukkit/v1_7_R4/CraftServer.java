@@ -997,6 +997,11 @@ public final class CraftServer implements Server {
                 handle.saveAllChunks(true, null);
                 long saved = timings ? System.nanoTime() : 0L;
                 handle.flush();
+                if (io.github.crucible.nut.RegionCommit.ENABLED
+                        && !io.github.crucible.nut.RegionCommit.mayDetach(handle.getSaveHandler().getWorldDirectory())) {
+                    getLogger().severe("Refusing unload after staged Anvil failure in dimension " + handle.provider.dimensionId);
+                    return false;
+                }
                 if (timings) {
                     FMLLog.info("[NutUnload] dim=%d saveMs=%.3f flushMs=%.3f",
                             handle.provider.dimensionId, (saved - begin) / 1e6, (System.nanoTime() - saved) / 1e6);

@@ -28,7 +28,8 @@ public final class RegionHeader {
     /** Aggregate only. Never retain a path, cache entry, file handle or world. */
     public static synchronized String stats() {
         return "opens=" + opens + " bulk=" + bulkReads + " created=" + created
-                + " partial=" + partials + " openNs=" + openTime + " peakNs=" + peak;
+                + " partial=" + partials + " openNs=" + openTime + " peakNs=" + peak
+                + (RegionCommit.ENABLED ? RegionCommit.stats() : "");
     }
 
     public static int sectors(long length) throws IOException {
@@ -44,12 +45,13 @@ public final class RegionHeader {
         byte[] bytes = new byte[HEADER];
         file.readFully(bytes);
         ByteBuffer.wrap(bytes).asIntBuffer().get(offsets).get(timestamps);
-        if (partial != 0) validatePartial(file, offsets, partial);
+        if (partial != 0 || RegionCommit.ENABLED)
+            validateSpans(file, offsets, partial != 0 ? partial : file.length());
     }
 
     // Only structural checks. Never fill missing payload bytes with zeroes or
     // rewrite the location table. The usual stream reader still checks the codec.
-    private static void validatePartial(RandomAccessFile file, int[] offsets, long size) throws IOException {
+    private static void validateSpans(RandomAccessFile file, int[] offsets, long size) throws IOException {
         int count = sectors(size);
         BitSet used = new BitSet(count);
         for (int i = 0; i < offsets.length; ++i) {
@@ -62,7 +64,7 @@ public final class RegionHeader {
                 throw new IOException("Invalid Anvil location at slot " + i);
             file.seek(start);
             int payload = file.readInt();
-            if (payload <= 1 || start + 4 + payload > size)
+            if (payload <= 1 || payload > Integer.MAX_VALUE - SECTOR || start + 4 + payload > size)
                 throw new EOFException("Incomplete Anvil payload at slot " + i);
             if (length == 255) length = (int) ((payload + 4L) / SECTOR + 1);
             int next = used.nextSetBit(first);

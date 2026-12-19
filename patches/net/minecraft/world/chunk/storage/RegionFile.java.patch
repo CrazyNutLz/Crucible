@@ -1,6 +1,6 @@
 --- ../src-base/minecraft/net/minecraft/world/chunk/storage/RegionFile.java
 +++ ../src-work/minecraft/net/minecraft/world/chunk/storage/RegionFile.java
-@@ -1,373 +1,331 @@
+@@ -1,373 +1,354 @@
  package net.minecraft.world.chunk.storage;
  
 -import java.io.BufferedInputStream;
@@ -14,6 +14,7 @@
 +import cpw.mods.fml.common.FMLLog;
 +import io.github.crucible.CrucibleConfigs;
 +import io.github.crucible.nut.RegionHeader;
++import io.github.crucible.nut.RegionCommit;
 +import io.github.crucible.CrucibleModContainer;
 +import net.minecraft.server.MinecraftServer;
 +
@@ -52,6 +53,7 @@
 -        this.fileName = p_i2001_1_;
 +    private RandomAccessFile dataFile = null;
 +    private long nutPartialLength;
++    private boolean nutWriteFailed;
 +
 +    public RegionFile(File fileNameIn) {
 +        this.fileName = fileNameIn;
@@ -125,7 +127,7 @@
 +
              this.dataFile.seek(0L);
 -            int k;
-+            boolean bulk = RegionHeader.BULK || this.nutPartialLength != 0;
++            boolean bulk = RegionHeader.BULK || this.nutPartialLength != 0 || RegionCommit.ENABLED;
 +            if (bulk) RegionHeader.read(this.dataFile, this.offsets, this.chunkTimestamps, this.nutPartialLength);
 +            for (int i = 0; i < 1024; ++i) {
  
@@ -176,6 +178,7 @@
 +            if (RegionHeader.TIMINGS) RegionHeader.opened(System.nanoTime() - opened, bulk,
 +                    this.sizeDelta != 0, this.nutPartialLength != 0);
 +        } catch (IOException | RuntimeException failure) {
++            if (RegionCommit.ENABLED) RegionCommit.failed(fileNameIn);
 +            // Do not cache a half-initialized allocator after an open failure.
 +            try { close(); } catch (IOException closing) { failure.addSuppressed(closing); }
 +            throw new IllegalStateException("Cannot safely open Anvil region " + fileNameIn, failure);
@@ -357,6 +360,8 @@
 -            {
 -                return;
 +    protected synchronized void write(int x, int z, byte[] data, int length) {
++        if (RegionCommit.ENABLED && nutWriteFailed)
++            throw new UncheckedIOException(new IOException("Staged Anvil writer already failed"));
 +        try {
 +            int offset = this.getOffset(x, z);
 +            int sector = offset >> 8;
@@ -377,6 +382,7 @@
 +                    CrucibleModContainer.logger.warn("[Crucible] Found Oversized Chunk to be saved at [{}] in Chunk ({}, {})! Its recommended to not overload a chunk with too much data!", getFilePathName(), x, z);
 +                }
 +                if (!FORGE_ENABLE_EXTENDED_SAVE) {
++                    if (RegionCommit.ENABLED) throw new IOException("Staged Anvil chunk exceeds configured limit");
 +                    return;
 +                }
              }
@@ -390,6 +396,12 @@
 +            if (this.nutPartialLength != 0) {
 +                RegionHeader.padOnWrite(this.dataFile, this.nutPartialLength, EMPTY_SECTOR);
 +                this.nutPartialLength = 0;
++            }
++            if (RegionCommit.ENABLED) {
++                this.sizeDelta += RegionCommit.write(this.dataFile, this.sectorFree, this.offsets,
++                        this.chunkTimestamps, x + z * 32, sectorCount, data, length, sectorsNeeded,
++                        (int) (MinecraftServer.getSystemTimeMillis() / 1000L), EMPTY_SECTOR);
++                return;
 +            }
 +            if (sector != 0 && sectorCount == sectorsNeeded) {
 +            	//crucible - info: this part just overwrite the current old sectors.
@@ -497,6 +509,12 @@
 -        {
 +            this.setChunkTimestamp(x, z, (int) (MinecraftServer.getSystemTimeMillis() / 1000L));
 +        } catch (IOException ioexception) {
++            if (RegionCommit.ENABLED) {
++                nutWriteFailed = true;
++                RegionCommit.failed(this.fileName);
++                throw new UncheckedIOException(new IOException("Staged Anvil write failed for chunk "
++                        + x + "," + z + " in " + this.fileName, ioexception));
++            }
              ioexception.printStackTrace();
          }
      }
@@ -588,6 +606,12 @@
 -        public void close() throws IOException
 -        {
 +        public void close() throws IOException {
-             RegionFile.this.write(this.chunkX, this.chunkZ, this.buf, this.count);
++            try {
++                RegionFile.this.write(this.chunkX, this.chunkZ, this.buf, this.count);
++            } catch (UncheckedIOException failure) {
++                if (!RegionCommit.ENABLED) throw failure;
++                throw failure.getCause();
++            }
+-            RegionFile.this.write(this.chunkX, this.chunkZ, this.buf, this.count);
          }
      }

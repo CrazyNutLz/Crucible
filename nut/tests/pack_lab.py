@@ -356,6 +356,8 @@ def launch(folder, args):
         flags.append("-Dnut.regionTimings=true")
     if args.bulk_region_headers:
         flags.append("-Dnut.bulkRegionHeaders=true")
+    if args.stage_regions:
+        flags.append("-Dnut.stageRegionWrites=true")
     if args.reserve_tile_tags:
         flags.append("-Dnut.reserveTileTags=true")
     if args.direct_tag_write:
@@ -457,7 +459,8 @@ def launch(folder, args):
                   "[File IO Thread/ERROR]", "[File IO Thread/FATAL]", "[File IO Thread/INFO] [STDERR]",
                   "java.nio.file.AccessDeniedException", "java.nio.file.FileSystemException",
                   "Error handling file saving", "Exception in thread", "Exception ticking world",
-                  "Cannot safely open Anvil region", "Anvil length changed before first write"):
+                  "Cannot safely open Anvil region", "Anvil length changed before first write",
+                  "Staged Anvil", "Refusing unload after staged Anvil failure"):
         require(error not in audit, error + " in " + str(output))
     require("Forge Mod Loader has successfully loaded" in result and "Done (" in result, output)
     if args.base:
@@ -498,6 +501,14 @@ def launch(folder, args):
                     and r["created"] <= r["opens"] and r["peakNs"] <= r["openNs"], r)
         require(all(a[key] <= b[key] for key in counters), "region counters went backwards")
         print("verified region opens up to ready", a, "sample changes", {k: b[k] - a[k] for k in counters[:-1]})
+        if args.stage_regions:
+            keys = ("stageAppends", "stageReuses", "stageFailed")
+            before, after = ({k: int(r[k]) for k in keys} for r in regions)
+            diff = {k: after[k] - before[k] for k in keys}
+            require(min(diff.values()) >= 0 and not after["stageFailed"] and sum(diff.values()) > 0, diff)
+            print("verified staged writes", diff)
+        else:
+            require(all("stageFailed" not in r for r in regions), "unrequested staged writes")
     if args.cpu_report:
         totals = dict(re.findall(r"NutProbe cpu thread=([\w-]+) ms=([\d.]+)", sample))
         usage = [dict(re.findall(r"(\w+)=([\w-]+)", line)) for line in sample.splitlines()
@@ -807,6 +818,7 @@ if __name__ == "__main__":
     parser.add_argument("--reuse-deflaters", action="store_true", help="reuse bounded private compression workspaces")
     parser.add_argument("--region-timings", action="store_true", help="time region opens at ready and drain")
     parser.add_argument("--bulk-region-headers", action="store_true", help="read both Anvil header tables together")
+    parser.add_argument("--stage-regions", action="store_true", help="stage new sectors before changing Anvil locations")
     parser.add_argument("--reserve-tile-tags", action="store_true", help="pre-size exact GT machine NBT maps")
     parser.add_argument("--direct-tag-write", action="store_true", help="iterate plain NBT map entries once")
     parser.add_argument("--compact-index", action="store_true", help="retire empty Thermos buckets and test replacements")
@@ -840,6 +852,8 @@ if __name__ == "__main__":
     require(not args.pack_unload_lists or (args.pack_unload_items and args.pack_lists and args.cycle_worlds > 1),
             "unload list coverage needs grouped unloads and both packing options")
     require(not args.region_timings or args.cpu_report, "region timings need CPU report")
+    require(not args.stage_regions or (args.region_timings and args.bulk_region_headers),
+            "staged region test requires --region-timings --bulk-region-headers")
     require(not args.worker_timings or args.cpu_report and args.workers, "worker timings need CPU report and workers")
     require(not (args.shared_checksums or args.compact_gzip_buffers) or args.shared_list_blocks,
             "shared metadata tests require shared list blocks")
