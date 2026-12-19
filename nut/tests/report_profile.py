@@ -78,9 +78,45 @@ def verify(text, period, stride, dimensions, machines, rounds, phases=False):
           "samples", sum(int(w[0]["samples"]) for w in windows))
 
 
+def listeners(text):
+    rows = defaultdict(list)
+    for line in text.splitlines():
+        if "[NutListener] window=" not in line:
+            continue
+        need("[Nut-Profile/" in line, "listener details must be reported off-thread")
+        row = dict(re.findall(r"(\w+)=([^\s]+)", line))
+        rows[int(row["window"])].append(row)
+    return rows
+
+
+def verify_listeners(text, stride, expected):
+    windows = parse(text)[:expected]
+    need(len(windows) == expected, "missing event windows")
+    ranked = listeners(text)
+    seen = set()
+    calls = sampled = 0
+    for head, *_ in windows:
+        need(int(head["listenerStride"]) == stride and int(head["listenerOverflow"]) == 0, head)
+        need(int(head["listenerCalls"]) >= 2 * int(head["worlds"]), "world callbacks not observed")
+        calls += int(head["listenerCalls"])
+        sampled += int(head["listenerSamples"])
+        need(abs(sampled * stride - calls) < stride, ("listener sampling drift", head))
+        rows = ranked[int(head["window"])]
+        times = [int(item["sampledNs"]) for item in rows]
+        need(times == sorted(times, reverse=True) and sum(times) <= int(head["listenerNs"]), "listener rank")
+        need(sum(int(item["samples"]) for item in rows) <= int(head["listenerSamples"]), "listener count")
+        for item in rows:
+            need(item["phase"] in ("START", "END") and "." in item["method"]
+                 and 0 <= int(item["peakNs"]) <= int(item["sampledNs"]) and int(item["samples"]) > 0, item)
+            seen.add(item["method"])
+    need(seen and sampled > 0, "no listener samples")
+    print("verified ASM world handlers", calls, "calls", sampled, "samples", len(seen), "ranked methods")
+
+
 def report(folder, skip=0):
     need((folder / ".isolated").is_file(), "not a lab")
-    windows = parse((folder / "console.txt").read_text("utf8", errors="replace"))[skip:]
+    text = (folder / "console.txt").read_text("utf8", errors="replace")
+    windows = parse(text)[skip:]
     need(windows, "no complete profile header")
     print("windows", len(windows), "ticks", sum(int(w[0]["ticks"]) for w in windows))
     for key in ("updates", "samples", "sampledNs", "incomplete", "overflowWorlds", "overflowTypes", "overflowPositions"):
@@ -93,6 +129,20 @@ def report(folder, skip=0):
         for k, value in summary.items():
             print(k[:-2], round(value, 6))
         print("other", round(summary["worldNs"] - sum(summary[k] for k in PHASES), 6))
+    if "listenerCalls" in windows[0][0]:
+        details = listeners(text)
+        ranked = defaultdict(lambda: [0, 0, 0])
+        print("WorldTickEvent ASM calls", sum(int(w[0]["listenerCalls"]) for w in windows),
+              "samples", sum(int(w[0]["listenerSamples"]) for w in windows))
+        for head, *_ in windows:
+            for row in details[int(head["window"])]:
+                values = ranked[(row["phase"], row["method"])]
+                values[0] += int(row["sampledNs"])
+                values[1] += int(row["samples"])
+                values[2] = max(values[2], int(row["peakNs"]))
+        print("Listener rows that ranked in a window only. Sampled ms / count / peak ms")
+        for (phase, method), (total, count, peak) in sorted(ranked.items(), key=lambda pair: -pair[1][0])[:12]:
+            print(phase, method, round(total / 1e6, 3), count, round(peak / 1e6, 3))
     for column in (1, 2, 3):
         data = defaultdict(lambda: [0, 0, 0, 0])
         for _, *groups in windows:

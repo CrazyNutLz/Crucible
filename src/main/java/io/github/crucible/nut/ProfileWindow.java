@@ -6,7 +6,9 @@ import java.util.function.Consumer;
 /** Single writer. Only strings and numeric data may cross the publication boundary. */
 final class ProfileWindow {
     final Dimensions worlds;
-    final Samples types, locations;
+    final Samples types, locations, listeners;
+    private final int listenerStride;
+    long listenerCalls, listenerSamples, listenerNanos;
     long calls, updates, samples, sampledNs, incomplete, totalWorldNs, totalTileNs;
     private final long[] phases = new long[4];
     private boolean detailed;
@@ -18,6 +20,12 @@ final class ProfileWindow {
     }
 
     ProfileWindow(int dimensions, int machines, int coordinates, boolean estimate) {
+        this(dimensions, machines, coordinates, estimate, 0);
+    }
+
+    ProfileWindow(int dimensions, int machines, int coordinates, boolean estimate, int listenerStride) {
+        this.listenerStride = listenerStride;
+        listeners = listenerStride == 0 ? null : new Samples(1024);
         all = estimate ? new ParallelEstimate() : null;
         worldTick = estimate ? new ParallelEstimate() : null;
         tiles = estimate ? new ParallelEstimate() : null;
@@ -69,6 +77,18 @@ final class ProfileWindow {
         locations.record(name, meta, dim, x, y, z, time);
     }
 
+    void listener(String name, boolean end, long nanos) {
+        listenerSamples++;
+        listenerNanos += nanos;
+        listeners.record(name, end ? 1 : 0, 0, 0, 0, 0, nanos);
+    }
+
+    private String listenerStats() {
+        return listeners == null ? "" : " listenerStride=" + listenerStride + " listenerCalls=" + listenerCalls
+                + " listenerSamples=" + listenerSamples + " listenerNs=" + listenerNanos
+                + " listenerOverflow=" + listeners.missed;
+    }
+
     void publish(Consumer<String> sink, int limit, int stride) {
         String tag = "[NutProfile] window=" + number;
         sink.accept(tag + " ticks=" + tickCount + " lastTick=" + lastTick + " stride=" + stride
@@ -76,7 +96,7 @@ final class ProfileWindow {
                 + " sampledNs=" + sampledNs + " incomplete=" + incomplete
                 + " droppedWindows=" + discarded + " overflowWorlds=" + worlds.missed
                 + " overflowTypes=" + types.missed + " overflowPositions=" + locations.missed
-                + " worldNs=" + totalWorldNs + " tileNs=" + totalTileNs + detail(phases, 0) + estimates());
+                + " worldNs=" + totalWorldNs + " tileNs=" + totalTileNs + detail(phases, 0) + estimates() + listenerStats());
         for (int i : worlds.top(limit)) {
             if (i < 0) break;
             sink.accept(tag + " dim=" + worlds.ids[i] + " calls=" + worlds.count[i]
@@ -85,6 +105,12 @@ final class ProfileWindow {
         }
         types.publish(tag, sink, limit, false);
         locations.publish(tag, sink, limit, true);
+        if (listeners != null) for (int i : listeners.top(limit)) {
+            if (i < 0) break;
+            sink.accept("[NutListener] window=" + number + " phase=" + (listeners.metas[i] == 1 ? "END" : "START")
+                    + " method=" + listeners.names[i] + " samples=" + listeners.count[i]
+                    + " sampledNs=" + listeners.total[i] + " peakNs=" + listeners.peak[i]);
+        }
     }
 
     void clear() {
@@ -101,6 +127,8 @@ final class ProfileWindow {
         worlds.clear();
         types.clear();
         locations.clear();
+        listenerCalls = listenerSamples = listenerNanos = 0;
+        if (listeners != null) listeners.clear();
     }
 
     // Fixed half-full linear probing. At capacity, existing keys still count.

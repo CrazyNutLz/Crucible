@@ -47,6 +47,9 @@ with tempfile.TemporaryDirectory() as temp:
     subprocess.run(["javac", "--release", "8", "-Xlint:-options", "-encoding", "UTF-8", "-proc:none",
                     "-cp", dev_cp, "-d", temp, *sorted((root / "nut/tests/dev").glob("*Test.java"))],
                    cwd=temp, check=True)
+    for stride in (0, 1, 128, 3):
+        run_test("io.github.crucible.nut.ListenerProfileTest", classpath=dev_cp,
+                 flags=["-Dnut.profileTicks=100", "-Dnut.profilePhases=true", "-Dnut.listenerStride=" + str(stride)])
     for workers in (0, 2):
         run_test("io.github.crucible.nut.BulkPacketTest", flags=["-Dnut.packetWorkers=" + str(workers)], classpath=dev_cp)
     run_test("ChunkRangeTest", *(["bench"] if len(sys.argv) > 3 else []), classpath=dev_cp)

@@ -321,6 +321,8 @@ def launch(folder, args):
         flags.append("-Dnut.lab.buildIndustry=" + str(args.build_industry).lower())
     if args.packet_workers is not None:
         flags.extend(["-Dnut.lab.packetProbe=true", "-Dnut.packetWorkers=" + str(args.packet_workers)])
+    if args.listener_stride:
+        flags.append("-Dnut.listenerStride=" + str(args.listener_stride))
     if args.profile_parallel:
         flags.append("-Dnut.profileParallel=true")
     if args.profile_phases:
@@ -471,6 +473,8 @@ def launch(folder, args):
     if args.profile_stride:
         report_profile.verify(result, args.period, args.profile_stride, args.dimensions, args.machines, args.rounds,
                               args.profile_phases)
+        if args.listener_stride:
+            report_profile.verify_listeners(result, args.listener_stride, args.rounds)
         if args.profile_parallel:
             replay = report_parallel.analyze(result, expected=args.rounds)
             print("verified scheduling replay", len(replay), "windows", sum(r["ticks"] for r in replay), "ticks")
@@ -788,6 +792,7 @@ if __name__ == "__main__":
     parser.add_argument("--industrial-batch", type=int, default=4, help="items per line, metered steam every 600 ticks")
     parser.add_argument("--industrial-lines", type=int, default=0, help="real steam, cable, hopper and blast lines per world")
     parser.add_argument("--packet-workers", type=int, choices=(0, 1, 2), help="in-memory GTNH bulk packet test")
+    parser.add_argument("--listener-stride", type=int, default=0, help="sample admitted FML world tick handlers")
     parser.add_argument("--profile-parallel", action="store_true", help="replay time costs with per-tick barriers")
     parser.add_argument("--profile-phases", action="store_true", help="time Forge, world, entities and tracker per dimension")
     parser.add_argument("--profile-stride", type=int, default=0, help="sample one tile per power-of-two group")
@@ -822,6 +827,8 @@ if __name__ == "__main__":
     require(0 <= args.unloads_per_tick <= 256, "invalid automatic unload limit")
     require(not args.pace_expired_unloads or args.unloads_per_tick and args.unload_delay_ticks,
             "deadline pacing needs both an active scheduler and an unload budget")
+    require(not args.listener_stride or (args.profile_phases and 1 <= args.listener_stride <= 65536
+            and not (args.listener_stride & (args.listener_stride - 1))), "invalid listener sampling")
     require(not args.profile_parallel or args.profile_phases, "scheduling replay needs per-phase costs")
     require(not args.profile_phases or args.profile_stride, "phase reporting needs an active profiler")
     require(not args.profile_stride or (1 <= args.profile_stride <= 65536

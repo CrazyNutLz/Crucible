@@ -30,7 +30,9 @@ public final class TickProfile {
                 line -> LogManager.getLogger("NutProfile").info(line));
     }
 
-    private final int ticks, stride, limit;
+    private final int ticks, stride, limit, listenerStride;
+    private int listenerRemaining, listenerChoice, listenerRandom = 0x61c88647;
+    private boolean inListener;
     private final boolean metaIds;
     private final Consumer<String> sink;
     private final ThreadPoolExecutor reporter;
@@ -53,8 +55,10 @@ public final class TickProfile {
         this.metaIds = metaIds;
         this.sink = sink;
         boolean estimate = Boolean.getBoolean("nut.profilePhases") && Boolean.getBoolean("nut.profileParallel");
-        active = new ProfileWindow(1024, 1024, slots, estimate);
-        spare = new AtomicReference<ProfileWindow>(new ProfileWindow(1024, 1024, slots, estimate));
+        int rate = Integer.getInteger("nut.listenerStride", 0);
+        listenerStride = rate > 0 && rate <= 65536 && Integer.bitCount(rate) == 1 ? rate : 0;
+        active = new ProfileWindow(1024, 1024, slots, estimate, listenerStride);
+        spare = new AtomicReference<ProfileWindow>(new ProfileWindow(1024, 1024, slots, estimate, listenerStride));
         reporter = new ThreadPoolExecutor(0, 1, 60, TimeUnit.SECONDS, new ArrayBlockingQueue<Runnable>(1), r -> {
             Thread t = new Thread(r, "Nut-Profile");
             t.setDaemon(true);
@@ -83,6 +87,31 @@ public final class TickProfile {
     public static void stopPhase(int phase) {
         if (PHASES && ACTIVE.owner == Thread.currentThread() && ACTIVE.inside)
             ACTIVE.phaseNs[phase] += System.nanoTime() - ACTIVE.phaseStart;
+    }
+
+    /** Instrument only admitted server-side WorldTickEvent handlers. Count
+     * the outer callback once, including any nested dispatch in its duration.
+     * 0 means ignore, 1 means counted, other values are a start timestamp. */
+    public long beginListener() {
+        if (listenerStride == 0 || owner != Thread.currentThread() || !inside || inListener) return 0;
+        inListener = true;
+        active.listenerCalls++;
+        if (listenerRemaining == 0) {
+            listenerRandom ^= listenerRandom << 13;
+            listenerRandom ^= listenerRandom >>> 17;
+            listenerRandom ^= listenerRandom << 5;
+            listenerRemaining = listenerStride;
+            listenerChoice = listenerRandom & (listenerStride - 1);
+        }
+        if (--listenerRemaining != listenerChoice) return 1;
+        long start = System.nanoTime();
+        return start == 0 || start == 1 ? 2 : start;
+    }
+
+    public void endListener(long token, String name, boolean end) {
+        if (token == 0 || owner != Thread.currentThread() || !inListener) return;
+        inListener = false;
+        if (token != 1) active.listener(name, end, System.nanoTime() - token);
     }
 
     public void beginTiles() {
