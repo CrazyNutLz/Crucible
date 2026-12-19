@@ -33,6 +33,8 @@ public final class ParallelGzip extends OutputStream {
     static final int BLOCK = 128 * 1024;
     private static final int WORKERS = Math.max(0, Math.min(4, Integer.getInteger("nut.gzipWorkers", 0)));
     private static final int WINDOW = WORKERS + 1;
+    private static final CompressionActivity ACTIVITY = WORKERS > 0 && Boolean.getBoolean("nut.workerTimings")
+            ? new CompressionActivity(System::nanoTime) : null;
     private static final boolean LISTS = Boolean.getBoolean("nut.sharedListBlocks");
     private static final int SHARED_MIN = LISTS ? 4096 : BLOCK;
     private static final ArrayBlockingQueue<Codec> REUSABLE = Boolean.getBoolean("nut.reuseDeflaters")
@@ -76,7 +78,7 @@ public final class ParallelGzip extends OutputStream {
                 + " gzipBlocksTotal=" + completed.get() + " gzipSharedJobsTotal=" + sharedJobs.get()
                 + " gzipSharedWritesTotal=" + sharedWrites.get() + " " + ChunkDeflater.stats()
                 + " zlibBlocksTotal=" + regionBlocks.get() + " zlibFallbacksTotal=" + regionFallbacks.get()
-                + " gzipFallbacksTotal=" + fallbacks.get();
+                + " gzipFallbacksTotal=" + fallbacks.get() + (ACTIVITY == null ? "" : ACTIVITY.stats());
     }
 
     @FunctionalInterface
@@ -223,6 +225,21 @@ public final class ParallelGzip extends OutputStream {
     }
 
     private static byte[] deflate(byte[] buf, int offset, int length, boolean last) throws IOException {
+        return encode(buf, offset, length, last, false, 0);
+    }
+
+    private static byte[] encode(byte[] buf, int offset, int length, boolean last, boolean worker, long queued)
+            throws IOException {
+        if (ACTIVITY == null) return compress(buf, offset, length, last);
+        ACTIVITY.enter(worker, length, queued);
+        try {
+            return compress(buf, offset, length, last);
+        } finally {
+            ACTIVITY.exit(worker);
+        }
+    }
+
+    private static byte[] compress(byte[] buf, int offset, int length, boolean last) throws IOException {
         Codec codec = REUSABLE == null ? null : REUSABLE.poll();
         if (codec == null) codec = new Codec();
         Deflater zip = codec.zip;
@@ -278,7 +295,8 @@ public final class ParallelGzip extends OutputStream {
                 return;
             }
             try {
-                future = Pool.executor.submit(() -> deflate(buf, offset, length, false));
+                long offered = ACTIVITY == null ? 0 : System.nanoTime();
+                future = Pool.executor.submit(() -> encode(buf, offset, length, false, true, offered));
             } catch (RejectedExecutionException full) {
                 // The caller compresses this block in order. Never grow the queue.
             }
@@ -291,6 +309,8 @@ public final class ParallelGzip extends OutputStream {
         byte[] bytes(boolean region) throws IOException {
             if (stored != null) return stored;
             if (future != null) {
+                boolean waiting = ACTIVITY != null && !future.isDone();
+                long start = waiting ? System.nanoTime() : 0;
                 try {
                     byte[] bytes = future.get(2, TimeUnit.SECONDS);
                     if (shared) sharedWrites.incrementAndGet();
@@ -300,6 +320,8 @@ public final class ParallelGzip extends OutputStream {
                     Thread.currentThread().interrupt();
                 } catch (TimeoutException | ExecutionException failed) {
                     if (failed.getCause() instanceof Error) throw (Error) failed.getCause();
+                } finally {
+                    if (waiting) ACTIVITY.waited(System.nanoTime() - start);
                 }
                 cancel();
             }

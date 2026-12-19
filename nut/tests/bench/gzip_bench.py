@@ -29,7 +29,8 @@ with tempfile.TemporaryDirectory() as work:
     fragments.write_bytes(b"".join(struct.pack(">I", len(p)) + p for p in parts))
     sources = root / "src/main/java/io/github/crucible/nut"
     subprocess.run(["javac", "-proc:none", "--release", "8", "-Xlint:-options", "-d", work,
-                    sources / "ParallelGzip.java", sources / "ChunkDeflater.java", here / "GzipBench.java",
+                    sources / "ParallelGzip.java", sources / "ChunkDeflater.java", sources / "CompressionActivity.java",
+                    here / "GzipBench.java",
                     here.parent / "GzipTest.java"], check=True, cwd=work)
     print("field sizes", [len(p) for p in parts], flush=True)
     for lists, reuse in (("false", "false"), ("true", "false"), ("true", "true"), ("false", "true")):

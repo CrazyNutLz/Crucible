@@ -302,6 +302,8 @@ def launch(folder, args):
         flags.append("-Dnut.sharedListBlocks=true")
     if args.carry_registry:
         flags.append("-Dnut.carryRegistry=true")
+    if args.worker_timings:
+        flags.append("-Dnut.workerTimings=true")
     if args.reuse_deflaters:
         flags.append("-Dnut.reuseDeflaters=true")
     if args.compact_index:
@@ -453,6 +455,17 @@ def launch(folder, args):
             expected_jobs = 2 * args.rounds + ((args.rounds + 7) // 8 if args.carry_registry else args.rounds)
             require(jobs >= expected_jobs and writes >= max(need_writes, 1), ("shared work", jobs, writes))
             print("verified shared jobs, writes and reuses", jobs, writes, writes - jobs)
+        if args.worker_timings:
+            elapsed = {key: int(counters[1][key]) - int(counters[0][key])
+                       for key in ("compressionJobs", "compressionBytes", "queuedNs", "workerNs", "producerNs",
+                                   "busyNs", "jointNs", "multiNs", "overlapNs", "compressionWaits", "waitNs")}
+            peak = int(counters[1]["compressionPeak"])
+            require(all(n >= 0 for n in elapsed.values()) and elapsed["compressionJobs"] > 0
+                    and 1 <= peak <= args.workers and elapsed["workerNs"] >= elapsed["busyNs"] > 0
+                    and elapsed["jointNs"] <= elapsed["producerNs"]
+                    and max(elapsed["multiNs"], elapsed["jointNs"]) <= elapsed["overlapNs"] <= elapsed["busyNs"]
+                    and elapsed["overlapNs"] <= elapsed["jointNs"] + elapsed["multiNs"], elapsed)
+            print("verified compression activity", peak, elapsed)
         print("worker blocks between ready and final drain", delta)
         if args.workers and not any(t > 0 for t in workers):
             print("live worker CPU time unavailable or below clock resolution")
@@ -692,6 +705,7 @@ if __name__ == "__main__":
     parser.add_argument("--pack-lists", action="store_true", help="check packed mod and fluid list wire bytes")
     parser.add_argument("--pack-unload-lists", action="store_true", help="reuse matched group lists during empty-world saves")
     parser.add_argument("--shared-list-blocks", action="store_true", help="precompress sealed lists as shared DEFLATE blocks")
+    parser.add_argument("--worker-timings", action="store_true", help="observe compression interval overlap and waits")
     parser.add_argument("--reuse-deflaters", action="store_true", help="reuse bounded private compression workspaces")
     parser.add_argument("--compact-index", action="store_true", help="retire empty Thermos buckets and test replacements")
     parser.add_argument("--fast-intervals", action="store_true", help="avoid division by one without skipping clock reads")
@@ -717,6 +731,7 @@ if __name__ == "__main__":
     require(not args.direct_registry or args.pack_items, "direct check requires packed ItemData")
     require(not args.pack_unload_lists or (args.pack_unload_items and args.pack_lists and args.cycle_worlds > 1),
             "unload list coverage needs grouped unloads and both packing options")
+    require(not args.worker_timings or args.cpu_report and args.workers, "worker timings need CPU report and workers")
     require(not args.reuse_deflaters or args.workers, "compression pool requires workers")
     require(not args.shared_list_blocks or (args.workers and args.pack_lists and args.pack_items and args.cpu_report),
             "shared blocks require both packed list paths, workers and CPU telemetry")
