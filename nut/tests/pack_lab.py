@@ -304,6 +304,8 @@ def launch(folder, args):
         flags.append("-Dnut.carryRegistry=true")
     if args.worker_timings:
         flags.append("-Dnut.workerTimings=true")
+    if args.reuse_chunk_bytes:
+        flags.append("-Dnut.reuseChunkBytes=true")
     if args.reuse_deflaters:
         flags.append("-Dnut.reuseDeflaters=true")
     if args.region_timings:
@@ -475,6 +477,15 @@ def launch(folder, args):
             expected_jobs = 2 * args.rounds + ((args.rounds + 7) // 8 if args.carry_registry else args.rounds)
             require(jobs >= expected_jobs and writes >= max(need_writes, 1), ("shared work", jobs, writes))
             print("verified shared jobs, writes and reuses", jobs, writes, writes - jobs)
+        if args.reuse_chunk_bytes:
+            buffers = {key: int(counters[1][key]) - int(counters[0][key])
+                       for key in ("zlibReuseTotal", "zlibReturnTotal", "zlibUnjoinedTotal", "zlibChunksTotal")}
+            require(all(n >= 0 for n in buffers.values())
+                    and buffers["zlibReturnTotal"] + buffers["zlibUnjoinedTotal"] <= buffers["zlibChunksTotal"],
+                    buffers)
+            if args.sustain:
+                require(buffers["zlibReuseTotal"] > 0, "expected joined chunk snapshots to be reused")
+            print("verified buffer leases", buffers)
         if args.worker_timings:
             elapsed = {key: int(counters[1][key]) - int(counters[0][key])
                        for key in ("compressionJobs", "compressionBytes", "queuedNs", "workerNs", "producerNs",
@@ -726,6 +737,7 @@ if __name__ == "__main__":
     parser.add_argument("--pack-unload-lists", action="store_true", help="reuse matched group lists during empty-world saves")
     parser.add_argument("--shared-list-blocks", action="store_true", help="precompress sealed lists as shared DEFLATE blocks")
     parser.add_argument("--worker-timings", action="store_true", help="observe compression interval overlap and waits")
+    parser.add_argument("--reuse-chunk-bytes", action="store_true", help="reuse fully joined Anvil snapshots")
     parser.add_argument("--reuse-deflaters", action="store_true", help="reuse bounded private compression workspaces")
     parser.add_argument("--region-timings", action="store_true", help="time region opens at ready and drain")
     parser.add_argument("--bulk-region-headers", action="store_true", help="read both Anvil header tables together")
@@ -757,6 +769,8 @@ if __name__ == "__main__":
             "unload list coverage needs grouped unloads and both packing options")
     require(not args.region_timings or args.cpu_report, "region timings need CPU report")
     require(not args.worker_timings or args.cpu_report and args.workers, "worker timings need CPU report and workers")
+    require(not args.reuse_chunk_bytes or (args.parallel_chunks and args.cpu_report),
+            "Anvil snapshot reuse needs chunk compression and CPU counters")
     require(not args.reuse_deflaters or args.workers, "compression pool requires workers")
     require(not args.shared_list_blocks or (args.workers and args.pack_lists and args.pack_items and args.cpu_report),
             "shared blocks require both packed list paths, workers and CPU telemetry")

@@ -1,10 +1,10 @@
 package io.github.crucible.nut;
 
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.zip.DeflaterOutputStream;
 
 /**
@@ -18,9 +18,17 @@ public final class ChunkDeflater extends OutputStream {
     private static final boolean ENABLED = Boolean.getBoolean("nut.parallelChunks");
     private static final AtomicLong chunks = new AtomicLong();
     private static final AtomicLong retries = new AtomicLong();
+    // One idle private array in each size class. 64 + 128 + 256 + 512 KiB.
+    private static final AtomicReferenceArray<byte[]> BUFFERS =
+            ENABLED && Boolean.getBoolean("nut.reuseChunkBytes") && ParallelGzip.workersEnabled()
+                    ? new AtomicReferenceArray<byte[]>(4) : null;
+    private static final AtomicLong hits = new AtomicLong();
+    private static final AtomicLong returns = new AtomicLong();
+    private static final AtomicLong unjoined = new AtomicLong();
     private final OutputStream target;
     private DeflaterOutputStream serial;
     private byte[] raw;
+    private int rawLength, slot = -1;
     private boolean closed;
 
     public static OutputStream wrap(OutputStream target) {
@@ -29,7 +37,9 @@ public final class ChunkDeflater extends OutputStream {
     }
 
     static String stats() {
-        return "zlibChunksTotal=" + chunks.get() + " zlibRetriesTotal=" + retries.get();
+        return (BUFFERS == null ? "" : "zlibReuseTotal=" + hits.get() + " zlibReturnTotal=" + returns.get()
+                + " zlibUnjoinedTotal=" + unjoined.get() + " ")
+                + "zlibChunksTotal=" + chunks.get() + " zlibRetriesTotal=" + retries.get();
     }
 
     private ChunkDeflater(OutputStream target) {
@@ -44,7 +54,7 @@ public final class ChunkDeflater extends OutputStream {
         if (serial == null) {
             serial = new DeflaterOutputStream(target);
             if (raw != null) {
-                serial.write(raw);
+                serial.write(raw, 0, rawLength);
                 raw = null;
             }
         }
@@ -63,7 +73,17 @@ public final class ChunkDeflater extends OutputStream {
         // GTNH's batched writer can reuse its scratch array after write().
         // A subsequent write replays the private bytes through vanilla zlib.
         if (serial == null && raw == null && length >= MIN && length <= MAX) {
-            raw = Arrays.copyOfRange(input, offset, offset + length);
+            rawLength = length;
+            if (BUFFERS == null || length > 512 * 1024) {
+                raw = Arrays.copyOfRange(input, offset, offset + length);
+            } else {
+                int capacity = Integer.highestOneBit(length - 1) << 1;
+                slot = Integer.numberOfTrailingZeros(capacity) - 16;
+                raw = BUFFERS.getAndSet(slot, null);
+                if (raw == null) raw = new byte[capacity];
+                else hits.incrementAndGet();
+                System.arraycopy(input, offset, raw, 0, length);
+            }
         } else {
             serial().write(input, offset, length);
         }
@@ -77,18 +97,23 @@ public final class ChunkDeflater extends OutputStream {
         if (closed) return;
         closed = true;
         if (raw != null) {
-            ByteArrayOutputStream encoded;
+            ParallelGzip.RegionResult encoded;
             try {
-                encoded = ParallelGzip.region(raw);
+                encoded = ParallelGzip.region(raw, rawLength);
             } catch (IOException cannotCompress) {
                 encoded = null;
             }
             // Concurrent blocks may compress slightly worse. Near the Anvil
             // 255-sector marker, retain exactly the legacy compressor's result.
             if (encoded != null && (encoded.size() + 5) / 4096 + 1 < 255) {
+                byte[] snapshot = raw;
                 raw = null;
                 encoded.writeTo(target);
                 target.close();
+                if (slot >= 0) {
+                    if (!encoded.allJoined) unjoined.incrementAndGet();
+                    else if (BUFFERS.compareAndSet(slot, null, snapshot)) returns.incrementAndGet();
+                }
                 chunks.incrementAndGet();
                 return;
             }

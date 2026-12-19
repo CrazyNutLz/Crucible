@@ -149,6 +149,52 @@ public final class ChunkDeflaterTest {
         verify(source, result);
     }
 
+    private static long counter(String name) {
+        for (String part : ChunkDeflater.stats().split(" ")) {
+            if (part.startsWith(name + "=")) return Long.parseLong(part.substring(name.length() + 1));
+        }
+        throw new AssertionError("missing " + name);
+    }
+
+    static void leasedInputs() throws Exception {
+        if (!ENABLED || !Boolean.getBoolean("nut.reuseChunkBytes")) return;
+        byte[] longer = new byte[131071], shorter = new byte[65537];
+        new Random(87).nextBytes(longer);
+        new Random(92).nextBytes(shorter);
+        verify(longer, encode(longer, true));
+        long before = counter("zlibReuseTotal");
+        verify(shorter, encode(shorter, true));
+        if (counter("zlibReuseTotal") != before + 1) throw new AssertionError("did not reuse size class");
+
+        // Hold every worker so Future.get definitely observes interruption.
+        // Neither the fallback nor cancellation transfers ownership to a new writer.
+        java.lang.reflect.Field field = Class.forName("io.github.crucible.nut.ParallelGzip$Pool")
+                .getDeclaredField("executor");
+        field.setAccessible(true);
+        java.util.concurrent.ThreadPoolExecutor pool = (java.util.concurrent.ThreadPoolExecutor) field.get(null);
+        CountDownLatch running = new CountDownLatch(pool.getCorePoolSize());
+        CountDownLatch release = new CountDownLatch(1);
+        try {
+            for (int i = 0; i < pool.getCorePoolSize(); ++i) {
+                pool.execute(() -> {
+                    running.countDown();
+                    try { release.await(); }
+                    catch (InterruptedException stopped) { Thread.currentThread().interrupt(); }
+                });
+            }
+            if (!running.await(10, java.util.concurrent.TimeUnit.SECONDS)) throw new AssertionError("pool start");
+            long returned = counter("zlibReturnTotal"), dropped = counter("zlibUnjoinedTotal");
+            Thread.currentThread().interrupt();
+            byte[] result = encode(longer, true);
+            if (!Thread.interrupted()) throw new AssertionError("lost cancellation");
+            verify(longer, result);
+            if (counter("zlibReturnTotal") != returned || counter("zlibUnjoinedTotal") != dropped + 1)
+                throw new AssertionError("recycled an unjoined snapshot");
+        } finally {
+            release.countDown();
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         Random r = new Random(137);
         int min = ChunkDeflater.MIN, max = ChunkDeflater.MAX;
@@ -164,6 +210,7 @@ public final class ChunkDeflaterTest {
             }
         }
         bufferedWrites();
+        leasedInputs();
         historyAndContention();
         String stats = ChunkDeflater.stats();
         if (ENABLED && (stats.contains("zlibChunksTotal=0 ") || stats.endsWith("RetriesTotal=0")))

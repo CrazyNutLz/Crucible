@@ -107,13 +107,21 @@ public final class ParallelGzip extends OutputStream {
         }
     }
 
+    // A positive get() for every slice is the ownership barrier. cancel(false)
+    // can report success while a running task is still reading the input.
+    static final class RegionResult extends ByteArrayOutputStream {
+        boolean allJoined = true;
+        RegionResult() { super(8192); }
+    }
+
     /** One private snapshot, at most one slice per worker plus the caller's tail. */
-    static ByteArrayOutputStream region(byte[] raw) throws IOException {
-        int parts = Math.min(WINDOW, raw.length / (32 * 1024));
+    static RegionResult region(byte[] raw, int length) throws IOException {
+        if (length < 0 || length > raw.length) throw new IndexOutOfBoundsException();
+        int parts = Math.min(WINDOW, length / (32 * 1024));
         if (parts < 2) throw new IllegalArgumentException("Expected a large chunk");
-        int stride = (raw.length + parts - 1) / parts;
+        int stride = (length + parts - 1) / parts;
         Part[] jobs = new Part[parts - 1];
-        ByteArrayOutputStream staged = new ByteArrayOutputStream(8192);
+        RegionResult staged = new RegionResult();
         try {
             int offset = 0;
             for (int i = 0; i < jobs.length; ++i) {
@@ -121,10 +129,13 @@ public final class ParallelGzip extends OutputStream {
                 offset += stride;
             }
             Adler32 adler = new Adler32();
-            adler.update(raw);
-            byte[] tail = deflate(raw, offset, raw.length - offset, true);
+            adler.update(raw, 0, length);
+            byte[] tail = deflate(raw, offset, length - offset, true);
             staged.write(ZLIB);
-            for (Part job : jobs) staged.write(job.bytes(true));
+            for (Part job : jobs) {
+                staged.write(job.bytes(true));
+                staged.allJoined &= job.joined;
+            }
             staged.write(tail);
             // RFC 1950 uses a big-endian Adler-32 over the original bytes.
             long value = adler.getValue();
@@ -277,6 +288,7 @@ public final class ParallelGzip extends OutputStream {
         final boolean shared;
         Future<byte[]> future;
         private byte[] stored;
+        private boolean joined; // accessed only by the single region writer
 
         Part(byte[] buf, int offset, int length, boolean shared) {
             this.buf = buf;
@@ -313,6 +325,7 @@ public final class ParallelGzip extends OutputStream {
                 long start = waiting ? System.nanoTime() : 0;
                 try {
                     byte[] bytes = future.get(2, TimeUnit.SECONDS);
+                    if (region) joined = true;
                     if (shared) sharedWrites.incrementAndGet();
                     else (region ? regionBlocks : completed).incrementAndGet();
                     return bytes;

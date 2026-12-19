@@ -38,7 +38,8 @@ with tempfile.TemporaryDirectory() as temp:
         extra = ["-Dnut.sharedListBlocks=true", "-Dnut.gzipWorkers=2", "-Dnut.reuseDeflaters=" + mode,
                  "-Dnut.workerTimings=" + mode]
         run_test("io.github.crucible.nut.GzipTest", flags=extra)
-        run_test("io.github.crucible.nut.ChunkDeflaterTest", flags=[*extra, "-Dnut.parallelChunks=true"])
+        run_test("io.github.crucible.nut.ChunkDeflaterTest",
+                 flags=[*extra, "-Dnut.parallelChunks=true", "-Dnut.reuseChunkBytes=true"])
     dev = root / "eclipse/cauldron/build/libs/cauldron.jar"
     dev_cp = os.pathsep.join(map(str, [dev.resolve(strict=True), temp] + deps[1:] + sorted(libs.rglob("koloboke*.jar"))))
     subprocess.run(["javac", "--release", "8", "-Xlint:-options", "-encoding", "UTF-8", "-proc:none",
