@@ -13,7 +13,7 @@ import java.util.zip.DeflaterOutputStream;
  * The bounded pool never receives chunks, NBT, streams or file handles.
  */
 public final class ChunkDeflater extends OutputStream {
-    static final int MIN = 192 * 1024;
+    static final int MIN = 64 * 1024;
     static final int MAX = 4 * 1024 * 1024;
     private static final boolean ENABLED = Boolean.getBoolean("nut.parallelChunks");
     private static final AtomicLong chunks = new AtomicLong();
@@ -83,7 +83,7 @@ public final class ChunkDeflater extends OutputStream {
             } catch (IOException cannotCompress) {
                 encoded = null;
             }
-            // Independent blocks may compress slightly worse. Near the Anvil
+            // Concurrent blocks may compress slightly worse. Near the Anvil
             // 255-sector marker, retain exactly the legacy compressor's result.
             if (encoded != null && (encoded.size() + 5) / 4096 + 1 < 255) {
                 raw = null;

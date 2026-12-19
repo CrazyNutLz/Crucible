@@ -8,6 +8,8 @@ import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.Arrays;
 import java.util.Random;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.zip.DeflaterOutputStream;
 import java.util.zip.Inflater;
 
@@ -108,10 +110,50 @@ public final class ChunkDeflaterTest {
         }
     }
 
+    static void historyAndContention() throws Exception {
+        if (!ENABLED) return;
+        // Repeating a random motif ensures the first match in a new slice
+        // can reference the preceding slice. A fresh decoder sees one stream.
+        CountDownLatch start = new CountDownLatch(1);
+        AtomicReference<Throwable> failed = new AtomicReference<>();
+        Thread[] writers = new Thread[6];
+        for (int i = 0; i < writers.length; ++i) {
+            final int seed = i;
+            writers[i] = new Thread(() -> {
+                try {
+                    start.await();
+                    Random random = new Random(1984 + seed);
+                    for (int n = 0; n < 16; ++n) {
+                        byte[] raw = new byte[ChunkDeflater.MIN + random.nextInt(300000)];
+                        byte[] motif = new byte[1 + random.nextInt(8191)];
+                        random.nextBytes(motif);
+                        for (int k = 0; k < raw.length; ++k) raw[k] = motif[k % motif.length];
+                        byte[] packed = encode(raw, true);
+                        if ((packed[1] & 32) != 0) throw new AssertionError("external dictionary");
+                        verify(raw, packed);
+                    }
+                } catch (Throwable t) {
+                    failed.compareAndSet(null, t);
+                }
+            });
+            writers[i].start();
+        }
+        start.countDown();
+        for (Thread writer : writers) writer.join();
+        if (failed.get() != null) throw new AssertionError(failed.get());
+        byte[] source = new byte[256 * 1024];
+        new Random(289).nextBytes(source);
+        Thread.currentThread().interrupt();
+        byte[] result = encode(source, true);
+        if (!Thread.interrupted()) throw new AssertionError("lost interrupt");
+        verify(source, result);
+    }
+
     public static void main(String[] args) throws Exception {
         Random r = new Random(137);
         int min = ChunkDeflater.MIN, max = ChunkDeflater.MAX;
-        for (int length : new int[]{0, 1, 8191, 8192, min - 1, min, min + 1, 262144, 262145, 1048576, max, max + 1}) {
+        for (int length : new int[]{0, 1, 8191, 8192, min - 1, min, min + 1, 98303, 98304, 98305,
+                131071, 131072, 163840, 196608, 262144, 262145, 1048576, max, max + 1}) {
             byte[] bytes = new byte[length];
             for (int style = 0; style < 2; ++style) {
                 if (style == 1) r.nextBytes(bytes);
@@ -122,6 +164,7 @@ public final class ChunkDeflaterTest {
             }
         }
         bufferedWrites();
+        historyAndContention();
         String stats = ChunkDeflater.stats();
         if (ENABLED && (stats.contains("zlibChunksTotal=0 ") || stats.endsWith("RetriesTotal=0")))
             throw new AssertionError(stats);

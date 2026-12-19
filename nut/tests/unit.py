@@ -21,11 +21,12 @@ with tempfile.TemporaryDirectory() as temp:
         subprocess.run(["java", "-Xmx384M", "-XX:ActiveProcessorCount=3", *flags, "-cp", classpath, target, *args],
                        cwd=temp, check=True, timeout=120)
     run_test("UnloadQueueTest")
+    run_test("EmptyWorldUnloadsTest")
     run_test("ChunkMapTest", flags=["-Dnut.sparseChunks=false"])
     run_test("ChunkMapTest", *(["bench"] if len(sys.argv) > 3 else []))
     for workers in (0, 1, 2, 4):
         run_test("io.github.crucible.nut.GzipTest", flags=["-Dnut.gzipWorkers=" + str(workers)])
-    for workers, switch in [(0, "true"), (2, "false"), (2, "true"), (4, "true")]:
+    for workers, switch in [(0, "true"), (2, "false"), (1, "true"), (2, "true"), (3, "true"), (4, "true")]:
         run_test("io.github.crucible.nut.ChunkDeflaterTest",
                  flags=["-Dnut.gzipWorkers=" + str(workers), "-Dnut.parallelChunks=" + switch])
     dev = root / "eclipse/cauldron/build/libs/cauldron.jar"
