@@ -238,11 +238,12 @@ def launch(folder, args):
     with zipfile.ZipFile(next((folder / "mods").glob("industrialcraft-2-*.jar"))) as ic2:
         expected = dict(before)
         expected[Path("mods/ic2/EJML-core-0.26.jar")] = hashlib.sha256(ic2.read("lib/EJML-core-0.26.jar")).hexdigest()
-    print("jar", sha(args.jar), "mods", len(before), "flags", flags[1:], flush=True)
+    priority = "NORMAL_PRIORITY_CLASS" if args.normal_process else "BELOW_NORMAL_PRIORITY_CLASS"
+    print("jar", sha(args.jar), "mods", len(before), "lab process", priority, "flags", flags[1:], flush=True)
     with output.open("wb") as stream:
         proc = subprocess.Popen(cmd, cwd=folder, stdin=subprocess.PIPE, stdout=stream, stderr=subprocess.STDOUT,
                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)
-                                | getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0))
+                                | getattr(subprocess, priority, 0))
         print("pid", proc.pid, flush=True)
         def send(command):
             proc.stdin.write((command + "\n").encode())
@@ -438,6 +439,7 @@ if __name__ == "__main__":
     parser.add_argument("--dimensions", type=int, default=16)
     parser.add_argument("--cycle-worlds", type=int, default=0, help="empty and hotload N private worlds twice after sampling")
     parser.add_argument("--cpu-report", action="store_true", help="sample live JVM threads after the last flush and log GC")
+    parser.add_argument("--normal-process", action="store_true", help="use normal priority for this isolated Windows JVM")
     parser.add_argument("--machines", type=int, default=0, help="GT LV electric furnaces per synthetic private world")
     parser.add_argument("--in-flight", action="store_true", help="stop during a second furnace recipe, then retest with --base")
     parser.add_argument("--sustain", action="store_true", help="refill each furnace after every verified batch")

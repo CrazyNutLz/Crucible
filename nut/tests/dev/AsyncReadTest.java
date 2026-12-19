@@ -9,6 +9,16 @@ public final class AsyncReadTest {
         if (!value) throw new AssertionError();
     }
 
+    // Keep this test independent of the game's process-lifetime file writer.
+    private static void await(CountDownLatch latch) {
+        try {
+            require(latch.await(5, TimeUnit.SECONDS));
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError(interrupted);
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         Object first = new Object(), second = new Object(), dropped = new Object();
         CountDownLatch started = new CountDownLatch(1);
@@ -29,11 +39,11 @@ public final class AsyncReadTest {
                         require(Thread.currentThread() != owner);
                         if (key == first) {
                             started.countDown();
-                            FileQueueTest.await(release);
+                            await(release);
                         } else {
                             require(key == second);
                             next.countDown();
-                            FileQueueTest.await(releaseNext);
+                            await(releaseNext);
                         }
                         return key;
                     }
@@ -48,13 +58,13 @@ public final class AsyncReadTest {
                 }, 1);
         Runnable task = callbacks::incrementAndGet;
         executor.add(first, task);
-        FileQueueTest.await(started);
+        await(started);
         require(executor.nutHasTask(p -> p == first) && !executor.nutHasTask(p -> p == second));
         executor.add(dropped, task);
         require(executor.drop(dropped, task) && !executor.nutHasTask(p -> p == dropped));
         executor.add(second, task);
         release.countDown();
-        FileQueueTest.await(next);
+        await(next);
         require(executor.nutHasTask(p -> p == first) && publications.get() == 0);
         executor.finishActive();
         require(!executor.nutHasTask(p -> p == first) && publications.get() == 1 && callbacks.get() == 1);
