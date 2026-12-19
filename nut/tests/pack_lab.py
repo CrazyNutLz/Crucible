@@ -81,6 +81,7 @@ def setup(args):
     (folder / ".machines").write_text(str(args.machines))
     if args.industrial_lines:
         (folder / ".industrial").write_text(str(args.industrial_lines))
+        (folder / ".industrial-batch").write_text(str(args.industrial_batch))
     (folder / ".products").write_text(str(args.products))
     if args.in_flight:
         (folder / ".inflight").touch()
@@ -132,6 +133,10 @@ def setup(args):
         industrial = previous / ".industrial"
         require((int(industrial.read_text()) if industrial.is_file() else 0) == (0 if args.seed_industry else args.industrial_lines),
                 "different industrial workload")
+        if args.industrial_lines and not args.seed_industry:
+            stored_batch = previous / ".industrial-batch"
+            require((int(stored_batch.read_text()) if stored_batch.is_file() else 4) == args.industrial_batch,
+                    "different industrial batch")
         expected = previous / ".machines"
         previous_count = int(expected.read_text()) if expected.is_file() else 0
         require(previous_count == (0 if args.sustain else args.machines), "different GT workload")
@@ -310,6 +315,7 @@ def launch(folder, args):
              "-Dnut.packItemData=" + str(args.pack_items).lower()]
     if args.industrial_lines:
         flags.append("-Dnut.lab.industrialLines=" + str(args.industrial_lines))
+        flags.append("-Dnut.lab.industrialBatch=" + str(args.industrial_batch))
         flags.append("-Dnut.lab.partialBlast=" + str(args.partial_blast).lower())
         flags.append("-Dnut.lab.buildIndustry=" + str(args.build_industry).lower())
     if args.packet_workers is not None:
@@ -329,10 +335,16 @@ def launch(folder, args):
         flags.append("-Dnut.carryRegistry=true")
     if args.worker_timings:
         flags.append("-Dnut.workerTimings=true")
+    if args.compact_gzip_buffers:
+        flags.append("-Dnut.compactGzipBuffers=true")
+    if args.shared_checksums:
+        flags.append("-Dnut.sharedChecksums=true")
     if args.reuse_chunk_bytes:
         flags.append("-Dnut.reuseChunkBytes=true")
     if args.reuse_deflaters:
         flags.append("-Dnut.reuseDeflaters=true")
+    if args.pace_expired_unloads:
+        flags.append("-Dnut.paceExpiredUnloads=true")
     if args.region_timings:
         flags.append("-Dnut.regionTimings=true")
     if args.bulk_region_headers:
@@ -498,6 +510,10 @@ def launch(folder, args):
         require((completed > 0) == bool(args.workers), "no matching completed worker tasks in measured interval")
         if args.shared_list_blocks:
             check_shared_activity(sample, args, counters)
+        if args.shared_checksums:
+            combined = int(counters[1]["gzipCrcBytesTotal"]) - int(counters[0]["gzipCrcBytesTotal"])
+            require(combined > 0, "no prepared checksum was used")
+            print("verified shared CRC bytes", combined)
         if args.reuse_chunk_bytes:
             buffers = {key: int(counters[1][key]) - int(counters[0][key])
                        for key in ("zlibReuseTotal", "zlibReturnTotal", "zlibUnjoinedTotal", "zlibChunksTotal")}
@@ -527,6 +543,13 @@ def launch(folder, args):
     if args.cycle_worlds:
         laps = re.findall(r"NutProbe cycleReleased lap=(\d+) ticks=(\d+) maxGapMs=([\d.]+) wallMs=([\d.]+)", result)
         require([lap[0] for lap in laps] == ["1", "2"], "incomplete unload cycle")
+        peaks = list(map(int, re.findall(r"NutProbe cycleReleased lap=\d+ [^\n]*maxRemoved=(\d+)", result)))
+        require(len(peaks) == 2 and all(0 < n <= args.cycle_worlds for n in peaks), "missing removal counts")
+        if args.pace_expired_unloads:
+            require(max(peaks) <= args.unloads_per_tick, ("unload budget exceeded", peaks))
+            if args.unload_delay_ticks * args.unloads_per_tick + args.unloads_per_tick < args.cycle_worlds:
+                require(" action=pace ticks=" in result, "did not reach the deadline while full")
+        print("verified maximum removals per tick", peaks)
         for i in range(1100, 1100 + args.cycle_worlds):
             require(result.count("NutProbe unloadSave=PERSONAL_DIM_%d " % i) == 2, "wrong unload event count")
         if args.pack_unload_items and args.cycle_worlds > 1:
@@ -735,6 +758,7 @@ if __name__ == "__main__":
     parser.add_argument("--flush-probe", action="store_true", help="time a synchronous flush after the first autosave")
     parser.add_argument("--stall-ms", type=int, default=0, help="lab only, delay one queued callback at last End chunk")
     parser.add_argument("--unload-delay-ticks", type=int, default=0, help="maximum deferral of empty automatic unload")
+    parser.add_argument("--pace-expired-unloads", action="store_true", help="respect the empty-world budget past the IO deadline")
     parser.add_argument("--unloads-per-tick", type=int, default=1, help="target for eligible automatic unloads, 0 unlimited")
     parser.add_argument("--unload-scenario", default="auto",
                         choices=("auto", "reactivate", "veto", "limit", "stop", "direct", "forge", "forgeFirst", *NO_STALL))
@@ -750,6 +774,7 @@ if __name__ == "__main__":
     parser.add_argument("--poll-io", action="store_true")
     parser.add_argument("--pack-items", action="store_true")
     parser.add_argument("--seed-industry", action="store_true", help="build new lines on a passed marker-only base")
+    parser.add_argument("--industrial-batch", type=int, default=4, help="items per line, metered steam every 600 ticks")
     parser.add_argument("--industrial-lines", type=int, default=0, help="real steam, cable, hopper and blast lines per world")
     parser.add_argument("--packet-workers", type=int, choices=(0, 1, 2), help="in-memory GTNH bulk packet test")
     parser.add_argument("--profile-phases", action="store_true", help="time Forge, world, entities and tracker per dimension")
@@ -758,6 +783,8 @@ if __name__ == "__main__":
     parser.add_argument("--pack-unload-lists", action="store_true", help="reuse matched group lists during empty-world saves")
     parser.add_argument("--shared-list-blocks", action="store_true", help="precompress sealed lists as shared DEFLATE blocks")
     parser.add_argument("--worker-timings", action="store_true", help="observe compression interval overlap and waits")
+    parser.add_argument("--compact-gzip-buffers", action="store_true", help="smaller private list gap buffers")
+    parser.add_argument("--shared-checksums", action="store_true", help="combine CRC of immutable shared payloads")
     parser.add_argument("--reuse-chunk-bytes", action="store_true", help="reuse fully joined Anvil snapshots")
     parser.add_argument("--reuse-deflaters", action="store_true", help="reuse bounded private compression workspaces")
     parser.add_argument("--region-timings", action="store_true", help="time region opens at ready and drain")
@@ -780,6 +807,8 @@ if __name__ == "__main__":
     require(not args.cycle_snapshots or args.cycle_worlds and args.base, "cycle snapshots require a previous fixture")
     require(0 <= args.stall_ms <= 45000 and 0 <= args.unload_delay_ticks <= 1200, "invalid delay")
     require(0 <= args.unloads_per_tick <= 256, "invalid automatic unload limit")
+    require(not args.pace_expired_unloads or args.unloads_per_tick and args.unload_delay_ticks,
+            "deadline pacing needs both an active scheduler and an unload budget")
     require(not args.profile_phases or args.profile_stride, "phase reporting needs an active profiler")
     require(not args.profile_stride or (1 <= args.profile_stride <= 65536
             and not (args.profile_stride & (args.profile_stride - 1)) and 100 <= args.period <= 12000),
@@ -790,6 +819,8 @@ if __name__ == "__main__":
             "unload list coverage needs grouped unloads and both packing options")
     require(not args.region_timings or args.cpu_report, "region timings need CPU report")
     require(not args.worker_timings or args.cpu_report and args.workers, "worker timings need CPU report and workers")
+    require(not (args.shared_checksums or args.compact_gzip_buffers) or args.shared_list_blocks,
+            "shared metadata tests require shared list blocks")
     require(not args.reuse_chunk_bytes or (args.parallel_chunks and args.cpu_report),
             "Anvil snapshot reuse needs chunk compression and CPU counters")
     require(not args.reuse_deflaters or args.workers, "compression pool requires workers")
@@ -820,11 +851,16 @@ if __name__ == "__main__":
     require(0 <= args.machines <= 2048 and args.machines * args.dimensions <= 8192, "invalid GT load")
     require(not args.seed_industry or args.industrial_lines and args.base, "seed industry needs a marker-only base")
     args.build_industry = bool(args.industrial_lines and (args.seed_industry or not args.base))
-    args.partial_blast = args.build_industry and args.period * args.rounds <= 1100
+    duration = args.period * args.rounds
+    args.partial_blast = args.build_industry and duration <= 6500
+    require(args.industrial_batch == 4 or args.industrial_lines and 5 <= args.industrial_batch <= 128,
+            "invalid steam-fed batch size")
     if args.industrial_lines:
+        require(not args.build_industry or duration >= 128 * args.industrial_batch + 300,
+                "allow time for all furnace operations, transport and startup")
         require(args.compact and 1 <= args.dimensions <= 32 and 1 <= args.industrial_lines <= 120
-                and args.industrial_lines * args.dimensions <= 1024 and (1000 <= args.period * args.rounds <= 1100
-                or 7400 <= args.period * args.rounds <= 18000)
+                and args.industrial_lines * args.dimensions <= 1024 and (1000 <= duration <= 6500
+                or 7400 <= duration <= 18000)
                 and not (args.sustain or args.in_flight or args.cycle_worlds or args.machines)
                 and args.unload_scenario in ("auto", "overlap"), "invalid industrial lab conditions")
     args.resume = bool(args.base and (args.base / ".inflight").is_file())

@@ -36,6 +36,9 @@ def report(folder):
                            if f"NutProbe reloadStart lap={lap} " in line]
                 print("  region activity over reload phase",
                       {key: int(row[key]) - int(before[key]) for key in ("opens", "bulk", "created", "openNs")})
+        peak_count = re.search(r"^.*maxRemoved=(\d+)", text[end:])
+        if peak_count:
+            print("  max removals per tick", peak_count[1], "held for a slot after deadline", events.count("action=pace "))
         # A periodic save may land in the middle of the release window.
         # Report it separately from the per-world synchronous flush samples.
         bulk = re.findall(r"\[NutSave\] merged=true complete=true worlds=(\d+)[^\n]*?worldPassMs=([\d.]+)", events)

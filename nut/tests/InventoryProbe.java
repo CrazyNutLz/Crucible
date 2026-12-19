@@ -349,15 +349,19 @@ public final class InventoryProbe extends JavaPlugin implements Listener, Runnab
                 getLogger().info("NutProbe " + industry.check(build, round, round == expectedRounds));
                 if (build) {
                     // GT rejects external fluid fills for the first five ticks.
-                    Bukkit.getScheduler().runTaskLater(this, () -> {
+                    Runnable feed = () -> {
                         try {
-                            industry.fill();
-                            getLogger().info("NutProbe steam supplied");
+                            if (rounds >= expectedRounds) return;
+                            int amount = industry.fill();
+                            if (amount > 0) getLogger().info("NutProbe steam supplied amount=" + amount);
                         } catch (Exception e) {
-                            getLogger().severe("NutProbe FAILED initial steam " + e);
+                            getLogger().severe("NutProbe FAILED supplying steam " + e);
                             e.printStackTrace();
                         }
-                    }, 12L);
+                    };
+                    if (Integer.getInteger("nut.lab.industrialBatch", 4) == 4)
+                        Bukkit.getScheduler().runTaskLater(this, feed, 12L);
+                    else Bukkit.getScheduler().runTaskTimer(this, feed, 12L, 600L);
                 }
             }
             if (machines > 0 && (!ready || names.contains(Bukkit.getWorlds().get(0).getName()))) {

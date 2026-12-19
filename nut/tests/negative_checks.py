@@ -65,8 +65,18 @@ def check_industrial(source):
     state = json.loads((source / ".industry.json").read_text())
     original = next(t[b"TileEntities"] for x, z, t in region_check.chunks(region) if not x and not z)
     check_chunk(original, count, state)
-    edits = [((4, 105, 1), b"mStoredEnergy", 2061, "electric furnace state"),
-             ((4, 105, 1), b"mStoredEnergy", 2048, "electric furnace state"),
+    energy = next(t[b"mStoredEnergy"] for t in original if (t[b"x"], t[b"y"], t[b"z"]) == (4, 105, 1))
+    invalid_stack = {b"Slot": 0, b"id": 1, b"Damage": 0, b"Count": 65}
+    duplicate = invalid_stack.copy()
+    batch = int(state.get("batch", 4))
+    duplicate[b"Count"] = batch // 2
+    second = duplicate.copy()
+    second[b"Count"] = batch - duplicate[b"Count"]
+    edits = [((4, 105, 1), b"mStoredEnergy", energy - 1, "electric furnace state"),
+             ((4, 105, 1), b"mStoredEnergy", 2048 if energy != 2048 else 2049, "electric furnace state"),
+             ((4, 103, 1), b"Items", [], "wrong stone delivery"),
+             ((4, 103, 1), b"Items", [invalid_stack], "wrong stone delivery"),
+             ((4, 103, 1), b"Items", [duplicate, second], "wrong stone delivery"),
              ((1, 105, 1), b"mFluid", {b"FluidName": b"steam", b"Amount": 3284}, "turbine state"),
              ((2, 105, 1), b"mConnections", 16, "cable disconnected"),
              ((4, 106, 1), b"Items", [{b"Count": 1}], "hopper inventory"),

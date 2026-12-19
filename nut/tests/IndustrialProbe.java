@@ -89,7 +89,11 @@ final class IndustrialProbe {
     private final long loss;
     private final int fuelPerUse, euPerUse;
     private final String recipe;
-    private static final int STEAM = 21000, BATCH = 4;
+    private static final int STEAM = 21000;
+    private static final int BATCH = Integer.getInteger("nut.lab.industrialBatch", 4);
+    private final int expectedAmps, budget;
+    private final int[] supplied;
+    private int deliveredSteam;
     private boolean started;
 
     private Object entryStack(String name) throws Exception {
@@ -136,6 +140,15 @@ final class IndustrialProbe {
         fuelPerUse = (Integer) model.getMethod("consumedFluidPerOperation", fluid).invoke(turbine.prototype, fuel);
         euPerUse = (Integer) model.getMethod("getFuelValue", fluid).invoke(turbine.prototype, fuel);
         require(loss > 0 && loss < 32 && fuelPerUse > 0 && euPerUse > 0, "unexpected LV setup");
+
+        // Enough steam to finish exactly the configured batch and leave the
+        // same tank reserve as the four-item control. No machine state edits.
+        expectedAmps = (BATCH * 512 + 2048 + 29) / 30;
+        int target = 3072 + expectedAmps * 33;
+        require(target % euPerUse == 0 && loss == 2 && BATCH >= 4 && BATCH <= 128, "invalid line budget");
+        budget = 3283 + target / euPerUse * fuelPerUse;
+        require(BATCH != 4 || budget == STEAM, "changed fuel recipe");
+        supplied = new int[dimensions * lines];
 
         // Select the same ordinary two-input ingot recipe in every JVM.
         // Clone its inputs only. Never change the recipe or its time or outputs.
@@ -206,17 +219,28 @@ final class IndustrialProbe {
     private static int y(int i) { return 105 + 6 * (i / 15); }
     private static int z(int i) { return 1 + 3 * ((i / 3) % 5); }
 
-    void fill() throws Exception {
+    int fill() throws Exception {
         require(Bukkit.isPrimaryThread(), "async fuel");
+        if (deliveredSteam == budget * supplied.length) return 0;
+        int before = deliveredSteam;
         for (int d = 0; d < clocks.length; d++) {
             Object handle = get(Bukkit.getWorld("PERSONAL_DIM_" + (1100 + d)), "getHandle");
             for (int j = 0; j < lines; j++) {
                 Object t = turbine.at(handle, x(j), y(j), z(j), false, east);
-                Object fuel = steam.invoke(null, (long) STEAM);
+                Object tank = read(get(t, "getMetaTileEntity"), "mFluid");
+                int level = tank == null ? 0 : (Integer) read(tank, "amount");
+                int index = d * lines + j;
+                int amount = Math.min(STEAM - level, budget - supplied[index]);
+                require(amount >= 0, "overfilled turbine");
+                if (amount == 0) continue;
+                Object fuel = steam.invoke(null, (long) amount);
                 int filled = (Integer) t.getClass().getMethod("fill", side, fluid, boolean.class).invoke(t, west, fuel, true);
-                require(filled == STEAM, "steam accepted " + filled);
+                require(filled == amount, "steam accepted " + filled + "/" + amount);
+                deliveredSteam += filled;
+                supplied[index] += filled;
             }
         }
+        return deliveredSteam - before;
     }
 
     private void timer(Object tile, int index, long elapsed) throws Exception {
@@ -325,7 +349,8 @@ final class IndustrialProbe {
                 Inventory box = inventory(w, x + 3, y - 2, z, Material.CHEST, build);
                 Inventory out = inventory(w, x + 3, y - 1, z, Material.HOPPER, build);
                 Inventory in = inventory(w, x + 3, y + 1, z, Material.HOPPER, build);
-                if (build) in.setItem(0, new ItemStack(Material.COBBLESTONE, BATCH));
+                if (build) for (int n = 0; n < BATCH; n += 64)
+                    in.setItem(n / 64, new ItemStack(Material.COBBLESTONE, Math.min(64, BATCH - n)));
                 int inputs = items(in, Material.COBBLESTONE) + count(smelter, input, 4);
                 int pending = items(out, Material.STONE) + count(smelter, output, 1);
                 int delivered = items(box, Material.STONE);
@@ -341,7 +366,14 @@ final class IndustrialProbe {
                 Object tank = read(generator, "mFluid");
                 int steamLeft = tank == null ? 0 : (Integer) read(tank, "amount");
                 long g = (Long) get(generator, "getEUVar"), e = (Long) get(get(smelter, "getMetaTileEntity"), "getEUVar");
-                long production = build ? 0 : (STEAM - steamLeft) / fuelPerUse * euPerUse;
+                int lane = d * lines + j;
+                if (!build && !started) {
+                    // Only a completed furnace batch is eligible for a restart.
+                    supplied[lane] = budget;
+                    deliveredSteam += budget;
+                }
+                int consumed = supplied[lane] - steamLeft;
+                long production = consumed / fuelPerUse * euPerUse;
                 // GT BaseMetaTileEntity debits voltage + 2^(tier-1) per emitted packet.
                 // For LV the generator spends 33 EU, emits 32, and two tin cables
                 // deliver 30. Use raw EU, since getStoredEU clamps a final full packet.
@@ -351,13 +383,14 @@ final class IndustrialProbe {
                 long used = (pending + delivered) * 512L + 4L * progress;
                 if (build) require(steamLeft == 0 && g == 0 && e == 0, "unexpected energy at setup");
                 if (!build) {
-                    require(steamLeft >= 0 && steamLeft < STEAM && (STEAM - steamLeft) % fuelPerUse == 0
+                    require(steamLeft >= 0 && steamLeft <= STEAM && consumed > 0 && consumed % fuelPerUse == 0
                             && amps > 0 && production == g + (voltage + 1) * amps && amps * (voltage - loss) == used + e,
                             "line energy " + j + " generated=" + production + " kept=" + g + " amps=" + amps
                             + " loss=" + loss + " spent=" + used + " stored=" + e + " tank=" + steamLeft);
                 }
-                if (finish) require(delivered == BATCH && firstOK && secondOK && amps == 137 && steamLeft == 3283
-                        && g == 3072 && e == 2062, "line " + j + " delivered=" + delivered
+                if (finish) require(delivered == BATCH && firstOK && secondOK && amps == expectedAmps
+                        && supplied[lane] == budget && steamLeft == 3283
+                        && g == 3072 && e == 30L * expectedAmps - BATCH * 512L, "line " + j + " delivered=" + delivered
                         + " connected=" + firstOK + "/" + secondOK + " tank=" + steamLeft + " EU=" + g + "/" + e);
                 overhead += amps;
                 generated += production;
@@ -374,6 +407,6 @@ final class IndustrialProbe {
                 + " connected=" + connected + " inputs=" + fed + " running=" + sent + " waiting=" + waiting
                 + " delivered=" + made + " steam=" + left + " generated=" + generated
                 + " stored=" + stored + " emitterLoss=" + overhead + " cableLoss=" + transported
-                + " used=" + burned + " timer=" + timers[0];
+                + " used=" + burned + " timer=" + timers[0] + " batch=" + BATCH + " supplied=" + deliveredSteam;
     }
 }

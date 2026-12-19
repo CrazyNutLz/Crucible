@@ -20,6 +20,8 @@ final class CycleProbe implements Runnable {
     private final int machines;
     private final UUID[] ids;
     private final long[] reloadNs;
+    private final String[] tracked;
+    private int remaining, maxRemoved;
     private int lap;
     private int loading;
     private int ticks;
@@ -32,6 +34,8 @@ final class CycleProbe implements Runnable {
         this.machines = machines;
         this.ids = new UUID[count];
         this.reloadNs = new long[count];
+        this.tracked = new String[count];
+        for (int i = 0; i < count; ++i) tracked[i] = name(i);
     }
 
     private static String name(int i) { return "PERSONAL_DIM_" + (1100 + i); }
@@ -56,6 +60,8 @@ final class CycleProbe implements Runnable {
         ++lap;
         ticks = 0;
         peak = 0;
+        remaining = count;
+        maxRemoved = 0;
         releasing = true;
         for (int i = 0; i < count; ++i) {
             World world = Bukkit.getWorld(name(i));
@@ -104,14 +110,18 @@ final class CycleProbe implements Runnable {
                 peak = Math.max(peak, now - last);
                 last = now;
                 ++ticks;
-                for (int i = 0; i < count; ++i) {
-                    if (Bukkit.getWorld(name(i)) == null) continue;
-                    if (ticks > 1400) throw new IllegalStateException("world still loaded " + i);
+                int present = 0;
+                for (String id : tracked) if (Bukkit.getWorld(id) != null) ++present;
+                if (present > remaining) throw new IllegalStateException("world reappeared during release");
+                maxRemoved = Math.max(maxRemoved, remaining - present);
+                remaining = present;
+                if (present > 0) {
+                    if (ticks > 1400) throw new IllegalStateException("worlds still loaded " + present);
                     Bukkit.getScheduler().runTaskLater(plugin, this, 1L);
                     return;
                 }
                 plugin.getLogger().info("NutProbe cycleReleased lap=" + lap + " ticks=" + ticks + " maxGapMs="
-                        + peak / 1e6 + " wallMs=" + (now - start) / 1e6);
+                        + peak / 1e6 + " wallMs=" + (now - start) / 1e6 + " maxRemoved=" + maxRemoved);
                 if (Boolean.getBoolean("nut.lab.cycleSnapshots")) snapshot();
                 releasing = false;
                 loading = 0;
