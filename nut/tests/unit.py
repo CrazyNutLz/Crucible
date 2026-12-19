@@ -21,6 +21,7 @@ with tempfile.TemporaryDirectory() as temp:
         subprocess.run(["java", "-Xmx384M", "-XX:ActiveProcessorCount=3", *flags, "-cp", classpath, target, *args],
                        cwd=temp, check=True, timeout=120)
     run_test("UnloadQueueTest")
+    run_test("HashedIteratorTest")
     run_test("io.github.crucible.nut.TickProfileTest")
     run_test("io.github.crucible.nut.CompressionActivityTest")
     for workers in (0, 1, 2, 3):

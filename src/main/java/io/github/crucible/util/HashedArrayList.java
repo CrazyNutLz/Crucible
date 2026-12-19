@@ -22,10 +22,11 @@ public class HashedArrayList<TileEntity> extends ArrayList<TileEntity> {
 
     @Override
     public void add(int arg0, TileEntity arg1) {
-        boolean flag = hashed.add(arg1);
-
-        if (flag)
+        if (arg0 < 0 || arg0 > size()) throw new IndexOutOfBoundsException("Index: " + arg0);
+        if (hashed.add(arg1)) {
             super.add(arg0, arg1);
+            if (arg0 != size() - 1) rebuildIndex();
+        }
     }
 
     @Override
@@ -40,12 +41,12 @@ public class HashedArrayList<TileEntity> extends ArrayList<TileEntity> {
 
     @Override
     public boolean addAll(int arg0, Collection arg1) {
-        boolean flag = hashed.addAll(arg1);
-
-        if (flag)
-            super.addAll(arg0, arg1);
-
-        return flag;
+        if (arg0 < 0 || arg0 > size()) throw new IndexOutOfBoundsException("Index: " + arg0);
+        boolean append = arg0 == size();
+        if (!hashed.addAll(arg1)) return false;
+        super.addAll(arg0, arg1);
+        if (!append) rebuildIndex();
+        return true;
     }
 
     @Override
@@ -80,11 +81,6 @@ public class HashedArrayList<TileEntity> extends ArrayList<TileEntity> {
     }
 
     @Override
-    public Iterator<TileEntity> iterator() {
-        return new HashedArrayIterator(super.iterator(), this.hashed);
-    }
-
-    @Override
     public int lastIndexOf(Object arg0) {
         if (this.hashed.contains(arg0)) {
             return super.lastIndexOf(arg0);
@@ -94,29 +90,32 @@ public class HashedArrayList<TileEntity> extends ArrayList<TileEntity> {
     }
 
     @Override
-    public ListIterator listIterator() {
-        return this.listIterator();
+    public ListIterator<TileEntity> listIterator() {
+        return listIterator(0);
     }
 
     @Override
-    public ListIterator listIterator(int arg0) {
-        return super.listIterator(arg0);
+    public ListIterator<TileEntity> listIterator(int arg0) {
+        return new DistinctIterator(super.listIterator(arg0));
     }
 
     @Override
     public boolean remove(Object arg0) {
-        boolean flag = this.hashed.remove(arg0);
-        if (flag)
-            super.remove(arg0);
-        return flag;
+        if (!hashed.contains(arg0)) return false;
+        int index = super.indexOf(arg0);
+        if (index < 0) return false;
+        remove(index);
+        return true;
     }
 
     @Override
     public TileEntity remove(int arg0) {
         TileEntity te = super.remove(arg0);
 
-        if (te != null)
-            hashed.remove(te);
+        // Mixed addAll calls can contain equal entries. Keep the remaining
+        // representative (including null) until its last occurrence is removed.
+        if (hashed.size() > size() || !super.contains(te)) hashed.remove(te);
+        else rebuildIndex();
 
         return te;
     }
@@ -147,10 +146,15 @@ public class HashedArrayList<TileEntity> extends ArrayList<TileEntity> {
     public TileEntity set(int arg0, TileEntity arg1) {
         TileEntity te = super.set(arg0, arg1);
 
-        if (te != null)
-            this.hashed.remove(arg1);
-
+        if (te != arg1) rebuildIndex();
         return te;
+    }
+
+    // removeAll reconstructs the list in LinkedHashSet order. Indexed edits
+    // must keep both order and object identity in sync, even for equal keys.
+    private void rebuildIndex() {
+        hashed.clear();
+        hashed.addAll(this);
     }
 
     @Override
@@ -173,95 +177,27 @@ public class HashedArrayList<TileEntity> extends ArrayList<TileEntity> {
         return super.toArray(arg0);
     }
 
-    class HashedArrayIterator<TileEntity> implements Iterator<TileEntity> {
-        Iterator<TileEntity> aritr;
-        Set<TileEntity> teset;
-        private TileEntity last = null;
+    // ArrayList's iterators call the enclosing list's indexed add, set and remove
+    // on JDK 8 and 21. Do not remove twice. A duplicate add here must not move
+    // the cursor past the next element when our indexed add would ignore it.
+    private final class DistinctIterator implements ListIterator<TileEntity> {
+        private final ListIterator<TileEntity> delegate;
 
-        public HashedArrayIterator(Iterator aritr, Set<TileEntity> teset) {
-            this.aritr = aritr;
-            this.teset = teset;
+        DistinctIterator(ListIterator<TileEntity> delegate) {
+            this.delegate = delegate;
         }
 
-        @Override
-        public boolean hasNext() {
-            return aritr.hasNext();
-        }
+        public boolean hasNext() { return delegate.hasNext(); }
+        public boolean hasPrevious() { return delegate.hasPrevious(); }
+        public TileEntity next() { return delegate.next(); }
+        public TileEntity previous() { return delegate.previous(); }
+        public int nextIndex() { return delegate.nextIndex(); }
+        public int previousIndex() { return delegate.previousIndex(); }
+        public void remove() { delegate.remove(); }
+        public void set(TileEntity value) { delegate.set(value); }
 
-        @Override
-        public TileEntity next() {
-            last = aritr.next();
-            return last;
-        }
-
-        @Override
-        public void remove() {
-            aritr.remove();
-            teset.remove(last);
-        }
-    }
-
-    class HashedArrayListIterator<TileEntity> implements ListIterator<TileEntity> {
-        ListIterator<TileEntity> aritr;
-        HashSet<TileEntity> teset;
-        private TileEntity lastRet = null;
-
-        public HashedArrayListIterator(ListIterator<TileEntity> aritr, HashSet<TileEntity> teset) {
-            this.aritr = aritr;
-        }
-
-        @Override
-        public void add(TileEntity arg0) {
-            boolean flag = teset.add(arg0);
-            if (flag)
-                this.aritr.add(arg0);
-        }
-
-        @Override
-        public boolean hasNext() {
-            return aritr.hasNext();
-        }
-
-        @Override
-        public boolean hasPrevious() {
-            return aritr.hasPrevious();
-        }
-
-        @Override
-        public TileEntity next() {
-            lastRet = aritr.next();
-            return lastRet;
-        }
-
-        @Override
-        public int nextIndex() {
-            return aritr.nextIndex();
-        }
-
-        @Override
-        public TileEntity previous() {
-            lastRet = aritr.previous();
-            return lastRet;
-        }
-
-        @Override
-        public int previousIndex() {
-            return aritr.previousIndex();
-        }
-
-        @Override
-        public void remove() {
-            aritr.remove();
-            teset.remove(lastRet);
-
-        }
-
-        @Override
-        public void set(TileEntity arg0) {
-            aritr.set(arg0);
-            teset.remove(lastRet);
-            teset.add(arg0);
-
+        public void add(TileEntity value) {
+            if (!hashed.contains(value)) delegate.add(value);
         }
     }
 }
