@@ -1,6 +1,7 @@
 """Create a local-only, allowlisted archive from a passed, instrumented pack test."""
 import argparse
 import hashlib
+import io
 import json
 from pathlib import Path
 import re
@@ -27,6 +28,22 @@ def sha(data):
 
 def git(*args):
     return subprocess.check_output(["git", *args], cwd=ROOT, text=True, encoding="utf8").strip()
+
+
+def check_core(data, build, commit):
+    """Match the built manifest to the exact source, even on a detached checkout."""
+    branch = "nut/core-1.1" if build.startswith("1.1.1-") else "nut/core-1.2"
+    need(re.fullmatch(r"[a-f0-9]{40}", commit) and commit.startswith(build.rsplit("-", 1)[1]),
+         "build does not match the source commit")
+    with zipfile.ZipFile(io.BytesIO(data)) as core:
+        info = core.read("META-INF/MANIFEST.MF").decode("utf8").replace("\r\n ", "").splitlines()
+        for key, value in (("Main-Class", "cpw.mods.fml.relauncher.ServerLaunchWrapper"),
+                           ("Implementation-Version", "1.7.10-nut-" + build),
+                           ("Thermos-Git-Hash", commit), ("Thermos-Git-Branch", branch)):
+            rows = [line for line in info if line.startswith(key + ":")]
+            need(rows == [key + ": " + value], "JAR manifest mismatch for " + key)
+        need("io/github/crucible/nut/TickWindow.class" in core.namelist()
+             and core.testzip() is None, "invalid server JAR")
 
 
 def check_profile(data, run):
@@ -58,6 +75,7 @@ def build(path, settings=None):
     need(source.resolve(strict=True) == source and jar.resolve() == jar, "linked core")
     payload = source.read_bytes()
     need(run["jar"] == sha(payload) == sha(jar.read_bytes()), "tested core and archived bytes differ")
+    check_core(payload, stem, commit)
     files = {jar.name: payload}
     for name in NOTES + (PROFILE_FILES if settings else ()):
         doc = NUT / name

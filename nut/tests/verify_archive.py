@@ -6,10 +6,11 @@ import re
 import subprocess
 import zipfile
 
-from archive_lab import NOTES, PROFILE_FILES, ROOT, need, sha
+from archive_lab import NOTES, PROFILE_FILES, ROOT, check_core, need, sha
 
 
 ROLLBACK = "1.1.1-dev-07413be"
+ROLLBACK_SOURCE = "07413bec8d9f3e8d159311b224d6f1b7a8608b9e"
 ROLLBACK_HASH = "d31a506a7892d3926d81eeea5480a291275770325526758e3d2661a6177f15d9"
 ROLLBACK_JAR = "74361a73c2106371579873355dda96bb8634b89e9e88d64b8dba7bae0122377f"
 # The original backup separately preserved two later Markdown updates from 66ff07b.
@@ -48,13 +49,7 @@ def contents(data, build):
         need(len(info) == 3 and re.fullmatch(r"Core [0-9a-f]{40}", info[0])
              and re.fullmatch(r"Notes [0-9a-f]{40}", info[1])
              and info[0][5:].startswith(build.rsplit("-", 1)[1]), "core revision mismatch")
-    with zipfile.ZipFile(io.BytesIO(payload[jar])) as core:
-        info = core.read("META-INF/MANIFEST.MF").decode("utf8").splitlines()
-        versions = [row for row in info if row.startswith("Implementation-Version:")]
-        need(versions == ["Implementation-Version: 1.7.10-nut-" + build], "JAR version differs")
-        need("Main-Class: cpw.mods.fml.relauncher.ServerLaunchWrapper" in info
-             and "io/github/crucible/nut/TickWindow.class" in core.namelist()
-             and core.testzip() is None, "invalid server JAR")
+    check_core(payload[jar], build, ROLLBACK_SOURCE if build == ROLLBACK else info[0][5:])
     return payload, jar
 
 
@@ -66,7 +61,7 @@ def check_source(files, standalone=None):
         need(repo.replace(b"\r\n", b"\n") == data.replace(b"\r\n", b"\n"), f"Git differs for {name}")
 
     if "REVISION.txt" not in files:
-        need(git("rev-parse", "nut-1.1.1-lab^{commit}").decode().startswith("07413be"), "rollback tag mismatch")
+        need(git("rev-parse", "nut-1.1.1-lab^{commit}").decode().strip() == ROLLBACK_SOURCE, "rollback tag mismatch")
         for name in BASE:
             compare("722ccc6", "nut/" + name, files[name])
             if standalone is not None:

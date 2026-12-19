@@ -118,6 +118,24 @@ python -B nut/tests/profile_view.py $lab --name diagnosis
 
 使用 JDK 8 启动 Gradle，另需 Gradle 可识别的 JDK 17 编译 buildSrc。分开执行 `gradlew.bat setupCrucible` 和 `gradlew.bat buildPackages`。输出位于 `build/distributions`。修改 patches 后需重新应用补丁并检查生成的 eclipse/cauldron 源码。
 
+### 复建已冻结的 1.2 核心
+
+`build.gradle.kts` 在 `nut/core-1.2` 上生成 1.2 版本号。直接从标签分离检出时，Gradle 看到的分支名为 `HEAD`，可能生成带 1.1.1 字样的名称。复建 `e166db1` 时，在全新的独立克隆里建立同名本地分支，避免改动任何正在使用的工作树。下面的命令从本仓库根执行，目标目录必须尚不存在。使用其他路径时应保持与测试服目录完全分离。
+
+```powershell
+git clone --no-checkout --no-hardlinks --branch main . ../CrucibleNut-rebuild-e166db1
+if ($LASTEXITCODE) { throw 'clone failed' }
+Set-Location ../CrucibleNut-rebuild-e166db1
+git switch -c nut/core-1.2 e166db1709b36e2c0a45822bee68718bd516ab07
+if ($LASTEXITCODE) { throw 'checkout failed' }
+git rev-parse --abbrev-ref HEAD
+git rev-parse 'HEAD^{tree}'
+```
+
+对应树对象为 `23eaa25fcc7163be55204e63bad6d63236bbc66f`。冻结后的分析脚本和交付记录仍在开发分支头。独立克隆不带原有 Gradle 缓存和本机 JDK 设置。重新编译可能产生不同 ZIP 时间戳，验证现有制品应直接比较原摘要及清单。
+
+### 本机 Gradle 环境
+
 本机已在项目的 `.gradle-local` 内配置了 JDK 17。在项目根目录的独立 PowerShell 窗口中执行以下命令，构建结束后关闭窗口即可。正式服启动环境无需修改。
 
 ```powershell

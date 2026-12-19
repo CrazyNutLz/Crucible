@@ -43,8 +43,9 @@ class IntegrityTest(unittest.TestCase):
         self.files["REVISION.txt"] = ("Core " + "abcd123" + "0" * 33 + "\nNotes " + "1" * 40 + "\nLab\n").encode()
         self.files[self.jar] = self.core(self.build)
 
-    def core(self, version):
+    def core(self, version, suffix="0", branch="nut/core-1.2"):
         text = ("Implementation-Version: 1.7.10-nut-" + version
+                + "\nThermos-Git-Hash: abcd123" + suffix * 33 + "\nThermos-Git-Branch: " + branch
                 + "\nMain-Class: cpw.mods.fml.relauncher.ServerLaunchWrapper\n")
         return self.package({"META-INF/MANIFEST.MF": text, "io/github/crucible/nut/TickWindow.class": b"x"})
 
@@ -65,7 +66,8 @@ class IntegrityTest(unittest.TestCase):
                 self.verify({name: data for name, data in self.files.items() if name != key})
         # Deliberately recalculate the internal checksums for each bad package.
         for change in ({"../extra": b"x"}, {"console.txt": b"x"}, {"World/level.dat": b"x"},
-                       {self.jar: self.core("1.2.0-dev-ff00112")},
+                       {self.jar: self.core("1.2.0-dev-ff00112")}, {self.jar: self.core(self.build, "1")},
+                       {self.jar: self.core(self.build, branch="HEAD")},
                        {"REVISION.txt": self.files["REVISION.txt"].replace(b"abcd123", b"0001122")}):
             with self.assertRaises(ValueError):
                 self.verify({**self.files, **change})
