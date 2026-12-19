@@ -135,7 +135,9 @@ def snapshot(folder, sample, args):
                 data = file.read_bytes()
                 stamp = file.stat().st_mtime_ns
                 root = metadata(unpack_bytes(data), items)
-                current = root[b"Data"][b"Time"]
+                # This CraftWorld.getFullTime() calls World.getWorldTime().
+                # PersonalSpace offsets daylight separately from total ticks.
+                current = root[b"Data"][b"DayTime"]
                 if current == int(ticks):
                     (saved / (name + ".dat")).write_bytes(data)
                     last_write = max(last_write, stamp)
