@@ -61,7 +61,8 @@ def verify(text, period, stride, dimensions, machines, rounds):
                     positions.add(item["at"])
     if machines:
         need(found and positions and timed, "GT machine, coordinate or dimension missing")
-    print("verified background profile windows", len(windows), "GT furnace positions ranked", len(positions),
+    print("verified background profile windows", len(windows),
+          ("GT furnace positions ranked " + str(len(positions))) if machines else "",
           "updates", sum(int(w[0]["updates"]) for w in windows),
           "samples", sum(int(w[0]["samples"]) for w in windows))
 

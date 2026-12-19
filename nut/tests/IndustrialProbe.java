@@ -1,0 +1,379 @@
+package nut.test;
+
+import java.lang.reflect.Method;
+import java.util.Collection;
+import org.bukkit.Bukkit;
+import org.bukkit.Material;
+import org.bukkit.World;
+import org.bukkit.block.Block;
+import org.bukkit.inventory.Inventory;
+import org.bukkit.inventory.InventoryHolder;
+import org.bukkit.inventory.ItemStack;
+
+/**
+ * Disposable GTNH lab only. Assemble real turbines, two tin cables, electric
+ * furnaces, two hoppers, chests and one bricked blast furnace per dimension.
+ * No tick callbacks are invoked by the probe. After the initial steam fill,
+ * all observations are read-only, including on an old-core restart.
+ */
+final class IndustrialProbe {
+    private static Class<?> type(String name) throws Exception {
+        return Class.forName(name, true, Bukkit.getServer().getClass().getClassLoader());
+    }
+
+    private static Object field(Class<?> owner, String name) throws Exception {
+        return owner.getField(name).get(null);
+    }
+
+    private static Object read(Object object, String name) throws Exception {
+        return object.getClass().getField(name).get(object);
+    }
+
+    private static Object get(Object object, String name) throws Exception {
+        return object.getClass().getMethod(name).invoke(object);
+    }
+
+    private static void require(boolean ok, String message) {
+        if (!ok) throw new IllegalStateException(message);
+    }
+
+    private final Class<?> side = type("net.minecraftforge.common.util.ForgeDirection");
+    private final Class<?> api = type("gregtech.api.GregTechAPI");
+    private final Class<?> list = type("gregtech.api.enums.ItemList");
+    private final Class<?> nbt = type("net.minecraft.nbt.NBTTagCompound");
+    private final Class<?> item = type("net.minecraft.item.Item");
+    private final Class<?> stack = type("net.minecraft.item.ItemStack");
+    private final Class<?> block = type("net.minecraft.block.Block");
+    private final Class<?> world = type("net.minecraft.world.World");
+    private final Class<?> fluid = type("net.minecraftforge.fluids.FluidStack");
+    private final Method lookup = world.getMethod("func_147438_o", int.class, int.class, int.class);
+    private final Method place = world.getMethod("func_147465_d", int.class, int.class, int.class, block, int.class, int.class);
+    private final Method set = type("net.minecraft.inventory.IInventory").getMethod("func_70299_a", int.class, stack);
+    private final Method slot = type("net.minecraft.inventory.IInventory").getMethod("func_70301_a", int.class);
+    private final Method steam = type("gregtech.api.util.GTModHandler").getMethod("getSteam", long.class);
+    private final Object east = field(side, "EAST"), west = field(side, "WEST"), south = field(side, "SOUTH");
+    private final Object machine = get(field(list, "Machine_LV_E_Furnace"), "getBlock");
+
+    private final class Machine {
+        final short id;
+        final int metadata;
+        final Object prototype;
+
+        Machine(Object stack) throws Exception {
+            id = ((Integer) get(stack, "func_77960_j")).shortValue();
+            prototype = ((Object[]) field(api, "METATILEENTITIES"))[id];
+            metadata = (Byte) get(prototype, "getTileEntityBaseType");
+        }
+
+        Object at(Object handle, int x, int y, int z, boolean build, Object facing) throws Exception {
+            if (build) put(handle, x, y, z, machine, metadata);
+            Object tile = lookup.invoke(handle, x, y, z);
+            require(tile != null, "missing tile " + id + " at " + x + "," + y + "," + z);
+            if (build) {
+                tile.getClass().getMethod("setInitialValuesAsNBT", nbt, short.class).invoke(tile, null, id);
+                if (facing != null) {
+                    tile.getClass().getMethod("setFrontFacing", side).invoke(tile, facing);
+                    get(tile, "enableWorking");
+                }
+            }
+            require((Integer) get(tile, "getMetaTileID") == id, "wrong machine " + id);
+            return tile;
+        }
+    }
+
+    private final Machine turbine, furnace, tin, blast;
+    private final int input, output, lines;
+    private final long[] clocks, timers;
+    private final int duration;
+    private final Object[] ingredients, results;
+    private final long loss;
+    private final int fuelPerUse, euPerUse;
+    private final String recipe;
+    private static final int STEAM = 21000, BATCH = 4;
+    private boolean started;
+
+    private Object entryStack(String name) throws Exception {
+        return list.getMethod("get", long.class, Object[].class).invoke(field(list, name), 1L, new Object[0]);
+    }
+
+    private int itemId(Object v) throws Exception {
+        return (Integer) item.getMethod("func_150891_b", item).invoke(null, get(v, "func_77973_b"));
+    }
+
+    private String fingerprint(Object[] items) throws Exception {
+        StringBuilder text = new StringBuilder();
+        for (Object v : items) {
+            if (text.length() != 0) text.append('+');
+            if (v == null) {
+                text.append('_');
+                continue;
+            }
+            if ((Integer) read(v, "field_77994_a") < 1
+                    || (Integer) get(v, "func_77960_j") == 32767 || (Boolean) get(v, "func_77942_o")) return null;
+            text.append(itemId(v)).append('.').append(get(v, "func_77960_j"))
+                    .append('x').append(read(v, "field_77994_a"));
+        }
+        return text.toString();
+    }
+
+    IndustrialProbe(int dimensions, int lines) throws Exception {
+        require(Bukkit.isPrimaryThread(), "async industry setup");
+        this.lines = lines;
+        clocks = new long[dimensions];
+        timers = new long[dimensions * (lines * 4 + 1)];
+        furnace = new Machine(entryStack("Machine_LV_E_Furnace"));
+        input = (Integer) get(furnace.prototype, "getInputSlot");
+        output = (Integer) get(furnace.prototype, "getOutputSlot");
+        turbine = new Machine(entryStack("Generator_Steam_Turbine_LV"));
+        blast = new Machine(entryStack("Machine_Bricked_BlastFurnace"));
+        Class<?> prefixes = type("gregtech.api.enums.OrePrefixes");
+        Object material = field(type("gregtech.api.enums.Materials"), "Tin");
+        tin = new Machine(type("gregtech.api.util.GTOreDictUnificator").getMethod("get", prefixes, Object.class, long.class)
+                .invoke(null, field(prefixes, "cableGt01"), material, 1L));
+        loss = 2L * (Long) read(tin.prototype, "mCableLossPerMeter");
+        Object fuel = steam.invoke(null, (long) STEAM);
+        Class<?> model = turbine.prototype.getClass();
+        fuelPerUse = (Integer) model.getMethod("consumedFluidPerOperation", fluid).invoke(turbine.prototype, fuel);
+        euPerUse = (Integer) model.getMethod("getFuelValue", fluid).invoke(turbine.prototype, fuel);
+        require(loss > 0 && loss < 32 && fuelPerUse > 0 && euPerUse > 0, "unexpected LV setup");
+
+        // Select the same ordinary two-input ingot recipe in every JVM.
+        // Clone its inputs only. Never change the recipe or its time or outputs.
+        Object chosen = null;
+        String best = null;
+        int registered = 0;
+        String example = null;
+        for (Object candidate : (Collection<?>) get(get(blast.prototype, "getRecipeMap"), "getAllRecipes")) {
+            registered++;
+            int ticks = (Integer) read(candidate, "mDuration");
+            Object[] in = (Object[]) read(candidate, "mInputs"), out = (Object[]) read(candidate, "mOutputs");
+            // The recipe emitter leaves a hole for a second ore. Preserve
+            // that slot between the iron and the additive, also on output.
+            if (in.length == 0 || in[0] == null || itemId(in[0]) != 265) continue;
+            if (example == null) example = ticks + " " + fingerprint(in) + ">" + fingerprint(out);
+            if (ticks != 7200 || (in.length != 2 && in.length != 3) || in.length == 3 && in[1] != null
+                    || in[in.length - 1] == null || out.length < 1 || out.length > 3 || out[0] == null
+                    || itemId(in[in.length - 1]) != 263) continue;
+            String a = fingerprint(in), b = fingerprint(out);
+            if (a == null || b == null) continue;
+            String key = a + ">" + b + "-" + ticks;
+            if (best == null || key.compareTo(best) < 0) {
+                chosen = candidate;
+                best = key;
+            }
+        }
+        require(chosen != null, "no suitable iron ingot blast recipe in " + registered + " entries, first iron " + example);
+        ingredients = (Object[]) read(chosen, "mInputs");
+        results = (Object[]) read(chosen, "mOutputs");
+        duration = (Integer) read(chosen, "mDuration");
+        recipe = best;
+    }
+
+    private void put(Object handle, int x, int y, int z, Object what, int metadata) throws Exception {
+        require((Boolean) world.getMethod("func_147437_c", int.class, int.class, int.class).invoke(handle, x, y, z),
+                "occupied test block " + x + "," + y + "," + z);
+        require((Boolean) place.invoke(handle, x, y, z, what, metadata, 3), "placement failed " + x + "," + y + "," + z);
+    }
+
+    private Inventory inventory(World w, int x, int y, int z, Material type, boolean build) {
+        Block b = w.getBlockAt(x, y, z);
+        if (build) {
+            require(b.getType() == Material.AIR, "occupied inventory position");
+            b.setType(type);
+        }
+        require(b.getType() == type, "lost " + type);
+        return ((InventoryHolder) b.getState()).getInventory();
+    }
+
+    private int items(Inventory inventory, Material expected) {
+        int count = 0;
+        for (ItemStack v : inventory.getContents()) {
+            if (v == null || v.getType() == Material.AIR) continue;
+            require(v.getType() == expected && v.getDurability() == 0, "wrong transport item " + v);
+            count += v.getAmount();
+        }
+        return count;
+    }
+
+    private int count(Object tile, int index, int id) throws Exception {
+        Object v = slot.invoke(tile, index);
+        if (v == null) return 0;
+        require(itemId(v) == id && (Integer) get(v, "func_77960_j") == 0, "wrong furnace item in " + index);
+        return (Integer) read(v, "field_77994_a");
+    }
+
+    private static int x(int i) { return 1 + 5 * (i % 3); }
+    private static int y(int i) { return 105 + 6 * (i / 15); }
+    private static int z(int i) { return 1 + 3 * ((i / 3) % 5); }
+
+    void fill() throws Exception {
+        require(Bukkit.isPrimaryThread(), "async fuel");
+        for (int d = 0; d < clocks.length; d++) {
+            Object handle = get(Bukkit.getWorld("PERSONAL_DIM_" + (1100 + d)), "getHandle");
+            for (int j = 0; j < lines; j++) {
+                Object t = turbine.at(handle, x(j), y(j), z(j), false, east);
+                Object fuel = steam.invoke(null, (long) STEAM);
+                int filled = (Integer) t.getClass().getMethod("fill", side, fluid, boolean.class).invoke(t, west, fuel, true);
+                require(filled == STEAM, "steam accepted " + filled);
+            }
+        }
+    }
+
+    private void timer(Object tile, int index, long elapsed) throws Exception {
+        long now = (Long) get(tile, "getTimer");
+        if (started) require(now - timers[index] == elapsed, "timer " + index + " changed by "
+                + (now - timers[index]) + ", world " + elapsed);
+        timers[index] = now;
+    }
+
+    private boolean anchor(Object handle, boolean build) throws Exception {
+        if (build) {
+            Object anchor = field(type("mods.railcraft.common.blocks.machine.alpha.EnumMachineAlpha"), "ADMIN_ANCHOR");
+            require((Boolean) get(anchor, "isEnabled"), "Railcraft anchor unavailable");
+            put(handle, 4, 95, 4, get(anchor, "getBlock"), (Integer) get(get(anchor, "getItem"), "func_77960_j"));
+        }
+        Object anchor = lookup.invoke(handle, 4, 95, 4);
+        require(anchor != null && anchor.getClass().getName().equals("mods.railcraft.common.blocks.machine.alpha.TileAnchorAdmin"),
+                "missing test anchor " + anchor);
+        return (Boolean) get(anchor, "hasActiveTicket");
+    }
+
+    private Object blastAt(Object handle, boolean build) throws Exception {
+        if (build) {
+            Object casing = field(api, "sBlockCasings4");
+            for (int x = 7; x <= 9; x++) for (int y = 200; y <= 203; y++) for (int z = 6; z <= 8; z++) {
+                if (x == 8 && ((z == 7 && y > 200) || (y == 201 && z == 8))) continue;
+                put(handle, x, y, z, casing, 15);
+            }
+        }
+        Object controller = blast.at(handle, 8, 201, 8, build, south);
+        if (build) for (int i = 0; i < ingredients.length; i++) {
+            if (ingredients[i] != null) set.invoke(controller, i, get(ingredients[i], "func_77946_l"));
+        }
+        return controller;
+    }
+
+    private boolean completed(Object controller) throws Exception {
+        for (int i = 0; i < 3; i++) {
+            if (slot.invoke(controller, i) != null) return false;
+            Object got = slot.invoke(controller, i + 3);
+            if (i >= results.length || results[i] == null) {
+                if (got != null) return false;
+            } else if (got == null || !fingerprint(new Object[]{results[i]}).equals(fingerprint(new Object[]{got}))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private boolean connected(Object pipe, boolean build) throws Exception {
+        Object cable = get(pipe, "getMetaTileEntity");
+        if (build) {
+            Method connect = cable.getClass().getMethod("connect", side);
+            connect.invoke(cable, east);
+            connect.invoke(cable, west);
+        }
+        Method check = cable.getClass().getMethod("isConnectedAtSide", side);
+        return (Boolean) check.invoke(cable, east) && (Boolean) check.invoke(cable, west);
+    }
+
+    String check(boolean build, int round, boolean finish) throws Exception {
+        require(Bukkit.isPrimaryThread(), "async industry observation");
+        int anchors = 0, formed = 0, finished = 0, maxStep = 0, fed = 0, sent = 0, waiting = 0, made = 0, connected = 0;
+        long generated = 0, left = 0, stored = 0, transported = 0, burned = 0, overhead = 0;
+        for (int d = 0; d < clocks.length; d++) {
+            World w = Bukkit.getWorld("PERSONAL_DIM_" + (1100 + d));
+            Object handle = get(w, "getHandle");
+            long elapsed = w.getFullTime() - clocks[d];
+            if (started) require(elapsed > 0, "stationary world " + d);
+            clocks[d] = w.getFullTime();
+            int index = d * (4 * lines + 1);
+            if (anchor(handle, build)) anchors++;
+            Object controller = blastAt(handle, build);
+            timer(controller, index++, elapsed);
+            Object multi = get(controller, "getMetaTileEntity");
+            boolean structure = (Boolean) read(multi, "mMachine");
+            boolean steel = completed(controller);
+            int step = (Integer) read(multi, "mProgresstime");
+            int maximum = (Integer) read(multi, "mMaxProgresstime");
+            require(maximum == 0 || maximum == duration, "wrong primitive blast duration " + maximum + " for " + recipe);
+            if (structure) formed++;
+            if (steel) finished++;
+            maxStep = Math.max(maxStep, step);
+            boolean partial = Boolean.getBoolean("nut.lab.partialBlast");
+            if (finish) require(structure && (partial ? !steel && maximum == duration && step > 0 && step < duration
+                    : steel && maximum == 0 && step == 0), "blast outcome in " + d
+                    + " formed=" + structure + " output=" + steel + " step=" + step + "/" + maximum + " " + recipe);
+
+            for (int j = 0; j < lines; j++) {
+                int x = x(j), y = y(j), z = z(j);
+                Object gen = turbine.at(handle, x, y, z, build, east);
+                Object smelter = furnace.at(handle, x + 3, y, z, build, south);
+                if (build) {
+                    Object mte = get(smelter, "getMetaTileEntity");
+                    mte.getClass().getMethod("setMainFacing", side).invoke(mte, field(side, "NORTH"));
+                }
+                Object first = tin.at(handle, x + 1, y, z, build, null);
+                Object second = tin.at(handle, x + 2, y, z, build, null);
+                boolean firstOK = connected(first, build), secondOK = connected(second, build);
+                if (firstOK && secondOK) connected++;
+                timer(gen, index++, elapsed);
+                timer(first, index++, elapsed);
+                timer(second, index++, elapsed);
+                timer(smelter, index++, elapsed);
+
+                Inventory box = inventory(w, x + 3, y - 2, z, Material.CHEST, build);
+                Inventory out = inventory(w, x + 3, y - 1, z, Material.HOPPER, build);
+                Inventory in = inventory(w, x + 3, y + 1, z, Material.HOPPER, build);
+                if (build) in.setItem(0, new ItemStack(Material.COBBLESTONE, BATCH));
+                int inputs = items(in, Material.COBBLESTONE) + count(smelter, input, 4);
+                int pending = items(out, Material.STONE) + count(smelter, output, 1);
+                int delivered = items(box, Material.STONE);
+                int max = (Integer) get(smelter, "getMaxProgress");
+                int progress = (Integer) get(smelter, "getProgress");
+                require((max == 0 || max == 128) && inputs + pending + delivered + (max > 0 ? 1 : 0) == BATCH,
+                        "material balance " + inputs + "/" + pending + "/" + delivered + " progress " + progress + "/" + max);
+                fed += inputs;
+                waiting += pending;
+                made += delivered;
+                if (max > 0) sent++;
+                Object generator = get(gen, "getMetaTileEntity");
+                Object tank = read(generator, "mFluid");
+                int steamLeft = tank == null ? 0 : (Integer) read(tank, "amount");
+                long g = (Long) get(generator, "getEUVar"), e = (Long) get(get(smelter, "getMetaTileEntity"), "getEUVar");
+                long production = build ? 0 : (STEAM - steamLeft) / fuelPerUse * euPerUse;
+                // GT BaseMetaTileEntity debits voltage + 2^(tier-1) per emitted packet.
+                // For LV the generator spends 33 EU, emits 32, and two tin cables
+                // deliver 30. Use raw EU, since getStoredEU clamps a final full packet.
+                long voltage = (Long) get(gen, "getOutputVoltage");
+                require(voltage == 32, "unexpected LV voltage " + voltage);
+                long amps = (production - g) / (voltage + 1);
+                long used = (pending + delivered) * 512L + 4L * progress;
+                if (build) require(steamLeft == 0 && g == 0 && e == 0, "unexpected energy at setup");
+                if (!build) {
+                    require(steamLeft >= 0 && steamLeft < STEAM && (STEAM - steamLeft) % fuelPerUse == 0
+                            && amps > 0 && production == g + (voltage + 1) * amps && amps * (voltage - loss) == used + e,
+                            "line energy " + j + " generated=" + production + " kept=" + g + " amps=" + amps
+                            + " loss=" + loss + " spent=" + used + " stored=" + e + " tank=" + steamLeft);
+                }
+                if (finish) require(delivered == BATCH && firstOK && secondOK && amps == 137 && steamLeft == 3283
+                        && g == 3072 && e == 2062, "line " + j + " delivered=" + delivered
+                        + " connected=" + firstOK + "/" + secondOK + " tank=" + steamLeft + " EU=" + g + "/" + e);
+                overhead += amps;
+                generated += production;
+                left += steamLeft;
+                stored += g + e;
+                transported += amps * loss;
+                burned += used;
+            }
+        }
+        started = true;
+        return "industrial round=" + round + " lines=" + (lines * clocks.length) + " furnaces=" + furnace.id
+                + " turbine=" + turbine.id + " tin=" + tin.id + " blast=" + blast.id + " recipe=" + recipe
+                + " anchors=" + anchors + " formed=" + formed + " completed=" + finished + " blastStep=" + maxStep
+                + " connected=" + connected + " inputs=" + fed + " running=" + sent + " waiting=" + waiting
+                + " delivered=" + made + " steam=" + left + " generated=" + generated
+                + " stored=" + stored + " emitterLoss=" + overhead + " cableLoss=" + transported
+                + " used=" + burned + " timer=" + timers[0];
+    }
+}

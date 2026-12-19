@@ -16,6 +16,7 @@ from lab import ROOT, SEED, FILES
 from level_check import compare, metadata, parse_items, unpack, unpack_bytes
 import region_check
 import report_profile
+import industrial_check
 
 PACK_HASH = "0ab3de26e4d0de80a2df286916570d9af31c3394cb1f44aee8b9aa1f2ead9831"
 BUILD = ROOT / "build"
@@ -53,6 +54,8 @@ def setup(args):
     print(folder, flush=True)
     (folder / ".isolated").write_text(str(args.dimensions))
     (folder / ".machines").write_text(str(args.machines))
+    if args.industrial_lines:
+        (folder / ".industrial").write_text(str(args.industrial_lines))
     (folder / ".products").write_text(str(args.products))
     if args.in_flight:
         (folder / ".inflight").touch()
@@ -72,13 +75,17 @@ def setup(args):
         src = SEED / name
         require(src.resolve() == src, src)
         shutil.copyfile(src, folder / name)
-    if args.machines:
-        # Empty test worlds have no player tickets. Activate only GT machines.
+    if args.machines or args.industrial_lines:
+        # Empty synthetic worlds have no player tickets. Activate only fixture classes.
         config = folder / "tileentities.yml"
         data = config.read_text("utf8")
-        key = "gregtech-api-metatileentity-BaseMetaTileEntity"
-        require(key not in data and data.count("  default:\n") == 1, "unexpected test tile config")
-        data = data.replace("  default:\n", f"  default:\n    {key}:\n      tick-no-players: true\n      tick-interval: 1\n")
+        keys = ["gregtech-api-metatileentity-BaseMetaTileEntity"]
+        if args.industrial_lines:
+            keys += ["gregtech-api-metatileentity-BaseMetaPipeEntity", "net-minecraft-tileentity-TileEntityHopper",
+                     "mods-railcraft-common-blocks-machine-alpha-TileAnchorAdmin"]
+        for key in keys:
+            require(key not in data and data.count("  default:\n") == 1, "unexpected test tile config")
+            data = data.replace("  default:\n", f"  default:\n    {key}:\n      tick-no-players: true\n      tick-interval: 1\n")
         config.write_text(data, encoding="utf8")
     for name in ("bStats", "PluginMetrics"):
         sub = folder / "plugins" / name
@@ -97,6 +104,9 @@ def setup(args):
         previous = args.base.resolve(strict=True)
         require(previous.parent == BUILD and previous.name.startswith("nut-pack-")
                 and (previous / ".passed").read_text() == str(args.dimensions), "Not a completed test run")
+        industrial = previous / ".industrial"
+        require((int(industrial.read_text()) if industrial.is_file() else 0) == (0 if args.seed_industry else args.industrial_lines),
+                "different industrial workload")
         expected = previous / ".machines"
         previous_count = int(expected.read_text()) if expected.is_file() else 0
         require(previous_count == (0 if args.sustain else args.machines), "different GT workload")
@@ -119,7 +129,8 @@ def setup(args):
     shutil.copyfile(args.jar, folder / args.jar.name)
     subprocess.run(["javac", "-proc:none", "--release", "8", "-Xlint:-options", "-cp", args.jar,
                     "-d", folder, ROOT / "nut/tests/InventoryProbe.java", ROOT / "nut/tests/MachineProbe.java",
-                    ROOT / "nut/tests/UnloadProbe.java", ROOT / "nut/tests/CycleProbe.java"], check=True)
+                    ROOT / "nut/tests/UnloadProbe.java", ROOT / "nut/tests/CycleProbe.java",
+                    ROOT / "nut/tests/IndustrialProbe.java"], check=True)
     with zipfile.ZipFile(folder / "plugins/InventoryProbe.jar", "w") as archive:
         archive.writestr("plugin.yml", "name: InventoryProbe\nversion: '1'\nmain: nut.test.InventoryProbe\n"
                          + ("commands:\n  nutnext:\n    description: Run isolated second batch\n" if args.in_flight else "")
@@ -272,6 +283,10 @@ def launch(folder, args):
              "-Dnut.notifyIO=" + str(not args.poll_io).lower(),
              "-Dnut.lab.compact=" + str(args.compact).lower(),
              "-Dnut.packItemData=" + str(args.pack_items).lower()]
+    if args.industrial_lines:
+        flags.append("-Dnut.lab.industrialLines=" + str(args.industrial_lines))
+        flags.append("-Dnut.lab.partialBlast=" + str(args.partial_blast).lower())
+        flags.append("-Dnut.lab.buildIndustry=" + str(args.build_industry).lower())
     if args.profile_stride:
         flags.extend(["-Dnut.profileTicks=" + str(args.period), "-Dnut.profileStride=" + str(args.profile_stride),
                       "-Dnut.profileGT=true"])
@@ -615,6 +630,8 @@ def launch(folder, args):
     else:
         compare(reference, files + autosaves)
     region_check.verify(folder)
+    if args.industrial_lines:
+        industrial_check.verify(result, folder, args)
     print("events", probes, "level.dat", len(files), "MOD hashes unchanged")
     for k in ("worldPassMs", "chunksMs", "levelMs", "fmlMs", "chunkProviderMs", "otherWorldMs", "configMs"):
         if k in rows[0]:
@@ -654,6 +671,8 @@ if __name__ == "__main__":
     parser.add_argument("--stock-tables", action="store_true")
     parser.add_argument("--poll-io", action="store_true")
     parser.add_argument("--pack-items", action="store_true")
+    parser.add_argument("--seed-industry", action="store_true", help="build new lines on a passed marker-only base")
+    parser.add_argument("--industrial-lines", type=int, default=0, help="real steam, cable, hopper and blast lines per world")
     parser.add_argument("--profile-stride", type=int, default=0, help="sample one tile per power-of-two group")
     parser.add_argument("--pack-lists", action="store_true", help="check packed mod and fluid list wire bytes")
     parser.add_argument("--pack-unload-lists", action="store_true", help="reuse matched group lists during empty-world saves")
@@ -708,6 +727,15 @@ if __name__ == "__main__":
     require(0 <= args.dimensions <= 256 and args.rounds >= 3 and args.period >= 60, "invalid scenario")
     require(args.dimensions <= 32 or args.compact, "use --compact above 32 synthetic dimensions")
     require(0 <= args.machines <= 2048 and args.machines * args.dimensions <= 8192, "invalid GT load")
+    require(not args.seed_industry or args.industrial_lines and args.base, "seed industry needs a marker-only base")
+    args.build_industry = bool(args.industrial_lines and (args.seed_industry or not args.base))
+    args.partial_blast = args.build_industry and args.period * args.rounds <= 1100
+    if args.industrial_lines:
+        require(args.compact and 1 <= args.dimensions <= 32 and 1 <= args.industrial_lines <= 120
+                and args.industrial_lines * args.dimensions <= 1024 and (1000 <= args.period * args.rounds <= 1100
+                or 7400 <= args.period * args.rounds <= 18000)
+                and not (args.sustain or args.in_flight or args.cycle_worlds or args.machines)
+                and args.unload_scenario in ("auto", "overlap"), "invalid industrial lab conditions")
     args.resume = bool(args.base and (args.base / ".inflight").is_file())
     args.refilled = bool(args.sustain or (args.base and (args.base / ".refilled").is_file()))
     args.products = 2 if args.resume else 1

@@ -28,7 +28,8 @@ def read(folder, skip=1):
         raise ValueError("Use one tick report per autosave with at least 100 ticks per window")
     identity = (
         hashlib.sha256((folder / "World/uid.dat").read_bytes()).digest(),
-        field(".passed"), field(".machines", "0"), field(".products", "1"),
+        field(".passed"), field(".machines", "0"), field(".products", "1"), field(".industrial", "0"),
+        re.findall(r"NutProbe industrial round=.*? used=\d+", sample),
         [t["ticks"] for t in ticks], [r["worlds"] for r in saves],
         re.findall(r"NutProbe GT machines=(\d+) id=(\d+) inputs=(\d+) running=(\d+) outputs=(\d+) EU=(\d+)", sample)
     )

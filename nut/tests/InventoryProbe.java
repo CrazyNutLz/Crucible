@@ -39,6 +39,8 @@ public final class InventoryProbe extends JavaPlugin implements Listener, Runnab
     private final int expectedRounds = Integer.getInteger("nut.lab.rounds", 0);
     private final boolean unique = Boolean.getBoolean("nut.lab.unique");
     private MachineProbe gt;
+    private final int industrialLines = Integer.getInteger("nut.lab.industrialLines", 0);
+    private IndustrialProbe industry;
     private UnloadProbe unloadProbe;
     private CycleProbe cycle;
     private boolean second;
@@ -332,6 +334,24 @@ public final class InventoryProbe extends JavaPlugin implements Listener, Runnab
         try {
             boolean seed = !ready && Boolean.getBoolean("nut.lab.seed");
             check(seed);
+            if (industrialLines > 0 && (!ready || names.contains(Bukkit.getWorlds().get(0).getName()))) {
+                if (industry == null) industry = new IndustrialProbe(worlds, industrialLines);
+                int round = ready ? rounds + 1 : 0;
+                boolean build = !ready && Boolean.getBoolean("nut.lab.buildIndustry");
+                getLogger().info("NutProbe " + industry.check(build, round, round == expectedRounds));
+                if (build) {
+                    // GT rejects external fluid fills for the first five ticks.
+                    Bukkit.getScheduler().runTaskLater(this, () -> {
+                        try {
+                            industry.fill();
+                            getLogger().info("NutProbe steam supplied");
+                        } catch (Exception e) {
+                            getLogger().severe("NutProbe FAILED initial steam " + e);
+                            e.printStackTrace();
+                        }
+                    }, 12L);
+                }
+            }
             if (machines > 0 && (!ready || names.contains(Bukkit.getWorlds().get(0).getName()))) {
                 if (gt == null) gt = new MachineProbe(machines, worlds);
                 boolean sustain = Boolean.getBoolean("nut.lab.sustain");
