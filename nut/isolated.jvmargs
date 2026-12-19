@@ -5,5 +5,7 @@
 -Dnut.sparseChunks=true
 -Dnut.rangeChecks=true
 -Dnut.notifyIO=true
+-Dnut.unloadDelayTicks=900
+-Dnut.unloadTimings=true
 -Dnut.saveTimings=true
 -Dnut.tickReport=600
