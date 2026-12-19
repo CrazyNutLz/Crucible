@@ -29,12 +29,14 @@ public final class FileQueueTest {
         };
         IO.queueIO(task);
         await(observedEmpty);
+        if (!IO.nutHasPendingWrites()) throw new AssertionError("active task not counted");
         // The writer is still in the call that decided it had no further work.
         // queueIO must not wait for the callback, retire the task, or lose this notification.
         IO.queueIO(task);
         release.countDown();
         IO.waitForFinish();
         if (calls.get() != 2) throw new AssertionError("resubmission lost");
+        if (IO.nutHasPendingWrites()) throw new AssertionError("idle queue reported busy");
     }
 
     static void stress() throws Exception {
@@ -76,6 +78,12 @@ public final class FileQueueTest {
         });
         IO.queueIO(() -> { throw fault; });
         await(failed);
+        try {
+            IO.nutHasPendingWrites();
+            throw new AssertionError("writer failure was masked by the busy check");
+        } catch (IllegalStateException expected) {
+            if (expected.getCause() != fault) throw expected;
+        }
         try {
             IO.queueIO(() -> false);
             throw new AssertionError("accepted data after the writer failed");

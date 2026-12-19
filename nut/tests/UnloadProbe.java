@@ -3,6 +3,7 @@ package nut.test;
 import java.lang.reflect.Proxy;
 import java.util.concurrent.TimeUnit;
 import org.bukkit.Bukkit;
+import org.bukkit.Chunk;
 import org.bukkit.World;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -26,11 +27,38 @@ final class UnloadProbe implements Listener, Runnable {
     private long last;
     private long longest;
     private boolean saved;
+    private boolean armed;
+    private boolean reloaded;
+    private boolean released;
+    private boolean vetoed;
+    private int x, z;
+    private final String scenario = System.getProperty("nut.lab.unloadScenario", "auto");
 
     UnloadProbe(JavaPlugin plugin, int delay) {
         this.plugin = plugin;
         this.delay = delay;
         Bukkit.getPluginManager().registerEvents(this, plugin);
+    }
+
+    // Bukkit can first schedule End garbage collection at different ticks on
+    // different boots. Hold the final chunk until the first bulk save, then
+    // use exactly the same unload queue as ordinary chunk collection.
+    void arm() {
+        World world = Bukkit.getWorld("DIM1");
+        Chunk[] loaded = world.getLoadedChunks();
+        if (loaded.length == 0) throw new IllegalStateException("missing End chunk");
+        armed = true;
+        for (Chunk chunk : loaded) {
+            if (!world.unloadChunkRequest(chunk.getX(), chunk.getZ()))
+                throw new IllegalStateException("End chunk still in use");
+        }
+        plugin.getLogger().info("NutProbe armedEnd chunks=" + loaded.length + " scenario=" + scenario);
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void retain(ChunkUnloadEvent event) {
+        if ((!armed || reloaded && !released) && event.getWorld().getName().equals("DIM1")
+                && event.getWorld().getLoadedChunks().length == 1) event.setCancelled(true);
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
@@ -39,6 +67,8 @@ final class UnloadProbe implements Listener, Runnable {
         if (started != 0 || !world.getName().equals("DIM1") || world.getLoadedChunks().length != 1) return;
         try {
             if (!Bukkit.isPrimaryThread() || delay < 1 || delay > 45000) throw new IllegalStateException();
+            x = event.getChunk().getX();
+            z = event.getChunk().getZ();
             ClassLoader loader = Bukkit.getServer().getClass().getClassLoader();
             Class<?> type = Class.forName("net.minecraft.world.storage.IThreadedFileIO", true, loader);
             Class<?> queue = Class.forName("net.minecraft.world.storage.ThreadedFileIOBase", true, loader);
@@ -71,6 +101,14 @@ final class UnloadProbe implements Listener, Runnable {
         }
     }
 
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void veto(WorldUnloadEvent event) {
+        if (!scenario.equals("veto") || vetoed || !event.getWorld().getName().equals("DIM1")) return;
+        vetoed = true;
+        event.setCancelled(true);
+        plugin.getLogger().info("NutProbe vetoedEnd");
+    }
+
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void unload(WorldUnloadEvent event) {
         if (event.getWorld().getName().equals("DIM1")) {
@@ -91,6 +129,23 @@ final class UnloadProbe implements Listener, Runnable {
         longest = Math.max(longest, now - last);
         last = now;
         if (finished == 0) ticks++;
+        if (scenario.equals("reactivate") && ticks >= 2 && !reloaded || vetoed && !reloaded) {
+            World world = Bukkit.getWorld("DIM1");
+            if (world == null || !world.loadChunk(x, z, false)) {
+                plugin.getLogger().severe("NutProbe FAILED End reactivation");
+                return;
+            }
+            reloaded = true;
+            plugin.getLogger().info("NutProbe reloadedEnd busy=" + (finished == 0));
+        } else if (reloaded && !released && finished != 0) {
+            World world = Bukkit.getWorld("DIM1");
+            if (world == null || !world.isChunkLoaded(x, z) || !world.unloadChunkRequest(x, z)) {
+                plugin.getLogger().severe("NutProbe FAILED premature End removal");
+                return;
+            }
+            released = true;
+            plugin.getLogger().info("NutProbe releasedEnd");
+        }
         if (!saved) return;
         if (Bukkit.getWorld("DIM1") != null) plugin.getLogger().severe("NutProbe FAILED End still present");
         plugin.getLogger().info("NutProbe stallResult ticks=" + ticks + " maxGapMs=" + longest / 1e6

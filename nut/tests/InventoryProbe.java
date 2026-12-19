@@ -13,6 +13,7 @@ import org.bukkit.block.Chest;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
 import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.world.WorldSaveEvent;
 import org.bukkit.event.world.WorldUnloadEvent;
@@ -103,7 +104,7 @@ public final class InventoryProbe extends JavaPlugin implements Listener, Runnab
                 && event.getWorld().getName().startsWith("PERSONAL_DIM_")) event.setCancelled(true);
     }
 
-    @EventHandler(ignoreCancelled = true) public void unload(WorldUnloadEvent event) {
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true) public void unload(WorldUnloadEvent event) {
         unloadStart = System.nanoTime();
         unloading.add(event.getWorld());
     }
@@ -237,6 +238,7 @@ public final class InventoryProbe extends JavaPlugin implements Listener, Runnab
                         flushProbe(true);
                     }
                     getLogger().info("NutProbe round=" + (++rounds) + " events=" + count + " unique=" + names.size());
+                    if (rounds == 1 && unloadProbe != null) unloadProbe.arm();
                     if (rounds < expectedRounds && (rounds == 1 && Boolean.getBoolean("nut.lab.flush")
                             || Boolean.getBoolean("nut.lab.alternate"))) flushProbe(false);
                 } else {

@@ -166,6 +166,7 @@ def launch(folder, args):
              "-Dnut.lab.products=" + str(args.products),
              "-Dnut.lab.stallMs=" + str(args.stall_ms), "-Dnut.unloadDelayTicks=" + str(args.unload_delay_ticks),
              "-Dnut.unloadTimings=true",
+             "-Dnut.lab.unloadScenario=" + args.unload_scenario,
              "-Dnut.lab.priority=" + str(args.probe_priority).lower(),
              "-Dnut.lab.flush=" + str(args.flush_probe).lower(),
              "-Dnut.lab.alternate=" + str(args.alternate_priority).lower(),
@@ -244,15 +245,29 @@ def launch(folder, args):
     if args.stall_ms:
         elapsed, = re.findall(r"NutProbe stallFinishedMs=([\d.]+)", sample)
         wait, = re.findall(r"NutProbe unloadSave=DIM1 waitMs=([\d.]+)", sample)
-        ticks, gap, wall = re.findall(r"NutProbe stallResult ticks=(\d+) maxGapMs=([\d.]+) wallMs=([\d.]+)", sample)[0]
+        (ticks, gap, wall), = re.findall(r"NutProbe stallResult ticks=(\d+) maxGapMs=([\d.]+) wallMs=([\d.]+)", sample)
         require(float(elapsed) >= args.stall_ms - 5 and sample.count("NutProbe stallResult") == 1, "incomplete delay")
         require("Unloading dimension 1\n" in sample and sample.count("NutProbe endUnload ") == 1, "missing End unload")
+        require(sample.index("NutProbe round=1 ") < sample.index("NutProbe armedEnd ")
+                < sample.index("NutProbe stallQueuedMs=") < sample.index("NutProbe round=2 "), "unmatched trigger")
+        dim = "[NutUnload] dim=1 action="
         print("End stall ms", elapsed, "ticks during wait", ticks, "longest gap ms", gap, "unload ms", wait, "wall ms", wall)
         if args.unload_delay_ticks == 0:
             require(int(ticks) == 0 and float(wait) >= args.stall_ms - 100, "did not reproduce blocking unload")
+        elif args.unload_scenario == "limit":
+            require(dim + "limit ticks=" + str(args.unload_delay_ticks) + " " in sample
+                    and "completed=false chunks=0" in sample and float(wait) > 0, "deadline did not block safely")
         else:
             require(int(ticks) > 0 and "completed=true chunks=0" in sample, "unload began with pending writes")
             require(float(gap) < args.stall_ms / 2 and float(wait) < args.stall_ms / 2, "large stall persisted")
+            require(dim + "defer" in sample and dim + "unload" in sample, "missing scheduling events")
+            if args.unload_scenario in ("reactivate", "veto"):
+                require("NutProbe reloadedEnd " in sample and sample.index("NutProbe releasedEnd")
+                        < sample.index("NutProbe endUnload "), "reactivation not exercised")
+                if args.unload_scenario == "reactivate":
+                    require(dim + "cancel" in sample and "NutProbe reloadedEnd busy=true" in sample, "stale request")
+                else:
+                    require(dim + "declined" in sample and sample.count("NutProbe vetoedEnd") == 1, "veto lost")
     if args.flush_probe:
         elapsed = re.findall(r"NutProbe flushMs=([\d.]+) boost=(\w+)", sample)
         require(len(elapsed) == (args.rounds - 1 if args.alternate_priority else 1), elapsed)
@@ -321,6 +336,7 @@ if __name__ == "__main__":
     parser.add_argument("--flush-probe", action="store_true", help="time a synchronous flush after the first autosave")
     parser.add_argument("--stall-ms", type=int, default=0, help="lab only, delay one queued callback at last End chunk")
     parser.add_argument("--unload-delay-ticks", type=int, default=0, help="maximum deferral of empty automatic unload")
+    parser.add_argument("--unload-scenario", default="auto", choices=("auto", "reactivate", "veto", "limit"))
     parser.add_argument("--probe-priority", action="store_true", help="test normal writer priority during that flush only")
     parser.add_argument("--alternate-priority", action="store_true", help="alternate diagnostic priority on successive flushes")
     parser.add_argument("--pulse-priority", action="store_true", help="alternate priority each second during a diagnostic flush")
@@ -337,6 +353,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     require(0 <= args.stall_ms <= 45000 and 0 <= args.unload_delay_ticks <= 1200, "invalid delay")
     require(not args.stall_ms or not args.flush_probe, "independent probes only")
+    require(args.unload_scenario == "auto" or (args.unload_delay_ticks and args.stall_ms), "missing delay or scheduling")
     require(not args.parallel_chunks or args.workers > 0, "parallel chunks needs workers")
     require(not (args.probe_priority or args.alternate_priority) or args.flush_probe, "priority test requires --flush-probe")
     require(not args.pulse_priority or (args.flush_probe and args.workers and not args.probe_priority), "invalid pulse probe")

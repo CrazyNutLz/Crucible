@@ -1,0 +1,101 @@
+import io.github.crucible.nut.EmptyWorldUnloads;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+/** A deterministic clock, including actions a synchronous unload listener can take. */
+public final class EmptyWorldUnloadsTest {
+    static final class Fixture extends EmptyWorldUnloads<Object> {
+        final Map<Integer, Object> worlds = new HashMap<>();
+        final List<Object> events = new ArrayList<>();
+        final List<String> reports = new ArrayList<>();
+        boolean empty = true, canWait = true, busy = true, accept = true;
+        Runnable listener;
+
+        Fixture(int ticks) { super(ticks); }
+
+        Object add(int id) {
+            Object world = new Object();
+            worlds.put(id, world);
+            request(id, world);
+            return world;
+        }
+
+        protected boolean stillEmpty(int id, Object world) { return worlds.get(id) == world && empty; }
+        protected boolean busy() { return busy; }
+        protected boolean canWait(Object world) { return canWait; }
+        protected boolean unload(Object world) {
+            events.add(world);
+            if (listener != null) listener.run();
+            return accept;
+        }
+        protected void report(int id, String action, int ticks, long elapsed, long unload) {
+            reports.add(id + "/" + action + "/" + ticks);
+        }
+    }
+
+    static void expect(boolean result) { if (!result) throw new AssertionError(); }
+
+    public static void main(String[] args) {
+        Fixture f = new Fixture(3);
+        Object a = f.add(-17);
+        for (int i = 0; i < 3; i++) {
+            f.request(-17, a);
+            f.tick();
+            expect(f.events.isEmpty());
+        }
+        f.tick();
+        f.tick();
+        expect(f.events.size() == 1 && f.events.get(0) == a && f.reports.contains("-17/limit/3"));
+
+        f.add(1);
+        f.tick();
+        f.empty = false;
+        f.tick();
+        f.empty = true;
+        f.busy = false;
+        f.tick();
+        expect(f.events.size() == 1 && f.reports.contains("1/cancel/1"));
+        f.add(1);
+        f.worlds.put(1, new Object());
+        f.tick();
+        expect(f.events.size() == 1);
+        f.add(2);
+        f.cancel(2);
+        f.tick();
+        expect(f.events.size() == 1);
+
+        Object b = f.add(3);
+        f.busy = true;
+        f.tick();
+        f.busy = false;
+        f.accept = false;
+        f.tick();
+        f.tick();
+        expect(f.events.size() == 2 && f.events.get(1) == b && f.reports.contains("3/declined/1"));
+        f.accept = true;
+        f.add(3);
+        f.add(4);
+        f.listener = () -> {
+            f.cancel(4);
+            f.add(4);
+            f.add(5);
+            f.listener = null;
+        };
+        f.tick();
+        expect(f.events.size() == 3);
+        f.tick();
+        expect(f.events.size() == 5 && f.events.get(3) == f.worlds.get(4) && f.events.get(4) == f.worlds.get(5));
+        f.busy = true;
+        f.canWait = false;
+        f.add(6);
+        f.tick();
+        expect(f.events.size() == 6);
+        Fixture disabled = new Fixture(-1);
+        disabled.add(7);
+        disabled.tick();
+        expect(!disabled.enabled() && disabled.events.size() == 1);
+        System.out.println("PASS: empty dimension deadline, reactivation, identity, cancellation, reentrant listeners");
+    }
+}
