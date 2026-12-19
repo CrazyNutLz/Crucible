@@ -24,6 +24,31 @@ READ_CASES = ("read", "listenerRead", "saveRead")
 NO_STALL = ("overlap", "savefail", *READ_CASES)
 
 
+def check_shared_activity(sample, args, counters):
+    jobs, writes, files = (int(counters[1][k]) - int(counters[0][k]) for k in
+                           ("gzipSharedJobsTotal", "gzipSharedWritesTotal", "gzipFilesTotal"))
+    expected_jobs = 2 * args.rounds + ((args.rounds + 7) // 8 if args.carry_registry else args.rounds)
+    windows = args.rounds
+    if args.stall_ms and args.unload_scenario == "auto" and args.unload_delay_ticks:
+        intervals = re.findall(r"NutProbe stallQueuedMs=\d+(.*?)NutProbe stallFinishedMs=", sample, re.S)
+        require(len(intervals) == 1, "missing or repeated controlled writer stall")
+        crossed = len(re.findall(r"NutProbe round=\d+ events=\d+ unique=\d+", intervals[0]))
+        if crossed:
+            # Hodgepodge WorldDataSaver.pendingData is keyed by destination.
+            # Only saves seen during the measured queue stall may coalesce.
+            # Retain the job requirement for EVERY logical pass. For completed
+            # files, allow at most the initial three private lists per pass
+            # and one separate unload. Final disk/backup checks are unchanged.
+            require(crossed < windows, "unbounded coalescing interval")
+            windows -= crossed
+            require(3 * files - 3 * (args.rounds + 1) <= writes <= 3 * files,
+                    ("shared file coverage", files, writes))
+            print("verified shared file coverage at stalled writer", files, "crossed saves", crossed)
+    minimum = max(3 * windows * (args.dimensions - 1), 1)
+    require(jobs >= expected_jobs and writes >= minimum and files > 0, ("shared work", jobs, writes, files))
+    print("verified shared jobs, writes and reuses", jobs, writes, writes - jobs)
+
+
 def require(ok, message):
     if not ok:
         raise RuntimeError(message)
@@ -412,7 +437,8 @@ def launch(folder, args):
                   "Encountered an unexpected exception", "A fatal exception occurred", "Critical injection failure",
                   "[File IO Thread/ERROR]", "[File IO Thread/FATAL]", "[File IO Thread/INFO] [STDERR]",
                   "java.nio.file.AccessDeniedException", "java.nio.file.FileSystemException",
-                  "Error handling file saving", "Exception in thread", "Exception ticking world"):
+                  "Error handling file saving", "Exception in thread", "Exception ticking world",
+                  "Cannot safely open Anvil region", "Anvil length changed before first write"):
         require(error not in audit, error + " in " + str(output))
     require("Forge Mod Loader has successfully loaded" in result and "Done (" in result, output)
     if args.base:
@@ -471,12 +497,7 @@ def launch(folder, args):
         completed = delta["gzipBlocksTotal"] + delta["zlibBlocksTotal"]
         require((completed > 0) == bool(args.workers), "no matching completed worker tasks in measured interval")
         if args.shared_list_blocks:
-            jobs, writes = (int(counters[1][k]) - int(counters[0][k]) for k in
-                            ("gzipSharedJobsTotal", "gzipSharedWritesTotal"))
-            need_writes = 3 * args.rounds * (args.dimensions - 1)
-            expected_jobs = 2 * args.rounds + ((args.rounds + 7) // 8 if args.carry_registry else args.rounds)
-            require(jobs >= expected_jobs and writes >= max(need_writes, 1), ("shared work", jobs, writes))
-            print("verified shared jobs, writes and reuses", jobs, writes, writes - jobs)
+            check_shared_activity(sample, args, counters)
         if args.reuse_chunk_bytes:
             buffers = {key: int(counters[1][key]) - int(counters[0][key])
                        for key in ("zlibReuseTotal", "zlibReturnTotal", "zlibUnjoinedTotal", "zlibChunksTotal")}
