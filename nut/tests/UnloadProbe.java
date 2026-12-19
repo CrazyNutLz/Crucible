@@ -1,6 +1,13 @@
 package nut.test;
 
 import java.lang.reflect.Proxy;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.nio.file.StandardOpenOption;
+import java.util.Arrays;
 import java.util.concurrent.TimeUnit;
 import org.bukkit.Bukkit;
 import org.bukkit.Chunk;
@@ -35,6 +42,7 @@ final class UnloadProbe implements Listener, Runnable {
     private boolean armed;
     private boolean reloaded;
     private boolean readQueued;
+    boolean lockTest;
     private boolean released;
     private boolean vetoed;
     private int x, z;
@@ -50,15 +58,17 @@ final class UnloadProbe implements Listener, Runnable {
     // Bukkit can first schedule End garbage collection at different ticks on
     // different boots. Hold the final chunk until the first bulk save, then
     // use exactly the same unload queue as ordinary chunk collection.
-    void arm() {
+    void arm() throws Exception {
         World world = Bukkit.getWorld("DIM1");
         Chunk[] loaded = world.getLoadedChunks();
         if (loaded.length == 0) throw new IllegalStateException("missing End chunk");
-        if (scenario.equals("reactivate") || scenario.equals("veto") || scenario.equals("stop")) {
+        if (scenario.equals("reactivate") || scenario.equals("veto") || scenario.equals("stop")
+                || scenario.equals("savefail")) {
             if (loaded.length != 1) throw new IllegalStateException("need exactly one End chunk for the marker");
             markerX = loaded[0].getX() * 16 + 8;
             markerZ = loaded[0].getZ() * 16 + 8;
             mark(world, false);
+            if (scenario.equals("savefail")) rejectSave(world);
         }
         armed = true;
         for (Chunk chunk : loaded) {
@@ -66,6 +76,29 @@ final class UnloadProbe implements Listener, Runnable {
                 throw new IllegalStateException("End chunk still in use");
         }
         plugin.getLogger().info("NutProbe armedEnd chunks=" + loaded.length + " scenario=" + scenario);
+    }
+
+    // Windows test only. Deny a read of this disposable world's session
+    // lock during a single explicit save. Never write or replace the file.
+    private void rejectSave(World world) throws Exception {
+        Path root = Paths.get(System.getProperty("nut.lab.root")).toRealPath();
+        Path lock = root.resolve("World/DIM1/session.lock");
+        if (!root.getFileName().toString().startsWith("nut-pack-") || !Files.isRegularFile(root.resolve(".isolated"))
+                || !lock.toRealPath().equals(lock) || !world.getWorldFolder().toPath().toRealPath().equals(lock.getParent()))
+            throw new IllegalStateException("unexpected End lock path");
+        byte[] before = Files.readAllBytes(lock);
+        if (before.length != 8) throw new IllegalStateException("invalid session lock");
+        try (FileChannel channel = FileChannel.open(lock, StandardOpenOption.WRITE); FileLock guard = channel.tryLock()) {
+            if (guard == null) throw new IllegalStateException("busy session lock");
+            lockTest = true;
+            if (Bukkit.unloadWorld(world, true) || Bukkit.getWorld("DIM1") != world)
+                throw new IllegalStateException("failed save detached the world");
+        } finally {
+            lockTest = false;
+        }
+        if (!Arrays.equals(before, Files.readAllBytes(lock))) throw new IllegalStateException("changed session lock");
+        mark(world, true);
+        plugin.getLogger().info("NutProbe rejectedSave retained=true");
     }
 
     // This chest does not exist in the source snapshot. It must survive
@@ -91,8 +124,9 @@ final class UnloadProbe implements Listener, Runnable {
     private void readOtherChunk(World world) throws Exception {
         z = x == 0 && z == -1 ? 0 : -1;
         x = 0;
-        if (world.isChunkLoaded(x, z) || world.getLoadedChunks().length != 1)
-            throw new IllegalStateException("expected a single unrelated End chunk");
+        int expected = scenario.equals("read") ? 1 : 0;
+        if (world.isChunkLoaded(x, z) || world.getLoadedChunks().length != expected)
+            throw new IllegalStateException("unexpected remaining End chunks");
         Object handle = world.getClass().getMethod("getHandle").invoke(world);
         Object provider = handle.getClass().getMethod("func_72863_F").invoke(handle);
         Runnable callback = () -> {
@@ -163,25 +197,51 @@ final class UnloadProbe implements Listener, Runnable {
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
-    public void veto(WorldUnloadEvent event) {
-        if (!scenario.equals("veto") || vetoed || !event.getWorld().getName().equals("DIM1")) return;
+    public void onUnloadRequest(WorldUnloadEvent event) {
+        if (!event.getWorld().getName().equals("DIM1")) return;
+        // The last-chunk check has already succeeded. Exercise a new read
+        // submitted by an unload listener, without cancelling the event.
+        if (scenario.equals("listenerRead") && !readQueued) {
+            try {
+                plugin.getLogger().info("NutProbe listenerRead");
+                readOtherChunk(event.getWorld());
+            } catch (Exception e) {
+                plugin.getLogger().severe("NutProbe FAILED listener read " + e);
+            }
+        }
+        if (!scenario.equals("veto") || vetoed) return;
         vetoed = true;
         event.setCancelled(true);
         plugin.getLogger().info("NutProbe vetoedEnd");
     }
 
+    boolean pendingListenerRead(World world) {
+        return scenario.equals("listenerRead") && readQueued && !reloaded && world.getName().equals("DIM1");
+    }
+
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void unload(WorldUnloadEvent event) {
+        if (lockTest || pendingListenerRead(event.getWorld()) || scenario.equals("saveRead") && !readQueued) return;
         if (event.getWorld().getName().equals("DIM1")) {
             plugin.getLogger().info("NutProbe endUnload ticks=" + ticks + " completed=" + (finished != 0)
                     + " chunks=" + event.getWorld().getLoadedChunks().length);
         }
     }
 
-    void saved(World world) {
-        if (!world.getName().equals("DIM1")) return;
+    boolean saved(World world) {
+        if (!world.getName().equals("DIM1")) return true;
+        if (scenario.equals("saveRead") && !readQueued) {
+            try {
+                plugin.getLogger().info("NutProbe saveRead day=" + world.getFullTime());
+                readOtherChunk(world);
+            } catch (Exception e) {
+                plugin.getLogger().severe("NutProbe FAILED save read " + e);
+            }
+            return false; // this first save must not cause world removal
+        }
         if (finished == 0 || saved || !Bukkit.isPrimaryThread()) plugin.getLogger().severe("NutProbe FAILED End save order");
         saved = true;
+        return true;
     }
 
     @Override public void run() {

@@ -17,6 +17,8 @@ import region_check
 
 PACK_HASH = "0ab3de26e4d0de80a2df286916570d9af31c3394cb1f44aee8b9aa1f2ead9831"
 BUILD = ROOT / "build"
+READ_CASES = ("read", "listenerRead", "saveRead")
+NO_STALL = ("overlap", "savefail", *READ_CASES)
 
 
 def require(ok, message):
@@ -97,7 +99,7 @@ def setup(args):
         previous_count = int(expected.read_text()) if expected.is_file() else 0
         require(previous_count == (0 if args.sustain else args.machines), "different GT workload")
         check_tree(previous / "World")
-        if args.unload_scenario == "read":
+        if args.unload_scenario in READ_CASES:
             for x, z in ((0, 0), (0, -1)):
                 file = previous / "World" / "DIM1" / "region" / f"r.{x >> 5}.{z >> 5}.mca"
                 require(file.is_file() and any((a, b) == (x, z) for a, b, _ in region_check.chunks(file)),
@@ -198,6 +200,33 @@ def verify_end_chest(folder, result, scenario):
     print("verified End chest edits", edits)
 
 
+def verify_cycles(folder, result, args):
+    """Validate actual unload bytes before a later save or shutdown can hide an error."""
+    raw = unpack(folder / "autosave/World.dat")
+    _, items = parse_items(raw)
+    registry = metadata(raw, items)[b"FML"]
+    for lap in (1, 2):
+        begin = result.index(f"NutProbe cycleStart lap={lap} ")
+        end = result.index(f"NutProbe cycleSnapshot lap={lap} ", begin)
+        clocks = dict(re.findall(r"NutProbe unloadSave=(PERSONAL_DIM_\d+) waitMs=[\d.]+ day=(-?\d+)", result[begin:end]))
+        for i in range(args.cycle_worlds):
+            name = f"PERSONAL_DIM_{1100 + i}"
+            saved = folder / f"cycle-{lap}" / name
+            require((saved / "uid.dat").read_bytes() == (folder / "World" / name / "uid.dat").read_bytes(), name)
+            for filename in ("level.dat", "level.dat_old"):
+                tag = metadata(unpack(saved / filename), items)
+                require(tag[b"FML"] == registry and tag[b"Data"][b"LevelName"] == name.encode("ascii"), saved)
+                if filename == "level.dat":
+                    require(tag[b"Data"][b"DayTime"] == int(clocks[name]), f"stale unload clock in {saved}")
+            marker, = (chunk for x, z, chunk in region_check.chunks(saved / "r.0.0.mca") if x == z == 0)
+            tiles = marker[b"TileEntities"]
+            region_check.check_chest(tiles, i + 1, (folder / ".unique").is_file(), lap & 1)
+            if args.machines:
+                region_check.check_machines(tiles, args.machines, args.products, False, args.refilled)
+        print("verified pre-hotload snapshots, lap", lap, "worlds", args.cycle_worlds, "machines",
+              args.machines * args.cycle_worlds, "including backups, clocks and inventory edits")
+
+
 def launch(folder, args):
     flags = ["-Dnut.lab.root=" + str(folder), "-Dnut.lab.seed=" + str(not args.base).lower(),
              "-Dnut.lab.dimensions=" + str(args.dimensions), "-Dnut.gzipWorkers=" + str(args.workers),
@@ -210,6 +239,7 @@ def launch(folder, args):
              "-Dnut.packUnloadItemData=" + str(args.pack_unload_items).lower(),
              "-Dnut.lab.unloadScenario=" + args.unload_scenario,
              "-Dnut.lab.cycleWorlds=" + str(args.cycle_worlds),
+             "-Dnut.lab.cycleSnapshots=" + str(args.cycle_snapshots).lower(),
              "-Dnut.lab.cpuReport=" + str(args.cpu_report).lower(),
              "-Dnut.lab.priority=" + str(args.probe_priority).lower(),
              "-Dnut.lab.flush=" + str(args.flush_probe).lower(),
@@ -291,12 +321,19 @@ def launch(folder, args):
             require(after == before or after == expected, "MOD hash mismatch")
     result = log()
     require(proc.returncode == 0 and "Stopping server" in result and "Unloading dimension" in result, output)
+    audit = result
+    if args.unload_scenario == "savefail":
+        expected = "Failed to save world DIM1 while unloading it."
+        require(result.count(expected) == 1 and "Failed to check session lock for world " in result
+                and "NutProbe rejectedSave retained=true" in sample, "unverified save failure")
+        audit = result.replace(expected, "", 1)
+        print("verified rejection of isolated session lock read, retained world and retried")
     for error in ("NutProbe FAILED", "Could not save ", "Failed to save ", "Failed to write ",
                   "Encountered an unexpected exception", "A fatal exception occurred", "Critical injection failure",
                   "[File IO Thread/ERROR]", "[File IO Thread/FATAL]", "[File IO Thread/INFO] [STDERR]",
                   "java.nio.file.AccessDeniedException", "java.nio.file.FileSystemException",
                   "Error handling file saving", "Exception in thread", "Exception ticking world"):
-        require(error not in result, error + " in " + str(output))
+        require(error not in audit, error + " in " + str(output))
     require("Forge Mod Loader has successfully loaded" in result and "Done (" in result, output)
     if args.base:
         region_check.verify_preserved(args.base, folder)
@@ -305,7 +342,19 @@ def launch(folder, args):
         totals = dict(re.findall(r"NutProbe cpu thread=([\w-]+) ms=([\d.]+)", sample))
         require("File_IO_Thread" in totals and "Server_thread" in totals, "isolated CPU counters unavailable")
         workers = [float(t) for name, t in totals.items() if name.startswith("Nut-Gzip-")]
-        require(len(workers) <= args.workers and (not args.workers or any(t > 0 for t in workers)), "worker CPU missing")
+        require(len(workers) <= args.workers, "unexpected worker count")
+        counters = [dict(re.findall(r"(\w+)=([\w-]+)", line)) for line in sample.splitlines()
+                    if "NutProbe compression point=" in line]
+        require([c["point"] for c in counters] == ["ready", "drained"]
+                and all(int(c["gzipWorkers"]) == args.workers for c in counters), "missing worker counters")
+        delta = {key: int(counters[1][key]) - int(counters[0][key])
+                 for key in ("gzipBlocksTotal", "zlibBlocksTotal", "gzipFallbacksTotal", "zlibFallbacksTotal")}
+        require(all(count >= 0 for count in delta.values()), "compressor counter reversed")
+        completed = delta["gzipBlocksTotal"] + delta["zlibBlocksTotal"]
+        require((completed > 0) == bool(args.workers), "no matching completed worker tasks in measured interval")
+        print("worker blocks between ready and final drain", delta)
+        if args.workers and not any(t > 0 for t in workers):
+            print("live worker CPU time unavailable or below clock resolution")
         pauses = [float(n) for n in re.findall(r"Pause .*? ([\d.]+)ms", (folder / "gc-lab.log").read_text("utf8"))]
         print("live thread CPU ms at final checkpoint", totals, "whole JVM GC pauses", len(pauses),
               "max ms", max(pauses, default=0))
@@ -322,8 +371,10 @@ def launch(folder, args):
         if args.machines:
             require(result.count("NutProbe cycleGT GT machines=%d " % (args.cycle_worlds * args.machines)) == 2,
                     "missing hotloaded GT machines")
+        if args.cycle_snapshots:
+            verify_cycles(folder, result, args)
         print("verified two unload / hotload cycles (lap, ticks, peak ms, total ms)", laps)
-    if args.unload_scenario in ("reactivate", "veto", "stop"):
+    if args.unload_scenario in ("reactivate", "veto", "stop", "savefail"):
         verify_end_chest(folder, result, args.unload_scenario)
     if args.unload_scenario == "stop":
         require(result.index("Stopping server") < result.index("NutProbe stallFinishedMs=")
@@ -337,7 +388,7 @@ def launch(folder, args):
         region_check.verify(folder)
         print("PASS pending stop, MOD hashes unchanged", folder)
         return
-    if args.stall_ms or args.unload_scenario in ("overlap", "read"):
+    if args.stall_ms or args.unload_scenario in NO_STALL:
         elapsed = "0"
         if args.stall_ms:
             elapsed, = re.findall(r"NutProbe stallFinishedMs=([\d.]+)", sample)
@@ -349,13 +400,20 @@ def launch(folder, args):
                 < sample.index("NutProbe stallQueuedMs=") < sample.index("NutProbe round=2 "), "unmatched trigger")
         dim = "[NutUnload] dim=1 action="
         print("End stall ms", elapsed, "ticks during wait", ticks, "longest gap ms", gap, "unload ms", wait, "wall ms", wall)
-        if args.unload_scenario in ("overlap", "read"):
+        if args.unload_scenario in NO_STALL:
             require("completed=true chunks=0" in sample and "NutProbe stallFinishedMs=" not in sample, "synthetic delay")
             if args.unload_scenario == "read":
                 require(sample.index("NutProbe asyncQueued ") < sample.index(dim + "reading")
                         < sample.index("NutProbe asyncPublished ") < sample.index(dim + "cancel ")
                         < sample.index("NutProbe releasedEnd") < sample.index("NutProbe endUnload "),
                         "read did not protect the world through publication")
+            elif args.unload_scenario in ("listenerRead", "saveRead"):
+                stage = "NutProbe " + args.unload_scenario
+                require(sample.count(stage) == 1
+                        and sample.index(stage) < sample.index("NutProbe asyncQueued ")
+                        < sample.index(dim + "declined") < sample.index("NutProbe asyncPublished ")
+                        < sample.index("NutProbe releasedEnd") < sample.index("NutProbe endUnload ")
+                        < sample.index("Unloading dimension 1\n"), "lost read submitted during unload event")
         elif args.unload_scenario == "direct":
             require("NutProbe directEnd removed=true" in sample and int(ticks) == 1
                     and "completed=false chunks=0" in sample and float(wait) >= args.stall_ms - 1000, "direct unload changed")
@@ -438,6 +496,7 @@ if __name__ == "__main__":
     parser.add_argument("jar", type=Path)
     parser.add_argument("--dimensions", type=int, default=16)
     parser.add_argument("--cycle-worlds", type=int, default=0, help="empty and hotload N private worlds twice after sampling")
+    parser.add_argument("--cycle-snapshots", action="store_true", help="capture unload output before hotload, validation only")
     parser.add_argument("--cpu-report", action="store_true", help="sample live JVM threads after the last flush and log GC")
     parser.add_argument("--normal-process", action="store_true", help="use normal priority for this isolated Windows JVM")
     parser.add_argument("--machines", type=int, default=0, help="GT LV electric furnaces per synthetic private world")
@@ -448,7 +507,7 @@ if __name__ == "__main__":
     parser.add_argument("--unload-delay-ticks", type=int, default=0, help="maximum deferral of empty automatic unload")
     parser.add_argument("--unloads-per-tick", type=int, default=1, help="target for eligible automatic unloads, 0 unlimited")
     parser.add_argument("--unload-scenario", default="auto",
-                        choices=("auto", "reactivate", "veto", "limit", "stop", "direct", "overlap", "read"))
+                        choices=("auto", "reactivate", "veto", "limit", "stop", "direct", *NO_STALL))
     parser.add_argument("--probe-priority", action="store_true", help="test normal writer priority during that flush only")
     parser.add_argument("--alternate-priority", action="store_true", help="alternate diagnostic priority on successive flushes")
     parser.add_argument("--pulse-priority", action="store_true", help="alternate priority each second during a diagnostic flush")
@@ -466,16 +525,19 @@ if __name__ == "__main__":
     args = parser.parse_args()
     require(0 <= args.cycle_worlds <= args.dimensions and (not args.cycle_worlds or (
         args.compact and not args.in_flight and not args.sustain and not args.stall_ms)), "invalid cycle scenario")
+    require(not args.cycle_snapshots or args.cycle_worlds and args.base, "cycle snapshots require a previous fixture")
     require(0 <= args.stall_ms <= 45000 and 0 <= args.unload_delay_ticks <= 1200, "invalid delay")
     require(0 <= args.unloads_per_tick <= 256, "invalid automatic unload limit")
     require(not args.pack_unload_items or args.pack_items and args.unload_delay_ticks, "enable pack-items and unload scheduling")
     require(not args.stall_ms or not args.flush_probe, "independent probes only")
-    if args.unload_scenario in ("overlap", "read"):
+    if args.unload_scenario in NO_STALL:
         require(not args.stall_ms and not args.flush_probe, "no artificial delay in this scenario")
     elif args.unload_scenario != "auto":
         require(args.unload_delay_ticks and args.stall_ms, "missing scheduling or test delay")
-    if args.unload_scenario == "read":
+    if args.unload_scenario in READ_CASES:
         require(args.base and args.unload_delay_ticks, "read needs a previous End region and scheduling")
+    if args.unload_scenario == "savefail":
+        require(os.name == "nt" and args.base and args.unload_delay_ticks, "use a disposable Windows lab copy")
     require(args.unload_scenario != "stop" or (not args.machines and not args.in_flight and not args.cpu_report),
             "stop uses the inventory fixture without a final snapshot")
     require(not args.parallel_chunks or args.workers > 0, "parallel chunks needs workers")

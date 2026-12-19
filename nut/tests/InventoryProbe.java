@@ -57,7 +57,8 @@ public final class InventoryProbe extends JavaPlugin implements Listener, Runnab
         Bukkit.getPluginManager().registerEvents(this, this);
         int delay = Integer.getInteger("nut.lab.stallMs", 0);
         String scenario = System.getProperty("nut.lab.unloadScenario");
-        if (delay > 0 || "overlap".equals(scenario) || "read".equals(scenario))
+        if (delay > 0 || "overlap".equals(scenario) || "read".equals(scenario)
+                || "listenerRead".equals(scenario) || "saveRead".equals(scenario) || "savefail".equals(scenario))
             unloadProbe = new UnloadProbe(this, delay);
         Bukkit.getScheduler().runTaskLater(this, this, 20L);
     }
@@ -112,6 +113,7 @@ public final class InventoryProbe extends JavaPlugin implements Listener, Runnab
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true) public void unload(WorldUnloadEvent event) {
+        if (unloadProbe != null && (unloadProbe.lockTest || unloadProbe.pendingListenerRead(event.getWorld()))) return;
         unloadStart = System.nanoTime();
         unloading.add(event.getWorld());
     }
@@ -129,6 +131,15 @@ public final class InventoryProbe extends JavaPlugin implements Listener, Runnab
             long time = bean.getThreadCpuTime(thread.getThreadId());
             if (time >= 0) getLogger().info("NutProbe cpu thread=" + name.replace(' ', '_') + " ms=" + time / 1e6);
         }
+    }
+
+    // The pool can retire all its workers between two normal autosaves.
+    // Include completed futures even when a thread no longer exists, or
+    // its reported CPU time is shorter than one Windows timer quantum.
+    private void compressionCounters(String point) throws Exception {
+        Object stats = Class.forName("io.github.crucible.nut.ParallelGzip", true,
+                Bukkit.getServer().getClass().getClassLoader()).getMethod("stats").invoke(null);
+        getLogger().info("NutProbe compression point=" + point + " " + stats);
     }
 
     // Controlled reproduction of the synchronous flush used by CraftServer
@@ -198,8 +209,10 @@ public final class InventoryProbe extends JavaPlugin implements Listener, Runnab
 
     @EventHandler public void save(WorldSaveEvent event) {
         if (!Bukkit.isPrimaryThread()) throw new IllegalStateException("off-thread event");
+        if (unloadProbe != null && unloadProbe.lockTest && event.getWorld().getName().equals("DIM1"))
+            getLogger().severe("NutProbe FAILED save event after rejected lock check");
         if (unloading.remove(event.getWorld())) {
-            if (unloadProbe != null) unloadProbe.saved(event.getWorld());
+            if (unloadProbe != null && !unloadProbe.saved(event.getWorld())) return;
             getLogger().info("NutProbe unloadSave=" + event.getWorld().getName()
                     + " waitMs=" + (System.nanoTime() - unloadStart) / 1e6 + " day=" + event.getWorld().getFullTime());
             return;
@@ -259,6 +272,7 @@ public final class InventoryProbe extends JavaPlugin implements Listener, Runnab
                 getLogger().info("NutProbe " + gt.check(init, finished, ready ? rounds + 1 : 0));
             }
             if (!ready) {
+                if (Boolean.getBoolean("nut.lab.cpuReport")) compressionCounters("ready");
                 ready = true;
                 getLogger().info("NutProbe ready seed=" + seed + " inventories=" + (worlds + 1));
             } else {
@@ -269,7 +283,10 @@ public final class InventoryProbe extends JavaPlugin implements Listener, Runnab
                         // The final sample has already ended. Only signal Python
                         // when the original writer is done rotating level.dat.
                         flushProbe(true);
-                        if (Boolean.getBoolean("nut.lab.cpuReport")) sampleThreads();
+                        if (Boolean.getBoolean("nut.lab.cpuReport")) {
+                            compressionCounters("drained");
+                            sampleThreads();
+                        }
                     }
                     getLogger().info("NutProbe round=" + (++rounds) + " events=" + count + " unique=" + names.size());
                     if (rounds == 1 && unloadProbe != null) unloadProbe.arm();

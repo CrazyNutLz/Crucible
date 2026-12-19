@@ -150,6 +150,16 @@ def verify_preserved(previous, folder):
     print("preserved", len(ids), "world IDs and", len(before), "previous chunk slots, added", len(after - before))
 
 
+def check_chest(tiles, n, unique, extra=0):
+    chest, = (te for te in tiles if (te[b"x"], te[b"y"], te[b"z"]) == (4, 90, 4))
+    actual = sorted((t[b"Slot"], t[b"id"], t[b"Count"], t[b"Damage"]) for t in chest[b"Items"])
+    expected = [(7, 264, n % 61 + 1 + extra, 0)]
+    if unique:
+        expected.append((8, 388, n // 61 + 1, 0))
+    if chest[b"id"] != b"Chest" or actual != expected:
+        raise ValueError(f"Bad chest at marker {n}, expected {expected}, found {actual}")
+
+
 def verify(folder):
     root = folder / "World"
     dims = int((folder / ".isolated").read_text())
@@ -170,13 +180,7 @@ def verify(folder):
             if n and machines:
                 check_machines(tag[b"TileEntities"], machines, products, (folder / ".inflight").is_file(),
                                (folder / ".refilled").is_file())
-            chest, = (te for te in tag[b"TileEntities"] if (te[b"x"], te[b"y"], te[b"z"]) == (4, 90, 4))
-            actual = sorted((t[b"Slot"], t[b"id"], t[b"Count"], t[b"Damage"]) for t in chest[b"Items"])
-            expected = [(7, 264, n % 61 + 1, 0)]
-            if unique:
-                expected.append((8, 388, n // 61 + 1, 0))
-            if chest[b"id"] != b"Chest" or actual != expected:
-                raise ValueError(f"Bad chest in {world}: {actual}")
+            check_chest(tag[b"TileEntities"], n, unique)
     if markers:
         raise ValueError(f"Missing test chunks in {list(markers)}")
     print("verified", len(files), "regions,", count, "chunks,", dims + 1, "chests,", machines * dims, "GT machines on disk")

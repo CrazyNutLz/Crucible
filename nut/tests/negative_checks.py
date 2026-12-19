@@ -19,6 +19,42 @@ def expect_failure(name, read):
     raise AssertionError(f"Corruption accepted: {name}")
 
 
+def check_cycles(source, scratch):
+    """Mix separately valid files from successive releases of a single world."""
+    from types import SimpleNamespace
+    from pack_lab import verify_cycles
+
+    world = "PERSONAL_DIM_1100"
+    args = SimpleNamespace(cycle_worlds=1, machines=int((source / ".machines").read_text()),
+                           products=int((source / ".products").read_text()), refilled=(source / ".refilled").is_file())
+    log = (source / "console.txt").read_text("utf8", errors="replace")
+    if (source / ".unique").is_file():
+        (scratch / ".unique").touch()
+    for path in ("autosave/World.dat", f"World/{world}/uid.dat"):
+        (scratch / path).parent.mkdir(parents=True)
+        (scratch / path).write_bytes((source / path).read_bytes())
+    for lap in (1, 2):
+        folder = Path(f"cycle-{lap}") / world
+        (scratch / folder).mkdir(parents=True)
+        for file in ("uid.dat", "level.dat", "level.dat_old", "r.0.0.mca"):
+            (scratch / folder / file).write_bytes((source / folder / file).read_bytes())
+    verify_cycles(scratch, log, args)
+    for name, reason in (("r.0.0.mca", "Bad chest"), ("level.dat", "stale unload clock")):
+        path = scratch / "cycle-2" / world / name
+        before = path.read_bytes()
+        path.write_bytes((scratch / "cycle-1" / world / name).read_bytes())
+        try:
+            verify_cycles(scratch, log, args)
+        except (ValueError, RuntimeError) as error:
+            if reason not in str(error):
+                raise
+            print("PASS rejected stale but internally valid", name)
+        else:
+            raise AssertionError(f"Stale {name} accepted")
+        finally:
+            path.write_bytes(before)
+
+
 def check(source):
     build = Path(__file__).resolve().parents[2] / "build"
     if source.parent != build or not source.name.startswith("nut-pack-") or not (source / ".passed").is_file():
@@ -76,6 +112,8 @@ def check(source):
         (first / "World/DIM1").mkdir()
         (first / "World/DIM1/level.dat").write_bytes(original)
         expect_failure("missing dimension metadata", retained)
+        if (source / "cycle-1").is_dir():
+            check_cycles(source, Path(tmp))
 
 
 if __name__ == "__main__":

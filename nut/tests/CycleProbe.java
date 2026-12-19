@@ -1,5 +1,8 @@
 package nut.test;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.UUID;
 import org.bukkit.Bukkit;
 import org.bukkit.Chunk;
@@ -66,6 +69,31 @@ final class CycleProbe implements Runnable {
         Bukkit.getScheduler().runTaskLater(plugin, this, 1L);
     }
 
+    // Validation only. This extra flush and copying take place after the
+    // timed release, while all tested worlds are absent and before hotload.
+    // Never open rotating files from a polling process.
+    private void snapshot() throws Exception {
+        World level = Bukkit.getWorlds().get(0);
+        Object handle = level.getClass().getMethod("getHandle").invoke(level);
+        handle.getClass().getMethod("func_73041_k").invoke(handle);
+        Path root = Paths.get(System.getProperty("nut.lab.root")).toRealPath();
+        if (!root.getFileName().toString().startsWith("nut-pack-") || !Files.isRegularFile(root.resolve(".isolated")))
+            throw new IllegalStateException("unexpected snapshot directory");
+        Path target = Files.createDirectory(root.resolve("cycle-" + lap));
+        String[] files = {"level.dat", "level.dat_old", "uid.dat", "region/r.0.0.mca"};
+        for (int i = 0; i < count; ++i) {
+            if (Bukkit.getWorld(name(i)) != null) throw new IllegalStateException("world reactivated early");
+            Path original = root.resolve("World").resolve(name(i));
+            Path output = Files.createDirectory(target.resolve(name(i)));
+            for (String file : files) {
+                Path input = original.resolve(file);
+                if (!input.toRealPath().equals(input)) throw new IllegalStateException("invalid test path " + input);
+                Files.copy(input, output.resolve(input.getFileName()));
+            }
+        }
+        plugin.getLogger().info("NutProbe cycleSnapshot lap=" + lap + " worlds=" + count);
+    }
+
     @Override public void run() {
         try {
             if (!Bukkit.isPrimaryThread()) throw new IllegalStateException("off-thread world access");
@@ -82,6 +110,7 @@ final class CycleProbe implements Runnable {
                 }
                 plugin.getLogger().info("NutProbe cycleReleased lap=" + lap + " ticks=" + ticks + " maxGapMs="
                         + peak / 1e6 + " wallMs=" + (now - start) / 1e6);
+                if (Boolean.getBoolean("nut.lab.cycleSnapshots")) snapshot();
                 releasing = false;
                 loading = 0;
             } else if (loading < count) {
