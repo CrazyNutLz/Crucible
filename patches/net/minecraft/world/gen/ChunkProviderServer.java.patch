@@ -76,7 +76,7 @@
 +*/
 +    private static final Logger logger = LogManager.getLogger();
 +    public LongHashSet chunksToUnload = new LongHashSet(); // LongHashSet
-+    private final Set<Long> field_73248_b = new io.github.crucible.nut.UnloadQueueView(chunksToUnload); // Forge Set descriptor for lighting hooks
++    private final Set<Long> nutVanillaUnloadQueue = new io.github.crucible.nut.UnloadQueueView(chunksToUnload); // mapped alongside the Bukkit field
 +    public Chunk defaultEmptyChunk;
 +    public IChunkProvider currentChunkProvider;
 +    public IChunkLoader currentChunkLoader;
