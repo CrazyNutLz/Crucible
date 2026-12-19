@@ -27,6 +27,8 @@ import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.nbt.NBTTagList;
 import net.minecraft.world.storage.SaveHandler;
 import net.minecraft.world.storage.WorldInfo;
+import io.github.crucible.nut.RegistryBatch;
+import net.minecraftforge.cauldron.configuration.WorldSaveBatch;
 
 import org.apache.logging.log4j.Level;
 
@@ -92,7 +94,7 @@ public class FMLContainer extends DummyModContainer implements WorldAccessContai
     @Override
     public NBTTagCompound getDataForWriting(SaveHandler handler, WorldInfo info)
     {
-        long start = net.minecraftforge.cauldron.configuration.WorldSaveBatch.now();
+        long start = WorldSaveBatch.now();
         NBTTagCompound fmlData = new NBTTagCompound();
         NBTTagList list = new NBTTagList();
         for (ModContainer mc : Loader.instance().getActiveModList())
@@ -104,15 +106,33 @@ public class FMLContainer extends DummyModContainer implements WorldAccessContai
         }
         fmlData.setTag("ModList", list);
         // name <-> id mappings
-        NBTTagList dataList = new NBTTagList();
         FMLLog.fine("Gathering id map for writing to world save %s", info.getWorldName());
-        GameData.GameDataSnapshot dataSnapshot = GameData.buildItemDataList();
-        for (Entry<String, Integer> item : dataSnapshot.idMap.entrySet())
+        RegistryBatch batch = WorldSaveBatch.registry();
+        NBTTagList dataList = batch == null ? null : batch.reuse();
+        Set<String> blockSubs;
+        Set<String> itemSubs;
+        if (dataList == null)
         {
-            NBTTagCompound tag = new NBTTagCompound();
-            tag.setString("K",item.getKey());
-            tag.setInteger("V",item.getValue());
-            dataList.appendTag(tag);
+            GameData.GameDataSnapshot dataSnapshot = GameData.buildItemDataList();
+            blockSubs = dataSnapshot.blockSubstitutions;
+            itemSubs = dataSnapshot.itemSubstitutions;
+            dataList = new NBTTagList();
+            for (Entry<String, Integer> item : dataSnapshot.idMap.entrySet())
+            {
+                NBTTagCompound tag = new NBTTagCompound();
+                tag.setString("K",item.getKey());
+                tag.setInteger("V",item.getValue());
+                dataList.appendTag(tag);
+            }
+            if (batch != null) batch.capture(dataSnapshot.idMap, dataList);
+        }
+        else
+        {
+            // Only ItemData can be reused. All other fields remain per-world.
+            blockSubs = Sets.newHashSet();
+            itemSubs = Sets.newHashSet();
+            GameData.getBlockRegistry().serializeSubstitutions(blockSubs);
+            GameData.getItemRegistry().serializeSubstitutions(itemSubs);
         }
         fmlData.setTag("ItemData", dataList);
         // blocked ids
@@ -128,7 +148,7 @@ public class FMLContainer extends DummyModContainer implements WorldAccessContai
         }
         fmlData.setTag("BlockAliases", blockAliasList);
         NBTTagList blockSubstitutionsList = new NBTTagList();
-        for (String entry : dataSnapshot.blockSubstitutions)
+        for (String entry : blockSubs)
         {
             NBTTagCompound tag = new NBTTagCompound();
             tag.setString("K", entry);
@@ -147,14 +167,14 @@ public class FMLContainer extends DummyModContainer implements WorldAccessContai
         fmlData.setTag("ItemAliases", itemAliasList);
 
         NBTTagList itemSubstitutionsList = new NBTTagList();
-        for (String entry : dataSnapshot.itemSubstitutions)
+        for (String entry : itemSubs)
         {
             NBTTagCompound tag = new NBTTagCompound();
             tag.setString("K", entry);
             itemSubstitutionsList.appendTag(tag);
         }
         fmlData.setTag("ItemSubstitutions", itemSubstitutionsList);
-        net.minecraftforge.cauldron.configuration.WorldSaveBatch.fmlSaved(start);
+        WorldSaveBatch.fmlSaved(start);
         return fmlData;
     }
 

@@ -1,0 +1,90 @@
+package io.github.crucible.nut;
+
+import cpw.mods.fml.common.registry.FMLControlledNamespacedRegistry;
+import cpw.mods.fml.common.registry.GameData;
+import net.minecraft.block.Block;
+import net.minecraft.item.Item;
+import net.minecraft.nbt.NBTTagList;
+import net.minecraft.nbt.NutItemData;
+import org.apache.logging.log4j.LogManager;
+
+import java.io.IOException;
+import java.util.HashMap;
+import java.util.Map;
+
+/**
+ * Confined to a single saveAllWorlds call. Even within a tick, another mod can
+ * register or remap IDs in a save event. Compare every input to serializeInto
+ * (including iteration order) for each world. A count or hash alone is unsafe.
+ */
+public final class RegistryBatch {
+    private NutItemData.Image image;
+    private Order<Block> blocks;
+    private Order<Item> items;
+    private boolean attempted;
+    private int hits;
+    private int invalidations;
+
+    public NBTTagList reuse() {
+        if (image == null) return null;
+        if (!blocks.matches(GameData.getBlockRegistry()) || !items.matches(GameData.getItemRegistry())) {
+            ++invalidations;
+            image = null; // use original FML for the rest of the pass
+            return null;
+        }
+        ++hits;
+        return image.newList();
+    }
+
+    public void capture(Map<String, Integer> mapping, NBTTagList original) {
+        if (attempted) return;
+        attempted = true;
+        if (mapping.isEmpty() || original.tagCount() != mapping.size()) return;
+        Map<String, Integer> remaining = new HashMap<>(mapping);
+        blocks = new Order<>(GameData.getBlockRegistry(), remaining);
+        items = new Order<>(GameData.getItemRegistry(), remaining);
+        if (!blocks.valid || !items.valid || !remaining.isEmpty()) return;
+        try {
+            image = new NutItemData.Image(original);
+        } catch (IOException e) {
+            LogManager.getLogger("NutSave").warn("Cannot pack ItemData, keeping normal FML serialization", e);
+        }
+    }
+
+    public String stats() {
+        return "itemDataHits=" + hits + " itemDataInvalidations=" + invalidations;
+    }
+
+    private static final class Order<T> {
+        final char prefix;
+        final String[] names;
+        final int[] ids;
+        int size;
+        boolean valid;
+
+        Order(FMLControlledNamespacedRegistry<T> registry, Map<String, Integer> remaining) {
+            prefix = registry.nutDiscriminator();
+            names = new String[remaining.size()];
+            ids = new int[names.length];
+            for (T entry : registry.typeSafeIterable()) {
+                String name = registry.getNameForObject(entry);
+                Integer expected = remaining.remove(prefix + name);
+                if (name == null || expected == null || expected != registry.getId(entry)) return;
+                names[size] = name;
+                ids[size++] = expected;
+            }
+            valid = true;
+        }
+
+        boolean matches(FMLControlledNamespacedRegistry<T> registry) {
+            if (registry.nutDiscriminator() != prefix) return false;
+            int i = 0;
+            for (T entry : registry.typeSafeIterable()) {
+                if (i == size || ids[i] != registry.getId(entry) || !names[i].equals(registry.getNameForObject(entry)))
+                    return false;
+                ++i;
+            }
+            return i == size;
+        }
+    }
+}

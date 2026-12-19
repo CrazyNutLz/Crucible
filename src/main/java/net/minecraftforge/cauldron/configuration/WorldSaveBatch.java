@@ -1,6 +1,7 @@
 package net.minecraftforge.cauldron.configuration;
 
 import io.github.crucible.nut.ParallelGzip;
+import io.github.crucible.nut.RegistryBatch;
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -14,7 +15,9 @@ public final class WorldSaveBatch implements AutoCloseable {
     private static final boolean TIMINGS = Boolean.parseBoolean(System.getProperty("nut.saveTimings", "true"));
     private static final boolean MERGE = Boolean.parseBoolean(System.getProperty("nut.mergeWorldConfigs", "true"));
     private static final ThreadLocal<WorldSaveBatch> CURRENT = new ThreadLocal<>();
+    private static final boolean PACK_ITEMS = Boolean.getBoolean("nut.packItemData");
 
+    private final RegistryBatch registry;
     private final WorldSaveBatch previous = CURRENT.get();
     private final long started = now();
     private final boolean merge;
@@ -28,7 +31,13 @@ public final class WorldSaveBatch implements AutoCloseable {
     public WorldSaveBatch(boolean silent) {
         // Crucible uses a silent pass for periodic saves. Keep verbose shutdown saves inline.
         merge = silent && MERGE;
+        registry = silent && PACK_ITEMS ? new RegistryBatch() : null;
         CURRENT.set(this);
+    }
+
+    public static RegistryBatch registry() {
+        WorldSaveBatch batch = CURRENT.get();
+        return batch == null ? null : batch.registry;
     }
 
     public static void levelSaved(long start) {
@@ -103,6 +112,7 @@ public final class WorldSaveBatch implements AutoCloseable {
                 + "levelMs=%.3f fmlMs=%.3f chunkProviderMs=%.3f otherWorldMs=%.3f %s",
                 merge, complete, worlds, chunks / 1e6, events / 1e6, configs / 1e6, requests, attempts,
                 worlds == 0 ? "-" : Integer.toString(slowestDimension), slowest / 1e6, (end - started) / 1e6,
-                level / 1e6, fml / 1e6, chunkProvider / 1e6, (chunks - level - chunkProvider) / 1e6, ParallelGzip.stats()));
+                level / 1e6, fml / 1e6, chunkProvider / 1e6, (chunks - level - chunkProvider) / 1e6,
+                ParallelGzip.stats() + (registry == null ? "" : " " + registry.stats())));
     }
 }

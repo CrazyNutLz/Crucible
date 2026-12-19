@@ -333,6 +333,8 @@ public class FMLControlledNamespacedRegistry<I> extends RegistryNamespaced {
 
     // internal
 
+    public char nutDiscriminator() { return discriminator; }
+
     public void serializeInto(Map<String, Integer> idMapping) // for saving
     {
         for (I thing : this.typeSafeIterable())

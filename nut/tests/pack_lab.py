@@ -99,7 +99,8 @@ def setup(args):
 def launch(folder, args):
     flags = ["-Dnut.lab.root=" + str(folder), "-Dnut.lab.seed=" + str(not args.base).lower(),
              "-Dnut.lab.dimensions=" + str(args.dimensions), "-Dnut.gzipWorkers=" + str(args.workers),
-             "-Dnut.sparseChunks=" + str(not args.stock_tables).lower()]
+             "-Dnut.sparseChunks=" + str(not args.stock_tables).lower(),
+             "-Dnut.packItemData=" + str(args.pack_items).lower()]
     cmd = ["java", "-XX:ActiveProcessorCount=4", "-Xms1G", "-Xmx9G", "-Duser.language=en",
            "-Dcrucible.skipLibraryVerification=true", *flags, "@crucible-java9args.txt", "-jar", args.jar.name, "nogui"]
     output = folder / "console.txt"
@@ -185,6 +186,7 @@ if __name__ == "__main__":
     parser.add_argument("--rounds", type=int, default=6)
     parser.add_argument("--period", type=int, default=120)
     parser.add_argument("--stock-tables", action="store_true")
+    parser.add_argument("--pack-items", action="store_true")
     args = parser.parse_args()
     require(0 <= args.dimensions <= 256 and args.rounds >= 3 and args.period >= 60, "invalid scenario")
     args.jar = args.jar.resolve(strict=True)

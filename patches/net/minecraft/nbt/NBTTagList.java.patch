@@ -1,6 +1,6 @@
 --- ../src-base/minecraft/net/minecraft/nbt/NBTTagList.java
 +++ ../src-work/minecraft/net/minecraft/nbt/NBTTagList.java
-@@ -9,7 +9,7 @@
+@@ -9,11 +9,20 @@
  
  public class NBTTagList extends NBTBase
  {
@@ -9,7 +9,20 @@
      private byte tagType = 0;
      private static final String __OBFID = "CL_00001224";
  
-@@ -192,11 +192,11 @@
++    static NBTTagList nutItems(NutItemData items)
++    {
++        NBTTagList list = new NBTTagList();
++        list.tagType = 10;
++        list.tagList = items;
++        return list;
++    }
++
+     void write(DataOutput p_74734_1_) throws IOException
+     {
++        if (tagList instanceof NutItemData && ((NutItemData) tagList).writePacked(p_74734_1_)) return;
+         if (!this.tagList.isEmpty())
+         {
+@@ -192,11 +201,11 @@
      {
          NBTTagList nbttaglist = new NBTTagList();
          nbttaglist.tagType = this.tagType;
@@ -25,7 +38,7 @@
              NBTBase nbtbase1 = nbtbase.copy();
              nbttaglist.tagList.add(nbtbase1);
          }
-@@ -228,4 +228,21 @@
+@@ -228,4 +237,21 @@
      {
          return this.tagType;
      }
