@@ -1,0 +1,64 @@
+"""Verify that the offline inspectors reject damaged copies, without starting Minecraft."""
+import gzip
+from pathlib import Path
+import struct
+import sys
+import tempfile
+import zlib
+
+import level_check
+import region_check
+
+
+def expect_failure(name, read):
+    try:
+        read()
+    except (ValueError, zlib.error):
+        print("PASS rejected", name)
+        return
+    raise AssertionError(f"Corruption accepted: {name}")
+
+
+def check(source):
+    build = Path(__file__).resolve().parents[2] / "build"
+    if source.parent != build or not source.name.startswith("nut-pack-") or not (source / ".passed").is_file():
+        raise ValueError("Use a completed, stopped pack lab")
+    world = source / "World"
+    original = (world / "level.dat").read_bytes()
+    raw = level_check.unpack_bytes(original)
+    _, records = level_check.parse_items(raw)
+    expect_failure("truncated gzip", lambda: level_check.unpack_bytes(original[:-1]))
+    expect_failure("second gzip member", lambda: level_check.unpack_bytes(original + original))
+    bad = bytearray(original)
+    bad[-8] ^= 1
+    expect_failure("bad gzip CRC", lambda: level_check.unpack_bytes(bad))
+    bad = bytearray(raw)
+    bad[raw.index(records) + len(records) - 2] ^= 1
+    repacked = gzip.compress(bad)
+    expect_failure("changed FML row with valid gzip", lambda: level_check.metadata(level_check.unpack_bytes(repacked), records))
+
+    region = (world / "region/r.0.0.mca").read_bytes()
+    start = int.from_bytes(region[:3], "big") * 4096
+    length = struct.unpack_from(">I", region, start)[0]
+    with tempfile.TemporaryDirectory(dir=build, prefix="nut-corruption-") as tmp:
+        file = Path(tmp) / "r.0.0.mca"
+        def read():
+            return list(region_check.chunks(file))
+        file.write_bytes(region)
+        if not read() or not start:
+            raise AssertionError("Expected the marker chunk at 0,0")
+        file.write_bytes(region[:-1])
+        expect_failure("truncated region", read)
+        file.write_bytes(region[:4] + region[:4] + region[8:])
+        expect_failure("overlapping sectors", read)
+        bad = bytearray(region)
+        bad[start + 3 + length] ^= 1
+        file.write_bytes(bad)
+        expect_failure("bad zlib checksum", read)
+        file = Path(tmp) / "r.1.0.mca"
+        file.write_bytes(region)
+        expect_failure("chunk in wrong region", read)
+
+
+if __name__ == "__main__":
+    check(Path(sys.argv[1]).resolve(strict=True))

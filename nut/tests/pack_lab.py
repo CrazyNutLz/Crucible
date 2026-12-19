@@ -165,6 +165,7 @@ def launch(folder, args):
              "-Dnut.lab.products=" + str(args.products),
              "-Dnut.lab.priority=" + str(args.probe_priority).lower(),
              "-Dnut.lab.flush=" + str(args.flush_probe).lower(),
+             "-Dnut.lab.alternate=" + str(args.alternate_priority).lower(),
              "-Dnut.lab.sustain=" + str(args.sustain).lower(), "-Dnut.lab.refilled=" + str(args.refilled).lower(),
              "-Dnut.parallelChunks=" + str(args.parallel_chunks).lower(),
              "-Dnut.lab.unique=" + str((folder / ".unique").is_file()).lower(),
@@ -237,8 +238,9 @@ def launch(folder, args):
         require(error not in result, error + " in " + str(output))
     require("Forge Mod Loader has successfully loaded" in result and "Done (" in result, output)
     if args.flush_probe:
-        elapsed, = re.findall(r"NutProbe flushMs=([\d.]+)", sample)
-        print("explicit flush after first autosave ms", elapsed)
+        elapsed = re.findall(r"NutProbe flushMs=([\d.]+) boost=(\w+)", sample)
+        require(len(elapsed) == (args.rounds - 1 if args.alternate_priority else 1), elapsed)
+        print("explicit flush ms, temporarily boosted", elapsed)
     rows = [dict(re.findall(r"(\w+)=([^\s]+)", line)) for line in sample.splitlines() if "[NutSave] merged=true" in line]
     probes = re.findall(r"NutProbe round=\d+ events=(\d+) unique=(\d+)", sample)
     require(len(probes) == len(rows) == args.rounds, (len(probes), len(rows)))
@@ -297,6 +299,7 @@ if __name__ == "__main__":
     parser.add_argument("--sustain", action="store_true", help="refill each furnace after every verified batch")
     parser.add_argument("--flush-probe", action="store_true", help="time a synchronous flush after the first autosave")
     parser.add_argument("--probe-priority", action="store_true", help="test normal writer priority during that flush only")
+    parser.add_argument("--alternate-priority", action="store_true", help="alternate diagnostic priority on successive flushes")
     parser.add_argument("--seed", type=int, default=38927)
     parser.add_argument("--base", type=Path, help="copy the World of a successful earlier pack lab run")
     parser.add_argument("--workers", type=int, choices=range(5), default=0)
@@ -309,7 +312,7 @@ if __name__ == "__main__":
     parser.add_argument("--compact", action="store_true", help="keep only each test marker's chunk loaded")
     args = parser.parse_args()
     require(not args.parallel_chunks or args.workers > 0, "parallel chunks needs workers")
-    require(not args.probe_priority or args.flush_probe, "priority test requires --flush-probe")
+    require(not (args.probe_priority or args.alternate_priority) or args.flush_probe, "priority test requires --flush-probe")
     require(0 <= args.dimensions <= 256 and args.rounds >= 3 and args.period >= 60, "invalid scenario")
     require(args.dimensions <= 32 or args.compact, "use --compact above 32 synthetic dimensions")
     require(0 <= args.machines <= 2048 and args.machines * args.dimensions <= 8192, "invalid GT load")

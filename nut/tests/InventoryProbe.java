@@ -110,7 +110,9 @@ public final class InventoryProbe extends JavaPlugin implements Listener, Runnab
         Object handle = level.getClass().getMethod("getHandle").invoke(level);
         Thread writer = null;
         int priority = 0;
-        if (!finalDrain && Boolean.getBoolean("nut.lab.priority")) {
+        boolean boost = Boolean.getBoolean("nut.lab.priority");
+        if (Boolean.getBoolean("nut.lab.alternate") && (rounds & 1) == 0) boost = !boost;
+        if (!finalDrain && boost) {
             for (Thread thread : Thread.getAllStackTraces().keySet()) {
                 if (thread.getName().equals("File IO Thread")) {
                     writer = thread;
@@ -126,7 +128,8 @@ public final class InventoryProbe extends JavaPlugin implements Listener, Runnab
             long start = System.nanoTime();
             getLogger().info(finalDrain ? "NutProbe drainStart" : "NutProbe flushStart");
             handle.getClass().getMethod("func_73041_k").invoke(handle);
-            getLogger().info((finalDrain ? "NutProbe drainMs=" : "NutProbe flushMs=") + (System.nanoTime() - start) / 1e6);
+            getLogger().info((finalDrain ? "NutProbe drainMs=" : "NutProbe flushMs=") + (System.nanoTime() - start) / 1e6
+                    + " boost=" + (writer != null));
         } finally {
             if (writer != null) writer.setPriority(priority);
         }
@@ -195,7 +198,8 @@ public final class InventoryProbe extends JavaPlugin implements Listener, Runnab
                         flushProbe(true);
                     }
                     getLogger().info("NutProbe round=" + (++rounds) + " events=" + count + " unique=" + names.size());
-                    if (rounds == 1 && Boolean.getBoolean("nut.lab.flush")) flushProbe(false);
+                    if (rounds < expectedRounds && (rounds == 1 && Boolean.getBoolean("nut.lab.flush")
+                            || Boolean.getBoolean("nut.lab.alternate"))) flushProbe(false);
                 } else {
                     getLogger().info("NutProbe unload events=" + count + " unique=" + names.size());
                 }
