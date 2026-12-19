@@ -265,6 +265,10 @@ public class CauldronHooks {
         return -1;
     }
 
+    public static boolean isForced(World world, ChunkCoordIntPair chunk) {
+        return world.activity.containsKey(chunk) || world.getPersistentChunks().containsKey(chunk);
+    }
+
     public static boolean canTileEntityTick(TileEntity tileEntity, World world) {
         if (tileEntity == null || world.tileentityConfig == null) return false;
         if (MinecraftServer.tileEntityConfig.skipTileEntityTicks.getValue()) {
