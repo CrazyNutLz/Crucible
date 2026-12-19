@@ -1,0 +1,304 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-@@HASH@@'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Crucible Nut · 刻耗时分析</title>
+<style>
+:root{
+  color-scheme:light dark;
+  --bg:#f4f6f7;--paper:#fff;--ink:#172e36;--muted:#52666e;--line:#dce4e5;--track:#eff3f4;
+  --teal:#08685e;--active:#dff3ea;--gold:#a76516;--purple:#7260a7;--blue:#4178af;--rose:#ba685b;
+  --rest:#8a9da0;--faint:#e1f1ee;
+}
+@media(prefers-color-scheme:dark){
+  :root{
+    --bg:#10191d;--paper:#172429;--ink:#eff8f8;--muted:#aac1c6;--line:#32464d;--track:#203238;
+    --teal:#78dec3;--active:#173e38;--gold:#edb76c;--purple:#b397ea;--blue:#8ebdf5;--rose:#f09580;
+    --rest:#759297;--faint:#1d413e;
+  }
+}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);background:var(--bg);font:14px/1.6 "Segoe UI","Microsoft YaHei UI",sans-serif;font-variant-numeric:tabular-nums}
+main{width:min(1160px,94%);margin:32px auto}
+h1,h2,p{margin:0}h1{font-size:clamp(23px,3vw,31px);letter-spacing:-.4px}h2{font-size:17px}
+small,.hint,footer{font-size:12px;color:var(--muted)}
+.row{display:flex;flex-wrap:wrap;gap:14px;align-items:center;justify-content:space-between}
+.brand{font-weight:700;color:var(--teal);font-size:12px;letter-spacing:1.6px}
+.brand b{display:inline-grid;width:22px;height:22px;place-items:center;background:var(--teal);color:var(--paper);border-radius:5px;margin-right:8px;letter-spacing:0}
+header{margin-bottom:20px}header h1{margin-top:5px}
+.controls{display:flex;align-items:end;gap:12px;flex-wrap:wrap;max-width:100%}
+label{display:flex;flex-wrap:wrap;align-items:center;gap:5px 9px;color:var(--muted);max-width:100%}
+button,select{font:inherit;color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:7px;min-height:37px;padding:5px 11px;max-width:100%;cursor:pointer}
+button:hover,select:hover{border-color:var(--teal)}
+button[aria-pressed=true]{background:var(--active);border-color:var(--active);color:var(--teal);font-weight:700}
+section{padding:21px 24px;margin-top:16px;border:1px solid var(--line);border-radius:14px;background:var(--paper)}
+#overview{padding:0;overflow:hidden}
+#scope{padding:13px 22px;border-bottom:1px solid var(--line);background:var(--track);font-size:13px}
+#meta{color:var(--muted)}
+#metrics{display:grid;grid-template-columns:repeat(4,1fr)}
+.metric{padding:18px 22px;min-width:0}
+.metric+.metric{border-left:1px solid var(--line)}
+.metric>span{display:block;color:var(--muted);font-size:13px}
+.metric strong{display:block;margin:4px 0;font-weight:600;letter-spacing:-.5px;font-size:clamp(21px,2.4vw,27px);overflow-wrap:anywhere}
+.chart{display:flex;gap:1px;height:16px;margin:17px 0 12px;border-radius:4px;overflow:hidden}
+.legend{display:flex;flex-wrap:wrap;gap:6px 21px;margin-bottom:12px}
+.key{display:flex;align-items:center;gap:6px;font-size:13px}
+.key i{height:10px;width:10px;border-radius:2px}
+.key strong{font-weight:600}
+#bound{padding:10px 0 0;border-top:1px solid var(--line);color:var(--muted);font-size:13px}
+#bound b{color:var(--ink)}
+#kinds{display:flex;gap:4px;flex-wrap:wrap}#kinds button{border-color:transparent}
+#rankInfo{margin:12px 0}
+.scroller{overflow-x:auto}
+table{width:100%;border-collapse:collapse;line-height:1.45}
+th,td{text-align:right;padding:10px 12px;border-bottom:1px solid var(--line);white-space:nowrap;vertical-align:middle}
+th{font-size:12px;color:var(--muted);font-weight:500;background:var(--track)}
+th:first-child,td:first-child{text-align:left;padding-left:9px;white-space:normal;width:40%;min-width:200px;overflow-wrap:anywhere}
+td b{font-weight:600}td small{display:block;overflow-wrap:anywhere}
+td.scale{position:relative;min-width:96px}td.scale span{position:relative;color:var(--teal);font-weight:600}
+td.scale i{position:absolute;inset:auto 10px 4px auto;max-width:calc(100% - 20px);height:3px;background:var(--teal);border-radius:1px;opacity:.7}
+tbody tr:hover{background:var(--faint)}tr:last-child td{border-bottom:none}
+#privacy{color:var(--gold);font-weight:600}
+footer{padding:14px 2px}
+@media(max-width:780px){
+  main{margin:18px auto}section{padding:16px}#scope{padding:12px 15px;gap:3px}
+  #metrics{grid-template-columns:repeat(2,1fr)}.metric{padding:14px}
+  .metric:nth-child(n+3){border-top:1px solid var(--line)}.metric:nth-child(3){border-left:none}
+  .controls{gap:7px}.row{gap:10px}th,td{padding:10px 7px}
+}
+@media(max-width:680px){
+  table,tbody{display:block}
+  thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(100%)}
+  tr{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));border-top:1px solid var(--line);padding:12px 0}
+  td,td:first-child,td.scale{grid-column:span 2;text-align:left;border:none;width:100%;min-width:0;padding:4px 1px}
+  td:first-child{grid-column:1/-1}td:nth-child(2),td:nth-child(3){grid-column:span 3}
+  td[data-column]::before{content:attr(data-column);display:block;font-size:12px;color:var(--muted)}
+  td.scale i{inset:auto auto 0 0;max-width:90%}
+}
+@media(max-width:500px){
+  .controls,.controls label,.controls select{width:100%}
+  button,select{min-height:44px}#dataset{padding-left:6px}
+  #kinds{gap:2px}#kinds button{padding:6px 9px}
+  .metric{padding:12px}.metric strong{font-size:20px}
+  .key{font-size:12px}.legend{gap:7px 14px}
+}
+@media print{body{background:var(--paper)}main{width:100%;margin:0}section{break-inside:avoid}button[aria-pressed=false]{display:none}}
+</style>
+</head>
+<body>
+<main>
+<header class="row">
+  <div>
+    <div class="brand"><b>N</b>CRUCIBLE NUT</div>
+    <h1>刻耗时分析</h1>
+  </div>
+  <div class="controls">
+    <label>隔离样本<select id="dataset"></select></label>
+    <label>观察范围<select id="period"></select></label>
+  </div>
+</header>
+<section id="overview" aria-label="采样摘要" aria-live="polite">
+  <div id="scope" class="row"><strong id="summary"></strong><span id="meta"></span></div>
+  <div id="metrics"></div>
+</section>
+<section>
+  <div class="row"><h2>维度循环耗时</h2><span id="time" class="hint"></span></div>
+  <div id="phases" class="chart" aria-hidden="true"></div>
+  <div id="legend" class="legend"></div>
+  <div id="bound"></div>
+</section>
+<section>
+  <div class="row">
+    <div id="kinds" role="group" aria-label="耗时排行"></div>
+    <label>排序<select id="sort">
+      <option value="total">累计耗时</option>
+      <option value="avg">单次平均</option>
+      <option value="peak">单次峰值</option>
+      <option value="count">次数</option>
+    </select></label>
+  </div>
+  <p id="rankInfo" class="hint" aria-live="polite"></p>
+  <div class="scroller">
+    <table aria-label="分窗口进入排名的记录"><thead id="head"></thead><tbody id="body"></tbody></table>
+  </div>
+</section>
+<footer>
+  <p id="privacy"></p>
+  <p>GTNH 2.9.0 隔离样本。只汇总各窗实际入榜的条目。未入榜的记录无法补齐，采样耗时不能外推为整服开销。</p>
+  <p>普通刻排除计划保存所在刻。图中方块实体和其余实体分开计算，维度循环不含计划保存。不同构建和探针组合只用于定位。</p>
+</footer>
+<noscript>需要在本机启用脚本以查看报告。</noscript>
+</main>
+<script type="application/json" id="sample">@@DATA@@</script>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const data=JSON.parse($("sample").textContent);
+const kinds={machine:"机器与方块实体",dim:"维度",pos:"坐标",event:"Forge 监听器"};
+const number=n=>n.toLocaleString("zh-CN");
+const ms=n=>(n/1e6).toFixed(3);
+const short=s=>s.split(".").slice(-1)[0];
+const metaNames={140:"砖砌高炉",261:"LV 电炉",1120:"LV 蒸汽轮机",1246:"锡线缆",15040:"无线发电仓",207:"无线能量仓"};
+const mcNames={TileEntityChest:"箱子",TileEntityHopper:"漏斗",TileAnchorAdmin:"管理锚点"};
+let kind="machine";
+function element(tag,parent,text){
+  const node=document.createElement(tag);
+  if(text!==undefined) node.textContent=text;
+  parent.appendChild(node);
+  return node;
+}
+function option(parent,value,text){
+  element("option",parent,text).value=String(value);
+}
+function label(d){
+  const layout=d.lines?d.dims*d.lines+" 线 × "+d.batch+" 件":d.dims*d.machines+" 台电炉";
+  return layout+" · "+d.dims+" 维";
+}
+function series(){return data[Number($("dataset").value)];}
+function chosen(){
+  const p=$("period").value, all=series().windows;
+  return p==="all"?all:p==="warm"?all.slice(2):[all[Number(p)]];
+}
+function selectDataset(){
+  const d=series(), w=d.windows;
+  const period=$("period");
+  const old=period.value;
+  period.replaceChildren();
+  if(w.length>2) option(period,"warm","预热后 · 第 3–"+w.length+" 窗");
+  option(period,"all","全部窗口");
+  w.forEach((v,i)=>option(period,i,"第 "+(i+1)+" 窗 · "+v.ticks+" 刻"));
+  if(old && Array.from(period.options).some(o=>o.value===old))period.value=old;
+  const groups=w[0].groups;
+  if(!groups[kind])kind="machine";
+  $("kinds").replaceChildren();
+  Object.keys(kinds).filter(k=>groups[k]).forEach(k=>{
+    const button=element("button",$("kinds"),kinds[k]);
+    button.type="button"; button.value=k;
+    button.addEventListener("click",()=>{kind=k;rank();});
+  });
+  $("privacy").textContent=groups.pos?"本机诊断含合成世界坐标，请勿上传。":"本机诊断未收录坐标。";
+  refresh();
+}
+function metric(title,value,hint){
+  const node=element("div",$("metrics"));
+  node.className="metric";
+  element("span",node,title);
+  element("strong",node,value);
+  element("small",node,hint);
+}
+function refresh(){
+  const d=series(), frames=chosen();
+  const sum=k=>frames.reduce((n,r)=>n+r[k],0);
+  const ticks=sum("ticks"), n=frames.length;
+  const per=k=>sum(k)/ticks;
+  $("summary").textContent="构建 "+d.revision+"  ·  "+number(ticks)+" 刻  ·  "+n+" 个窗口";
+  $("meta").textContent="机器每 "+d.stride+" 次采 1 次"+(frames[0].listenerStride?"  ·  监听器每 "+frames[0].listenerStride+" 次采 1 次":"");
+  $("metrics").replaceChildren();
+  metric("普通刻均值",(sum("normal")/n).toFixed(3)+" ms",number(ticks-n)+" 个普通刻");
+  metric("保存刻均值",(sum("save")/n).toFixed(2)+" ms",number(sum("worldsSaved"))+" 次世界保存事件");
+  metric("方块实体更新",number(sum("updates")),number(sum("samples"))+" 次调用采样");
+  if("teVisited" in frames[0]){
+    metric("原规则未准入",number(sum("tePolicy")),"限时器退出 "+number(sum("teLimited"))+" 次");
+  }else{
+    metric("维度访问",number(sum("worlds")),"未开启调度判定采样");
+  }
+  $("time").textContent="总计 "+ms(per("worldNs"))+" ms / 刻";
+  const values=[
+    ["方块实体",sum("tileNs"),"teal"],
+    ["其余实体",sum("entityNs")-sum("tileNs"),"blue"],
+    ["世界更新",sum("tickNs"),"gold"],
+    ["Forge",sum("forgeNs"),"purple"],
+    ["追踪器",sum("trackerNs"),"rose"]
+  ];
+  values.push(["其他",sum("worldNs")-values.reduce((n,r)=>n+r[1],0),"rest"]);
+  $("phases").replaceChildren();$("legend").replaceChildren();
+  for(const [name,value,color] of values){
+    const swatch="var(--"+color+")";
+    if(value>0){
+      const segment=element("span",$("phases"));
+      segment.style.background=swatch;segment.style.flex=String(value);
+    }
+    const key=element("span",$("legend"));key.className="key";
+    element("i",key).style.background=swatch;
+    element("span",key,name);element("strong",key,ms(value/ticks));
+  }
+  $("bound").replaceChildren();
+  $("bound").hidden=!("replay" in frames[0]);
+  if(!$("bound").hidden){
+    element("b",$("bound"),"四线程耗时回放  ");
+    const bound=100*(sum("tileNs")-sum("floor"))/(sum("mean")*frames[0].ticks*1e6);
+    element("span",$("bound"),"方块实体阶段 "+ms(per("tileNs"))+" → "+ms(per("replay"))+" ms / 刻。");
+    element("span",$("bound"),"相对含保存的整刻，理论降幅上限 "+bound.toFixed(1)+"%。只重放时长，未并行运行世界，未计依赖和同步。");
+  }
+  rank();
+}
+function describe(row){
+  if(kind==="dim")return ["维度 "+row.dim,number(row.updates)+" 次更新 · 方块实体 "+ms(row.tile)+" ms"];
+  if(kind==="event")return [row.phase+" · "+row.type.split(".").slice(-2).join("."),row.type];
+  let code=short(row.type);
+  if(row.type.startsWith("gregtech.api.metatileentity.") && row.meta>=0){
+    code=(metaNames[row.meta]||code)+" · GT "+row.meta;
+  }else code=mcNames[code]||code;
+  if(row.at){
+    const [dim,x,y,z]=row.at;
+    return ["维度 "+dim+" · ("+[x,y,z].join(", ")+")",code+" · "+row.type];
+  }
+  return [code,row.type];
+}
+function aggregate(frames,category){
+  const merged=new Map();
+  for(const frame of frames){
+    for(const entry of frame.groups[category]){
+      const key=JSON.stringify([entry.dim,entry.type,entry.meta,entry.at,entry.phase]);
+      if(!merged.has(key))merged.set(key,{...entry,total:0,count:0,peak:0,windows:0,tile:0,updates:0});
+      const row=merged.get(key);
+      row.total+=entry.total;row.count+=entry.count;row.peak=Math.max(row.peak,entry.peak);
+      row.tile+=entry.tile||0;row.updates+=entry.updates||0;row.windows++;
+    }
+  }
+  return Array.from(merged.values()).map(r=>({...r,avg:r.total/r.count}));
+}
+function rank(){
+  const frames=chosen(),sort=$("sort").value;
+  const rows=aggregate(frames,kind).sort((a,b)=>b[sort]-a[sort]||b.total-a.total);
+  const ceiling=rows.length?rows[0][sort]:0;
+  for(const button of $("kinds").children)button.setAttribute("aria-pressed",String(button.value===kind));
+  const n=rows.reduce((v,row)=>v+row.count,0);
+  const sampled=kind!=="dim";
+  const noun=sampled?"样本":"调用";
+  $("rankInfo").textContent=number(rows.length)+" 个上榜条目，共 "+number(n)+" 次"+noun+"。每行只累计进入排名的窗口。";
+  $("head").replaceChildren();$("body").replaceChildren();
+  const heading=element("tr",$("head"));
+  const columns=[kinds[kind],"入榜窗口",noun+"次数","累计 ms","均值 µs","峰值 µs"];
+  columns.forEach((value,i)=>{
+    const h=element("th",heading,value);h.scope="col";
+    if(["","","count","total","avg","peak"][i]===sort)h.setAttribute("aria-sort","descending");
+  });
+  for(const row of rows){
+    const tr=element("tr",$("body")),label=element("td",tr);
+    const [title,detail]=describe(row);
+    element("b",label,title);element("small",label,detail);
+    element("td",tr,row.windows+" / "+frames.length).dataset.column=columns[1];
+    for(const k of ["count","total","avg","peak"]){
+      const td=element("td",tr);td.dataset.column=columns[td.cellIndex];
+      const value=k==="count"?number(row[k]):k==="total"?ms(row[k]):(row[k]/1000).toFixed(2);
+      element("span",td,value);
+      if(k===sort){
+        td.className="scale";
+        const bar=element("i",td);
+        bar.style.width=(ceiling?row[k]*90/ceiling:0)+"%";bar.setAttribute("aria-hidden","true");
+      }
+    }
+  }
+  if(!rows.length)element("td",element("tr",$("body")),"这个窗口没有可排名的样本。").colSpan=6;
+}
+data.forEach((d,i)=>option($("dataset"),i,label(d)+" · "+d.revision));
+$("dataset").addEventListener("change",selectDataset);
+$("period").addEventListener("change",refresh);
+$("sort").addEventListener("change",rank);
+selectDataset();
+</script>
+</body>
+</html>
