@@ -15,7 +15,7 @@
  import net.minecraft.crash.CrashReport;
  import net.minecraft.crash.CrashReportCategory;
  import net.minecraft.util.ReportedException;
-@@ -17,9 +16,22 @@
+@@ -17,9 +16,44 @@
  public class NBTTagCompound extends NBTBase
  {
      private static final Logger logger = LogManager.getLogger();
@@ -36,10 +36,32 @@
 +    	}
 +    }
 +    
++    public static final boolean NUT_RESERVE_TILE_TAGS = Boolean.getBoolean("nut.reserveTileTags");
++    private static final boolean NUT_DIRECT_TAG_WRITE = Boolean.getBoolean("nut.directTagWrite");
++
++    // Keep normal construction, including any mod-supplied map. The target
++    // machine class typically emits 27-35 top-level fields (capacity 64).
++    public void nutReserveTileData(String type)
++    {
++        if (NUT_RESERVE_TILE_TAGS && "gregtech.api.metatileentity.BaseMetaTileEntity".equals(type)
++                && getClass() == NBTTagCompound.class && tagMap != null
++                && tagMap.getClass() == HashMap.class && tagMap.isEmpty())
++            tagMap = new HashMap<String, NBTBase>(64);
++    }
++
      void write(DataOutput p_74734_1_) throws IOException
      {
++        // For an exact HashMap the two iterators walk the same buckets.
++        // Leave wrappers, custom maps and their get() hooks alone.
++        if (NUT_DIRECT_TAG_WRITE && this.tagMap.getClass() == HashMap.class)
++        {
++            for (Map.Entry<String, NBTBase> entry : this.tagMap.entrySet())
++                func_150298_a(entry.getKey(), entry.getValue(), p_74734_1_);
++            p_74734_1_.writeByte(0);
++            return;
++        }
          Iterator iterator = this.tagMap.keySet().iterator();
-@@ -336,15 +348,12 @@
+@@ -336,15 +370,12 @@
  
      public NBTBase copy()
      {
@@ -60,7 +82,7 @@
          return nbttagcompound;
      }
  
-@@ -407,4 +416,72 @@
+@@ -407,4 +438,72 @@
              throw new ReportedException(crashreport);
          }
      }

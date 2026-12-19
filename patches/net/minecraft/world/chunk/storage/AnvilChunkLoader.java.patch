@@ -154,7 +154,17 @@
                  }
  
                  nbttaglist.appendTag(nbttagcompound1);
-@@ -379,17 +401,16 @@
+@@ -365,7 +387,9 @@
+         while (iterator1.hasNext())
+         {
+             TileEntity tileentity = (TileEntity)iterator1.next();
+             nbttagcompound1 = new NBTTagCompound();
++            if (NBTTagCompound.NUT_RESERVE_TILE_TAGS && tileentity != null)
++                nbttagcompound1.nutReserveTileData(tileentity.getClass().getName());
+             try {
+             tileentity.writeToNBT(nbttagcompound1);
+             nbttaglist3.appendTag(nbttagcompound1);
+@@ -379,17 +403,16 @@
          }
  
          p_75820_3_.setTag("TileEntities", nbttaglist3);
@@ -178,7 +188,7 @@
                  NBTTagCompound nbttagcompound2 = new NBTTagCompound();
                  nbttagcompound2.setInteger("i", Block.getIdFromBlock(nextticklistentry.func_151351_a()));
                  nbttagcompound2.setInteger("x", nextticklistentry.xCoord);
-@@ -401,7 +422,6 @@
+@@ -401,7 +424,6 @@
              }
  
              p_75820_3_.setTag("TileTicks", nbttaglist1);
@@ -186,7 +196,7 @@
      }
  
      private Chunk readChunkFromNBT(World p_75823_1_, NBTTagCompound p_75823_2_)
-@@ -455,6 +475,8 @@
+@@ -455,6 +477,8 @@
  
      public void loadEntities(World p_75823_1_, NBTTagCompound p_75823_2_, Chunk chunk)
      {
@@ -195,7 +205,7 @@
          NBTTagList nbttaglist1 = p_75823_2_.getTagList("Entities", 10);
  
          if (nbttaglist1 != null)
-@@ -468,24 +490,31 @@
+@@ -468,24 +492,31 @@
                  if (entity2 != null)
                  {
                      chunk.addEntity(entity2);
@@ -236,7 +246,7 @@
          NBTTagList nbttaglist2 = p_75823_2_.getTagList("TileEntities", 10);
  
          if (nbttaglist2 != null)
-@@ -497,11 +526,35 @@
+@@ -497,11 +528,35 @@
  
                  if (tileentity != null)
                  {
@@ -272,7 +282,7 @@
          if (p_75823_2_.hasKey("TileTicks", 9))
          {
              NBTTagList nbttaglist3 = p_75823_2_.getTagList("TileTicks", 10);
-@@ -515,6 +568,7 @@
+@@ -515,6 +570,7 @@
                  }
              }
          }
