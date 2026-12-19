@@ -109,12 +109,13 @@ def setup(args):
             (sub / source.name).write_text(data)
     shutil.copyfile(args.jar, folder / args.jar.name)
     subprocess.run(["javac", "-proc:none", "--release", "8", "-Xlint:-options", "-cp", args.jar,
-                    "-d", folder, ROOT / "nut/tests/InventoryProbe.java", ROOT / "nut/tests/MachineProbe.java"], check=True)
+                    "-d", folder, ROOT / "nut/tests/InventoryProbe.java", ROOT / "nut/tests/MachineProbe.java",
+                    ROOT / "nut/tests/UnloadProbe.java"], check=True)
     with zipfile.ZipFile(folder / "plugins/InventoryProbe.jar", "w") as archive:
         archive.writestr("plugin.yml", "name: InventoryProbe\nversion: '1'\nmain: nut.test.InventoryProbe\n"
                          + ("commands:\n  nutnext:\n    description: Run isolated second batch\n" if args.in_flight else ""))
-        archive.write(folder / "nut/test/InventoryProbe.class", "nut/test/InventoryProbe.class")
-        archive.write(folder / "nut/test/MachineProbe.class", "nut/test/MachineProbe.class")
+        for path in (folder / "nut/test").glob("*.class"):
+            archive.write(path, path.relative_to(folder))
     return folder
 
 
@@ -163,6 +164,8 @@ def launch(folder, args):
              "-Dnut.lab.machines=" + str(args.machines), "-Dnut.lab.rounds=" + str(args.rounds),
              "-Dnut.lab.inflight=" + str(args.in_flight).lower(), "-Dnut.lab.resume=" + str(args.resume).lower(),
              "-Dnut.lab.products=" + str(args.products),
+             "-Dnut.lab.stallMs=" + str(args.stall_ms), "-Dnut.unloadDelayTicks=" + str(args.unload_delay_ticks),
+             "-Dnut.unloadTimings=true",
              "-Dnut.lab.priority=" + str(args.probe_priority).lower(),
              "-Dnut.lab.flush=" + str(args.flush_probe).lower(),
              "-Dnut.lab.alternate=" + str(args.alternate_priority).lower(),
@@ -238,6 +241,18 @@ def launch(folder, args):
                   "Error handling file saving", "Exception in thread", "Exception ticking world"):
         require(error not in result, error + " in " + str(output))
     require("Forge Mod Loader has successfully loaded" in result and "Done (" in result, output)
+    if args.stall_ms:
+        elapsed, = re.findall(r"NutProbe stallFinishedMs=([\d.]+)", sample)
+        wait, = re.findall(r"NutProbe unloadSave=DIM1 waitMs=([\d.]+)", sample)
+        ticks, gap, wall = re.findall(r"NutProbe stallResult ticks=(\d+) maxGapMs=([\d.]+) wallMs=([\d.]+)", sample)[0]
+        require(float(elapsed) >= args.stall_ms - 5 and sample.count("NutProbe stallResult") == 1, "incomplete delay")
+        require("Unloading dimension 1\n" in sample and sample.count("NutProbe endUnload ") == 1, "missing End unload")
+        print("End stall ms", elapsed, "ticks during wait", ticks, "longest gap ms", gap, "unload ms", wait, "wall ms", wall)
+        if args.unload_delay_ticks == 0:
+            require(int(ticks) == 0 and float(wait) >= args.stall_ms - 100, "did not reproduce blocking unload")
+        else:
+            require(int(ticks) > 0 and "completed=true chunks=0" in sample, "unload began with pending writes")
+            require(float(gap) < args.stall_ms / 2 and float(wait) < args.stall_ms / 2, "large stall persisted")
     if args.flush_probe:
         elapsed = re.findall(r"NutProbe flushMs=([\d.]+) boost=(\w+)", sample)
         require(len(elapsed) == (args.rounds - 1 if args.alternate_priority else 1), elapsed)
@@ -304,6 +319,8 @@ if __name__ == "__main__":
     parser.add_argument("--in-flight", action="store_true", help="stop during a second furnace recipe, then retest with --base")
     parser.add_argument("--sustain", action="store_true", help="refill each furnace after every verified batch")
     parser.add_argument("--flush-probe", action="store_true", help="time a synchronous flush after the first autosave")
+    parser.add_argument("--stall-ms", type=int, default=0, help="lab only, delay one queued callback at last End chunk")
+    parser.add_argument("--unload-delay-ticks", type=int, default=0, help="maximum deferral of empty automatic unload")
     parser.add_argument("--probe-priority", action="store_true", help="test normal writer priority during that flush only")
     parser.add_argument("--alternate-priority", action="store_true", help="alternate diagnostic priority on successive flushes")
     parser.add_argument("--pulse-priority", action="store_true", help="alternate priority each second during a diagnostic flush")
@@ -318,6 +335,8 @@ if __name__ == "__main__":
     parser.add_argument("--parallel-chunks", action="store_true")
     parser.add_argument("--compact", action="store_true", help="keep only each test marker's chunk loaded")
     args = parser.parse_args()
+    require(0 <= args.stall_ms <= 45000 and 0 <= args.unload_delay_ticks <= 1200, "invalid delay")
+    require(not args.stall_ms or not args.flush_probe, "independent probes only")
     require(not args.parallel_chunks or args.workers > 0, "parallel chunks needs workers")
     require(not (args.probe_priority or args.alternate_priority) or args.flush_probe, "priority test requires --flush-probe")
     require(not args.pulse_priority or (args.flush_probe and args.workers and not args.probe_priority), "invalid pulse probe")

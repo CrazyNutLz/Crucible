@@ -35,6 +35,7 @@ public final class InventoryProbe extends JavaPlugin implements Listener, Runnab
     private final int expectedRounds = Integer.getInteger("nut.lab.rounds", 0);
     private final boolean unique = Boolean.getBoolean("nut.lab.unique");
     private MachineProbe gt;
+    private UnloadProbe unloadProbe;
     private boolean second;
     private long unloadStart;
 
@@ -49,6 +50,8 @@ public final class InventoryProbe extends JavaPlugin implements Listener, Runnab
             throw new IllegalStateException(e);
         }
         Bukkit.getPluginManager().registerEvents(this, this);
+        int delay = Integer.getInteger("nut.lab.stallMs", 0);
+        if (delay > 0) unloadProbe = new UnloadProbe(this, delay);
         Bukkit.getScheduler().runTaskLater(this, this, 20L);
     }
 
@@ -173,6 +176,7 @@ public final class InventoryProbe extends JavaPlugin implements Listener, Runnab
     @EventHandler public void save(WorldSaveEvent event) {
         if (!Bukkit.isPrimaryThread()) throw new IllegalStateException("off-thread event");
         if (unloading.remove(event.getWorld())) {
+            if (unloadProbe != null) unloadProbe.saved(event.getWorld());
             getLogger().info("NutProbe unloadSave=" + event.getWorld().getName()
                     + " waitMs=" + (System.nanoTime() - unloadStart) / 1e6);
             return;
