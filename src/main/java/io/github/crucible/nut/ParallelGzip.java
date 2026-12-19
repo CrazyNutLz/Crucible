@@ -135,7 +135,7 @@ public final class ParallelGzip extends OutputStream {
 
     /**
      * The same validated ItemData is present in every dimension. Compress its
-     * exact NBT bytes once, at a DEFLATE block boundary. No cross-save cache.
+     * exact NBT bytes once per group, at a DEFLATE block boundary.
      * Only the immutable block is shared, never the preceding or following bytes.
      */
     public static final class Payload {

@@ -9,20 +9,31 @@ import java.util.Map;
  * fired yet. A busy writer is a hint to try again, never proof that a world
  * has been saved. The eventual synchronous unload still owns the full flush.
  */
-public abstract class EmptyWorldUnloads<W> {
-    private static final class Request<W> {
+public abstract class EmptyWorldUnloads<W, B> {
+    // Only requests from the same world tick share preparation. No group
+    // contains a list of worlds or a reference to any completed request.
+    private static final class Group<B> {
+        int size;
+        B batch;
+    }
+
+    private static final class Request<W, B> {
         final int id;
         final W world;
+        final Group<B> group;
         final long start = System.nanoTime();
         int ticks;
 
-        Request(int id, W world) {
+        Request(int id, W world, Group<B> group) {
             this.id = id;
             this.world = world;
+            this.group = group;
+            ++group.size;
         }
     }
 
-    private final Map<Integer, Request<W>> pending = new LinkedHashMap<>();
+    private final Map<Integer, Request<W, B>> pending = new LinkedHashMap<>();
+    private Group<B> collecting;
     private final int limit;
     private final int perTick;
 
@@ -34,8 +45,10 @@ public abstract class EmptyWorldUnloads<W> {
     public final boolean enabled() { return limit > 0; }
 
     public final void request(int id, W world) {
-        Request<W> previous = pending.get(id);
-        if (previous == null || previous.world != world) pending.put(id, new Request<>(id, world));
+        Request<W, B> previous = pending.get(id);
+        if (previous != null && previous.world == world) return;
+        if (collecting == null) collecting = new Group<>();
+        pending.put(id, new Request<>(id, world, collecting));
     }
 
     public final void cancel(int id) { pending.remove(id); }
@@ -43,15 +56,19 @@ public abstract class EmptyWorldUnloads<W> {
     protected abstract boolean stillEmpty(int id, W world);
     protected abstract boolean canWait(W world);
     protected abstract boolean busy();
-    protected abstract boolean unload(W world);
+    protected abstract B createBatch();
+    protected abstract boolean unload(W world, B batch);
     protected abstract void report(int id, String action, int ticks, long elapsedMs, long unloadMs);
 
     public final void tick() {
+        Group<B> group = collecting;
+        collecting = null;
         if (pending.isEmpty()) return;
+        if (group != null && group.size > 1 && enabled()) group.batch = createBatch();
         int attempts = 0;
         // Bukkit callbacks may change another world, request it again, or
         // hotload a new instance with the same id. Never consume a new request.
-        for (Request<W> request : new ArrayList<>(pending.values())) {
+        for (Request<W, B> request : new ArrayList<>(pending.values())) {
             int id = request.id;
             if (pending.get(id) != request) continue;
             W world = request.world;
@@ -72,7 +89,7 @@ public abstract class EmptyWorldUnloads<W> {
             if (!pending.remove(id, request)) continue;
             ++attempts;
             long begin = System.nanoTime();
-            boolean done = unload(world);
+            boolean done = unload(world, request.group.batch);
             report(id, !done ? "declined" : defer ? "limit" : "unload",
                     request.ticks, elapsed(request.start), elapsed(begin));
         }

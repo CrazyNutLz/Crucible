@@ -1,17 +1,19 @@
 --- ../src-base/minecraft/net/minecraftforge/common/DimensionManager.java
 +++ ../src-work/minecraft/net/minecraftforge/common/DimensionManager.java
-@@ -11,6 +11,10 @@
+@@ -11,6 +11,12 @@
  import java.util.Map.Entry;
  import java.util.concurrent.ConcurrentMap;
  
 +import io.github.crucible.CrucibleConfigs;
 +import io.github.crucible.nut.EmptyWorldUnloads;
++import io.github.crucible.nut.RegistryBatch;
++import net.minecraftforge.cauldron.configuration.WorldSaveBatch;
 +import net.minecraft.world.storage.ThreadedFileIOBase;
 +import io.github.crucible.util.BukkitEnumHelper;
  import org.apache.logging.log4j.Level;
  
  import com.google.common.collect.HashMultiset;
-@@ -21,7 +25,6 @@
+@@ -21,7 +27,6 @@
  import cpw.mods.fml.common.FMLLog;
  import net.minecraft.nbt.NBTTagCompound;
  import net.minecraft.server.MinecraftServer;
@@ -19,7 +21,7 @@
  import net.minecraft.world.World;
  import net.minecraft.world.WorldManager;
  import net.minecraft.world.WorldProvider;
-@@ -34,6 +37,14 @@
+@@ -34,6 +39,14 @@
  import net.minecraft.world.storage.ISaveHandler;
  import net.minecraft.world.storage.SaveHandler;
  import net.minecraftforge.event.world.WorldEvent;
@@ -34,7 +36,7 @@
  
  public class DimensionManager
  {
-@@ -46,6 +57,34 @@
+@@ -46,6 +59,43 @@
      private static BitSet dimensionMap = new BitSet(Long.SIZE << 4);
      private static ConcurrentMap<World, World> weakWorldMap = new MapMaker().weakKeys().weakValues().<World,World>makeMap();
      private static Multiset<Integer> leakedWorlds = HashMultiset.create();
@@ -43,7 +45,7 @@
 +    private static ArrayList<Integer> bukkitDims = new ArrayList<Integer>(); // used to keep track of Bukkit dimensions
 +    private static final String FILE_SEPARATOR = System.getProperty("file.separator");
 +    // Cauldron end
-+    private static final EmptyWorldUnloads<WorldServer> nutEmpty = new EmptyWorldUnloads<WorldServer>(
++    private static final EmptyWorldUnloads<WorldServer, RegistryBatch> nutEmpty = new EmptyWorldUnloads<WorldServer, RegistryBatch>(
 +            Integer.getInteger("nut.unloadDelayTicks", 0), Integer.getInteger("nut.unloadsPerTick", 1)) {
 +        protected boolean stillEmpty(int id, WorldServer w) {
 +            return worlds.get(id) == w && w.provider.dimensionId == id && isDimensionRegistered(id)
@@ -57,8 +59,17 @@
 +        protected boolean busy() {
 +            return ThreadedFileIOBase.threadedIOInstance.nutHasPendingWrites();
 +        }
-+        protected boolean unload(WorldServer w) {
-+            return MinecraftServer.getServer().server.unloadWorld(w.getWorld(), true);
++        protected RegistryBatch createBatch() {
++            return WorldSaveBatch.forUnloadGroup();
++        }
++        protected boolean unload(WorldServer w, RegistryBatch batch) {
++            try (WorldSaveBatch.UnloadScope scope = batch == null ? null :
++                    new WorldSaveBatch.UnloadScope(batch, w.getSaveHandler(), w.getWorldInfo())) {
++                return MinecraftServer.getServer().server.unloadWorld(w.getWorld(), true);
++            } finally {
++                if (batch != null && Boolean.getBoolean("nut.unloadTimings"))
++                    FMLLog.info("[NutUnload] dim=%d %s", w.provider.dimensionId, batch.stats());
++            }
 +        }
 +        protected void report(int id, String action, int ticks, long elapsedMs, long unloadMs) {
 +            if (Boolean.getBoolean("nut.unloadTimings") || "limit".equals(action))
@@ -69,7 +80,7 @@
  
      public static boolean registerProviderType(int id, Class<? extends WorldProvider> provider, boolean keepLoaded)
      {
-@@ -53,7 +92,23 @@
+@@ -53,7 +103,23 @@
          {
              return false;
          }
@@ -93,7 +104,7 @@
          spawnSettings.put(id, keepLoaded);
          return true;
      }
-@@ -157,28 +212,33 @@
+@@ -157,28 +223,33 @@
  
      public static Integer[] getIDs(boolean check)
      {
@@ -141,7 +152,7 @@
          return getIDs();
      }
      public static Integer[] getIDs()
-@@ -191,12 +251,24 @@
+@@ -191,12 +262,24 @@
 +        if (nutEmpty.enabled()) nutEmpty.cancel(id);
          if (world != null)
          {
@@ -167,7 +178,7 @@
              worlds.remove(id);
              MinecraftServer.getServer().worldTickTimes.remove(id);
              FMLLog.info("Unloading dimension %d", id);
-@@ -224,6 +296,7 @@
+@@ -224,6 +307,7 @@
      }
  
      public static void initDimension(int dim) {
@@ -175,7 +186,7 @@
          WorldServer overworld = getWorld(0);
          if (overworld == null)
          {
-@@ -231,6 +304,12 @@
+@@ -231,6 +315,12 @@
          }
          try
          {
@@ -188,7 +199,7 @@
              DimensionManager.getProviderType(dim);
          }
          catch (Exception e)
-@@ -242,9 +321,63 @@
+@@ -242,9 +332,63 @@
          ISaveHandler savehandler = overworld.getSaveHandler();
          WorldSettings worldSettings = new WorldSettings(overworld.getWorldInfo());
  
@@ -253,7 +264,7 @@
          if (!mcServer.isSinglePlayer())
          {
              world.getWorldInfo().setGameType(mcServer.getGameType());
-@@ -253,6 +386,79 @@
+@@ -253,6 +397,79 @@
          mcServer.func_147139_a(mcServer.func_147135_j());
      }
  
@@ -333,7 +344,7 @@
      public static WorldServer getWorld(int id)
      {
          return worlds.get(id);
-@@ -266,7 +472,7 @@
+@@ -266,7 +483,7 @@
      public static boolean shouldLoadSpawn(int dim)
      {
          int id = getProviderType(dim);
@@ -342,7 +353,7 @@
      }
  
      static
-@@ -306,7 +512,17 @@
+@@ -306,7 +523,17 @@
      }
  
 +    // Only the core's last-chunk transition is eligible. Direct Forge and
@@ -361,7 +372,7 @@
      }
  
      /*
-@@ -315,26 +531,10 @@
+@@ -315,26 +542,10 @@
      public static void unloadWorlds(Hashtable<Integer, long[]> worldTickTimes) {
          for (int id : unloadQueue) {
              WorldServer w = worlds.get(id);
@@ -391,7 +402,7 @@
          }
          unloadQueue.clear();
 +        nutEmpty.tick();
-@@ -425,4 +625,45 @@
+@@ -425,4 +636,45 @@
              return null;
          }
      }

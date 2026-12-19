@@ -13,9 +13,10 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * Confined to a single saveAllWorlds call. Even within a tick, another mod can
- * register or remap IDs in a save event. Compare every input to serializeInto
- * (including iteration order) for each world. A count or hash alone is unsafe.
+ * One saveAllWorlds call or one group of simultaneous automatic unload
+ * requests. Keep only strings, primitive IDs and sealed NBT bytes between
+ * requests. Compare every input to serializeInto (including iteration order)
+ * for each world. A count or hash alone is unsafe even within one tick.
  */
 public final class RegistryBatch {
     private NutItemData.Image image;

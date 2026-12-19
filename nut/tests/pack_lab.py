@@ -202,6 +202,7 @@ def launch(folder, args):
              "-Dnut.lab.stallMs=" + str(args.stall_ms), "-Dnut.unloadDelayTicks=" + str(args.unload_delay_ticks),
              "-Dnut.unloadTimings=true",
              "-Dnut.unloadsPerTick=" + str(args.unloads_per_tick),
+             "-Dnut.packUnloadItemData=" + str(args.pack_unload_items).lower(),
              "-Dnut.lab.unloadScenario=" + args.unload_scenario,
              "-Dnut.lab.cycleWorlds=" + str(args.cycle_worlds),
              "-Dnut.lab.priority=" + str(args.probe_priority).lower(),
@@ -294,6 +295,11 @@ def launch(folder, args):
         require([lap[0] for lap in laps] == ["1", "2"], "incomplete unload cycle")
         for i in range(1100, 1100 + args.cycle_worlds):
             require(result.count("NutProbe unloadSave=PERSONAL_DIM_%d " % i) == 2, "wrong unload event count")
+        if args.pack_unload_items and args.cycle_worlds > 1:
+            hits = re.findall(r"\[NutUnload\] dim=\d+ itemDataHits=(\d+) itemDataInvalidations=(\d+)", result)
+            expected_hits = [(str(i), "0") for i in range(args.cycle_worlds)] * 2
+            require(hits == expected_hits, "expected one validated registry per group, got " + str(hits[:12]))
+            print("verified independent unload registry groups", len(hits), "writes,", 2 * (args.cycle_worlds - 1), "hits")
         if args.machines:
             require(result.count("NutProbe cycleGT GT machines=%d " % (args.cycle_worlds * args.machines)) == 2,
                     "missing hotloaded GT machines")
@@ -428,6 +434,7 @@ if __name__ == "__main__":
     parser.add_argument("--stock-tables", action="store_true")
     parser.add_argument("--poll-io", action="store_true")
     parser.add_argument("--pack-items", action="store_true")
+    parser.add_argument("--pack-unload-items", action="store_true", help="reuse verified ItemData in one group of requests")
     parser.add_argument("--parallel-chunks", action="store_true")
     parser.add_argument("--compact", action="store_true", help="keep only each test marker's chunk loaded")
     args = parser.parse_args()
@@ -435,6 +442,7 @@ if __name__ == "__main__":
         args.compact and not args.in_flight and not args.sustain and not args.stall_ms)), "invalid cycle scenario")
     require(0 <= args.stall_ms <= 45000 and 0 <= args.unload_delay_ticks <= 1200, "invalid delay")
     require(0 <= args.unloads_per_tick <= 256, "invalid automatic unload limit")
+    require(not args.pack_unload_items or args.pack_items and args.unload_delay_ticks, "enable pack-items and unload scheduling")
     require(not args.stall_ms or not args.flush_probe, "independent probes only")
     require(args.unload_scenario == "auto" or (args.unload_scenario == "overlap" and not args.stall_ms)
             or (args.unload_scenario != "overlap" and args.unload_delay_ticks and args.stall_ms), "invalid scenario")

@@ -16,6 +16,8 @@ public final class WorldSaveBatch implements AutoCloseable {
     private static final boolean MERGE = Boolean.parseBoolean(System.getProperty("nut.mergeWorldConfigs", "true"));
     private static final ThreadLocal<WorldSaveBatch> CURRENT = new ThreadLocal<>();
     private static final boolean PACK_ITEMS = Boolean.getBoolean("nut.packItemData");
+    private static final boolean PACK_UNLOAD = PACK_ITEMS && Boolean.getBoolean("nut.packUnloadItemData");
+    private static final ThreadLocal<UnloadScope> UNLOAD = new ThreadLocal<>();
 
     private final RegistryBatch registry;
     private final WorldSaveBatch previous = CURRENT.get();
@@ -38,6 +40,41 @@ public final class WorldSaveBatch implements AutoCloseable {
     public static RegistryBatch registry() {
         WorldSaveBatch batch = CURRENT.get();
         return batch == null ? null : batch.registry;
+    }
+
+    public static RegistryBatch forUnloadGroup() {
+        return PACK_UNLOAD ? new RegistryBatch() : null;
+    }
+
+    /** Bind only the intended save on the server thread. A nested bulk save,
+     * shutdown pass or unrelated world must not inherit the unload group. */
+    public static final class UnloadScope implements AutoCloseable {
+        private final UnloadScope previous = UNLOAD.get();
+        private final Object handler, info;
+        private RegistryBatch group;
+
+        public UnloadScope(RegistryBatch group, Object handler, Object info) {
+            this.group = group;
+            this.handler = handler;
+            this.info = info;
+            UNLOAD.set(this);
+        }
+
+        @Override public void close() {
+            if (previous == null) UNLOAD.remove();
+            else UNLOAD.set(previous);
+        }
+    }
+
+    public static RegistryBatch registry(Object handler, Object info) {
+        WorldSaveBatch batch = CURRENT.get();
+        if (batch != null) return batch.registry;
+        if (!PACK_UNLOAD) return null;
+        UnloadScope current = UNLOAD.get();
+        if (current == null || current.handler != handler || current.info != info) return null;
+        RegistryBatch result = current.group;
+        current.group = null; // at most one matching FML write per actual unload
+        return result;
     }
 
     public static void levelSaved(long start) {

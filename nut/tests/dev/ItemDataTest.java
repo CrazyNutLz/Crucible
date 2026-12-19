@@ -5,6 +5,7 @@ import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.nbt.NBTTagList;
 import net.minecraft.nbt.NutItemData;
 import net.minecraftforge.cauldron.configuration.WorldSaveBatch;
+import io.github.crucible.nut.RegistryBatch;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -142,5 +143,44 @@ public final class ItemDataTest {
     public static void main(String[] args) throws Exception {
         copies();
         validation();
+        unloadScope();
+    }
+
+    private static void unloadScope() throws Exception {
+        RegistryBatch group = WorldSaveBatch.forUnloadGroup();
+        boolean enabled = Boolean.getBoolean("nut.packUnloadItemData") && Boolean.getBoolean("nut.packItemData");
+        require((group != null) == enabled);
+        if (!enabled) return;
+        Object handler = new Object();
+        Object info = new Object();
+        require(WorldSaveBatch.registry(handler, info) == null);
+        try (WorldSaveBatch.UnloadScope outer = new WorldSaveBatch.UnloadScope(group, handler, info)) {
+            require(WorldSaveBatch.registry(handler, new Object()) == null);
+            require(WorldSaveBatch.registry(new Object(), info) == null);
+            require(WorldSaveBatch.registry() == null);
+            java.util.concurrent.FutureTask<RegistryBatch> other =
+                    new java.util.concurrent.FutureTask<>(() -> WorldSaveBatch.registry(handler, info));
+            new Thread(other).start();
+            require(other.get() == null);
+            try (WorldSaveBatch shutdown = new WorldSaveBatch(false)) {
+                require(WorldSaveBatch.registry(handler, info) == null);
+            }
+            try (WorldSaveBatch auto = new WorldSaveBatch(true)) {
+                require(WorldSaveBatch.registry(handler, info) == WorldSaveBatch.registry());
+                require(WorldSaveBatch.registry(handler, info) != group);
+            }
+            RegistryBatch nested = WorldSaveBatch.forUnloadGroup();
+            try (WorldSaveBatch.UnloadScope next = new WorldSaveBatch.UnloadScope(nested, handler, info)) {
+                require(WorldSaveBatch.registry(handler, info) == nested && nested != group);
+                throw new java.io.IOException("test");
+            } catch (java.io.IOException expected) { }
+            require(WorldSaveBatch.registry(handler, info) == group);
+            require(WorldSaveBatch.registry(handler, info) == null);
+        }
+        try (WorldSaveBatch.UnloadScope cancelled = new WorldSaveBatch.UnloadScope(group, handler, info)) {
+            // Unload listener vetoes the request before FML writes anything.
+        }
+        require(WorldSaveBatch.registry(handler, info) == null);
+        System.out.println("PASS: one-use, owner-checked unload registry, nested, veto and exceptional cleanup");
     }
 }

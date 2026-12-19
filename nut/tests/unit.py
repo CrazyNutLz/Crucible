@@ -38,8 +38,9 @@ with tempfile.TemporaryDirectory() as temp:
     run_test("FlushTest", classpath=dev_cp + os.pathsep + str(next(libs.rglob("jopt-simple-4.5.jar"))))
     for mode in ("true", "false"):
         run_test("FileQueueTest", flags=["-Dnut.notifyIO=" + mode], classpath=dev_cp)
-    run_test("cpw.mods.fml.common.registry.ItemDataTest", flags=["-Dnut.packItemData=true", "-Dnut.saveTimings=false"],
-             classpath=dev_cp)
+    for mode in ("true", "false"):
+        run_test("cpw.mods.fml.common.registry.ItemDataTest", flags=["-Dnut.packItemData=true",
+                 "-Dnut.packUnloadItemData=" + mode, "-Dnut.saveTimings=false"], classpath=dev_cp)
     for flags in ([], ["-Dnut.mergeWorldConfigs=false", "-Dnut.saveTimings=false"]):
         with tempfile.TemporaryDirectory(dir=temp) as run:
             output = subprocess.check_output(["java", *flags, "-cp", cp, "BatchTest"], cwd=run, text=True,

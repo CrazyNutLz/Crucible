@@ -6,9 +6,10 @@ import java.util.Map;
 
 /** A deterministic clock, including actions a synchronous unload listener can take. */
 public final class EmptyWorldUnloadsTest {
-    static final class Fixture extends EmptyWorldUnloads<Object> {
+    static final class Fixture extends EmptyWorldUnloads<Object, Object> {
         final Map<Integer, Object> worlds = new HashMap<>();
         final List<Object> events = new ArrayList<>();
+        final List<Object> groups = new ArrayList<>();
         final List<String> reports = new ArrayList<>();
         boolean empty = true, canWait = true, busy = true, accept = true;
         Runnable listener;
@@ -26,8 +27,10 @@ public final class EmptyWorldUnloadsTest {
         protected boolean stillEmpty(int id, Object world) { return worlds.get(id) == world && empty; }
         protected boolean busy() { return busy; }
         protected boolean canWait(Object world) { return canWait; }
-        protected boolean unload(Object world) {
+        protected Object createBatch() { return new Object(); }
+        protected boolean unload(Object world, Object group) {
             events.add(world);
+            groups.add(group);
             if (listener != null) listener.run();
             return accept;
         }
@@ -105,7 +108,16 @@ public final class EmptyWorldUnloadsTest {
         for (int i = 0; i < 8; ++i) {
             burst.tick();
             expect(burst.events.size() == i + 1 && burst.events.get(i) == burst.worlds.get(i));
+            expect(burst.groups.get(i) != null && burst.groups.get(i) == burst.groups.get(0));
         }
+        burst.add(8);
+        burst.add(9);
+        burst.tick();
+        burst.add(10);
+        burst.tick();
+        burst.tick();
+        expect(burst.groups.get(8) != burst.groups.get(0) && burst.groups.get(8) == burst.groups.get(9));
+        expect(burst.groups.get(10) == null);
         Fixture grouped = new Fixture(1, 2);
         grouped.busy = false;
         for (int i = 0; i < 7; ++i) grouped.add(i);

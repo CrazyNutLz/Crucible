@@ -107,7 +107,7 @@ public class FMLContainer extends DummyModContainer implements WorldAccessContai
         fmlData.setTag("ModList", list);
         // name <-> id mappings
         FMLLog.fine("Gathering id map for writing to world save %s", info.getWorldName());
-        RegistryBatch batch = WorldSaveBatch.registry();
+        RegistryBatch batch = WorldSaveBatch.registry(handler, info);
         NBTTagList dataList = batch == null ? null : batch.reuse();
         Set<String> blockSubs;
         Set<String> itemSubs;
