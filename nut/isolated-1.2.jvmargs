@@ -1,0 +1,35 @@
+# GTNH 2.9.0 isolated lab only. These options do not set up network isolation or select a world.
+-Dnut.gzipWorkers=2
+-Dnut.parallelChunks=true
+-Dnut.reuseDeflaters=true
+-Dnut.reuseChunkBytes=true
+-Dnut.compactGzipBuffers=true
+-Dnut.coalesceGzipWrites=true
+-Dnut.sharedChecksums=true
+
+# Verify registry content and lists on the game thread before sharing immutable blocks.
+-Dnut.packItemData=true
+-Dnut.directRegistryCheck=true
+-Dnut.packSaveLists=true
+-Dnut.streamSaveLists=true
+-Dnut.sharedListBlocks=true
+
+# Delay eligible empty-world unloads only. Expired bursts can extend residency beyond the delay.
+-Dnut.unloadDelayTicks=900
+-Dnut.unloadsPerTick=1
+-Dnut.paceExpiredUnloads=true
+-Dnut.packUnloadItemData=true
+-Dnut.joinForgeUnloads=true
+
+# Core queries, I/O notification and region headers.
+-Dnut.sparseChunks=true
+-Dnut.rangeChecks=true
+-Dnut.notifyIO=true
+-Dnut.bulkRegionHeaders=true
+-Dnut.compactChunkIndex=true
+-Dnut.fastIntervals=true
+-Dnut.singleTicketLookup=true
+
+# Diagnostics only. tickReport does not set the autosave period.
+-Dnut.tickReport=6000
+-Dnut.unloadTimings=true
