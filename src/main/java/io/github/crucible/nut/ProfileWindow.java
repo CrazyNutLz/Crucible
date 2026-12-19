@@ -8,6 +8,7 @@ final class ProfileWindow {
     final Dimensions worlds;
     final Samples types, locations, listeners;
     private final int listenerStride;
+    private final long[] tileChecks;
     long listenerCalls, listenerSamples, listenerNanos;
     long calls, updates, samples, sampledNs, incomplete, totalWorldNs, totalTileNs;
     private final long[] phases = new long[4];
@@ -24,18 +25,28 @@ final class ProfileWindow {
     }
 
     ProfileWindow(int dimensions, int machines, int coordinates, boolean estimate, int listenerStride) {
+        this(dimensions, machines, coordinates, estimate, listenerStride, false);
+    }
+
+    ProfileWindow(int dimensions, int machines, int coordinates, boolean estimate, int listenerStride, boolean checks) {
+        tileChecks = checks ? new long[TileChecks.SIZE] : null;
         this.listenerStride = listenerStride;
         listeners = listenerStride == 0 ? null : new Samples(1024);
         all = estimate ? new ParallelEstimate() : null;
         worldTick = estimate ? new ParallelEstimate() : null;
         tiles = estimate ? new ParallelEstimate() : null;
-        worlds = new Dimensions(dimensions);
+        worlds = new Dimensions(dimensions, checks);
         types = new Samples(machines);
         locations = new Samples(coordinates);
     }
 
     void world(int id, long nanos, long tileNs, long tiles, long[] costs) {
+        world(id, nanos, tileNs, tiles, costs, null);
+    }
+
+    void world(int id, long nanos, long tileNs, long tiles, long[] costs, long[] checks) {
         calls++;
+        if (checks != null) TileChecks.sum(tileChecks, 0, checks);
         updates += tiles;
         totalWorldNs += nanos;
         totalTileNs += tileNs;
@@ -48,7 +59,7 @@ final class ProfileWindow {
                 this.tiles.add(tileNs);
             }
         }
-        worlds.record(id, nanos, tileNs, tiles, costs);
+        worlds.record(id, nanos, tileNs, tiles, costs, checks);
     }
 
     void endTick() {
@@ -96,12 +107,14 @@ final class ProfileWindow {
                 + " sampledNs=" + sampledNs + " incomplete=" + incomplete
                 + " droppedWindows=" + discarded + " overflowWorlds=" + worlds.missed
                 + " overflowTypes=" + types.missed + " overflowPositions=" + locations.missed
-                + " worldNs=" + totalWorldNs + " tileNs=" + totalTileNs + detail(phases, 0) + estimates() + listenerStats());
+                + " worldNs=" + totalWorldNs + " tileNs=" + totalTileNs + detail(phases, 0) + estimates() + listenerStats()
+                + TileChecks.stats(tileChecks, 0));
         for (int i : worlds.top(limit)) {
             if (i < 0) break;
             sink.accept(tag + " dim=" + worlds.ids[i] + " calls=" + worlds.count[i]
                     + " worldNs=" + worlds.total[i] + " peakNs=" + worlds.peak[i]
-                    + " tileNs=" + worlds.tileTime[i] + " updates=" + worlds.updates[i] + detail(worlds.phases, 4 * i));
+                    + " tileNs=" + worlds.tileTime[i] + " updates=" + worlds.updates[i] + detail(worlds.phases, 4 * i)
+                    + TileChecks.stats(worlds.checks, i));
         }
         types.publish(tag, sink, limit, false);
         locations.publish(tag, sink, limit, true);
@@ -116,6 +129,7 @@ final class ProfileWindow {
     void clear() {
         calls = updates = samples = sampledNs = incomplete = 0;
         totalWorldNs = totalTileNs = 0;
+        if (tileChecks != null) Arrays.fill(tileChecks, 0L);
         detailed = false;
         Arrays.fill(phases, 0);
         if (all != null) {
@@ -191,17 +205,18 @@ final class ProfileWindow {
 
     static final class Dimensions extends Ranking {
         final int[] ids;
-        final long[] tileTime, updates, phases;
+        final long[] tileTime, updates, phases, checks;
 
-        Dimensions(int capacity) {
+        Dimensions(int capacity, boolean inspect) {
             super(capacity);
+            checks = inspect ? new long[TileChecks.SIZE * capacity] : null;
             ids = new int[capacity];
             phases = new long[4 * capacity];
             tileTime = new long[capacity];
             updates = new long[capacity];
         }
 
-        void record(int id, long nanos, long tileNs, long tiles, long[] costs) {
+        void record(int id, long nanos, long tileNs, long tiles, long[] costs, long[] decisions) {
             int p = slot(id);
             int i;
             while ((i = index[p] - 1) >= 0 && ids[i] != id) p = (p + 1) & (index.length - 1);
@@ -210,11 +225,13 @@ final class ProfileWindow {
                 if (i < 0) return;
                 ids[i] = id;
                 tileTime[i] = updates[i] = 0;
+                if (checks != null) Arrays.fill(checks, i * TileChecks.SIZE, (i + 1) * TileChecks.SIZE, 0L);
                 if (costs != null) Arrays.fill(phases, 4 * i, 4 * i + 4, 0);
             }
             add(i, nanos);
             if (costs != null)
                 for (int j = 0; j < 4; ++j) phases[4 * i + j] += costs[j];
+            if (decisions != null) TileChecks.sum(checks, i, decisions);
             tileTime[i] += tileNs;
             updates[i] += tiles;
         }

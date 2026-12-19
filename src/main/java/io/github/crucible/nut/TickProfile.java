@@ -15,6 +15,7 @@ import org.apache.logging.log4j.LogManager;
 public final class TickProfile {
     public static final int FORGE = 0, WORLD = 1, ENTITIES = 2, TRACKER = 3;
     public static final TickProfile ACTIVE = create();
+    private static final boolean CHECKS = ACTIVE != null && ACTIVE.checks != null;
     private static final boolean PHASES = ACTIVE != null && Boolean.getBoolean("nut.profilePhases");
 
     private static TickProfile create() {
@@ -33,6 +34,7 @@ public final class TickProfile {
     private final int ticks, stride, limit, listenerStride;
     private int listenerRemaining, listenerChoice, listenerRandom = 0x61c88647;
     private boolean inListener;
+    private final TileChecks checks;
     private final boolean metaIds;
     private final Consumer<String> sink;
     private final ThreadPoolExecutor reporter;
@@ -57,8 +59,10 @@ public final class TickProfile {
         boolean estimate = Boolean.getBoolean("nut.profilePhases") && Boolean.getBoolean("nut.profileParallel");
         int rate = Integer.getInteger("nut.listenerStride", 0);
         listenerStride = rate > 0 && rate <= 65536 && Integer.bitCount(rate) == 1 ? rate : 0;
-        active = new ProfileWindow(1024, 1024, slots, estimate, listenerStride);
-        spare = new AtomicReference<ProfileWindow>(new ProfileWindow(1024, 1024, slots, estimate, listenerStride));
+        checks = Boolean.getBoolean("nut.profileTileChecks") ? new TileChecks(stride) : null;
+        active = new ProfileWindow(1024, 1024, slots, estimate, listenerStride, checks != null);
+        spare = new AtomicReference<ProfileWindow>(new ProfileWindow(1024, 1024, slots, estimate,
+                listenerStride, checks != null));
         reporter = new ThreadPoolExecutor(0, 1, 60, TimeUnit.SECONDS, new ArrayBlockingQueue<Runnable>(1), r -> {
             Thread t = new Thread(r, "Nut-Profile");
             t.setDaemon(true);
@@ -72,6 +76,7 @@ public final class TickProfile {
         if (owner != Thread.currentThread()) return;
         dimension = id;
         if (PHASES) java.util.Arrays.fill(phaseNs, 0);
+        if (checks != null) checks.reset();
         tileTime = updates = depth = 0;
         inside = true;
         measuring = false;
@@ -112,6 +117,24 @@ public final class TickProfile {
         if (token == 0 || owner != Thread.currentThread() || !inListener) return;
         inListener = false;
         if (token != 1) active.listener(name, end, System.nanoTime() - token);
+    }
+
+    private static boolean inspecting() {
+        return CHECKS && ACTIVE.owner == Thread.currentThread() && ACTIVE.depth == 1;
+    }
+
+    public static void visitingTile() {
+        if (inspecting()) ACTIVE.checks.begin();
+    }
+
+    public static boolean tileDecision(boolean allowed, int step) {
+        if (inspecting()) ACTIVE.checks.decision(allowed, step);
+        return allowed;
+    }
+
+    public static boolean tileTimeAvailable(boolean available) {
+        if (!available && inspecting()) ACTIVE.checks.limited();
+        return available;
     }
 
     public void beginTiles() {
@@ -162,7 +185,8 @@ public final class TickProfile {
 
     public void endWorld(long elapsed) {
         if (owner != Thread.currentThread() || !inside) return;
-        active.world(dimension, elapsed, tileTime, updates, PHASES ? phaseNs : null);
+        active.world(dimension, elapsed, tileTime, updates, PHASES ? phaseNs : null,
+                checks == null ? null : checks.counts);
         inside = false;
         depth = 0;
     }

@@ -24,6 +24,9 @@ with tempfile.TemporaryDirectory() as temp:
     run_test("HashedIteratorTest")
     run_test("io.github.crucible.nut.SharedChecksumTest")
     run_test("io.github.crucible.nut.TickProfileTest")
+    for mode, stride in (("false", 1), ("true", 1), ("true", 32), ("true", 128)):
+        run_test("io.github.crucible.nut.TileChecksTest", flags=["-Dnut.profileTicks=100",
+                 "-Dnut.profileTileChecks=" + mode, "-Dnut.profileStride=" + str(stride)])
     run_test("io.github.crucible.nut.CompressionActivityTest")
     for workers in (0, 1, 2, 3):
         run_test("io.github.crucible.nut.PacketCompressionTest", flags=["-Dnut.packetWorkers=" + str(workers)])

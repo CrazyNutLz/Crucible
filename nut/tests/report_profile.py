@@ -30,12 +30,33 @@ def parse(text):
 PHASES = ("forgeNs", "tickNs", "entityNs", "trackerNs")
 
 
-def verify(text, period, stride, dimensions, machines, rounds, phases=False):
+DECISIONS = ("teNull", "teInvalid", "teNoWorld", "tePolicy", "teMissing", "teAdmitted")
+CHECKS = (*DECISIONS, "teVisited", "teLimited", "teCheckSamples", "teCheckNs")
+
+
+def verify_decisions(head, dims):
+    for row in (head, *dims):
+        values = {k: int(row[k]) for k in CHECKS}
+        need(min(values.values()) >= 0, "negative tile counter")
+        need(sum(values[k] for k in DECISIONS) == values["teVisited"], "unaccounted tile entry")
+        need(values["teAdmitted"] == int(row["updates"]), "admitted tile did not update")
+        need(values["teCheckNs"] <= int(row["tileNs"]) and values["teCheckSamples"] <= values["teVisited"],
+             "tile samples exceeded scheduler")
+    for key in CHECKS:
+        need(sum(int(d[key]) for d in dims) <= int(head[key]), ("invalid tile total", key))
+
+
+def verify(text, period, stride, dimensions, machines, rounds, phases=False, checks=False):
     windows = parse(text)
     need(len(windows) >= rounds - 1, "too few completed windows")
     found, positions, timed = False, set(), 0
-    cumulative = 0
+    cumulative = checked = 0
     for i, (head, dims, types, coords) in enumerate(windows):
+        need(("teVisited" in head) == checks, "unexpected tile check mode")
+        if checks:
+            verify_decisions(head, dims)
+            checked += int(head["teCheckSamples"]) * stride - int(head["teVisited"])
+            need(abs(checked) < stride, ("wrong tile check sample count", head))
         updates, samples = int(head["updates"]), int(head["samples"])
         need(int(head["ticks"]) == period and int(head["stride"]) == stride, head)
         need(int(head["window"]) == i + 1 and int(head["worlds"]) > 0, head)
@@ -122,6 +143,14 @@ def report(folder, skip=0):
     for key in ("updates", "samples", "sampledNs", "incomplete", "overflowWorlds", "overflowTypes", "overflowPositions"):
         print(key, sum(int(w[0][key]) for w in windows))
     print("dropped windows through last report", windows[-1][0]["droppedWindows"])
+    if all("teVisited" in w[0] for w in windows):
+        for head, dims, *_ in windows:
+            verify_decisions(head, dims)
+        totals = {k: sum(int(w[0][k]) for w in windows) for k in CHECKS}
+        print("Tile decisions", totals)
+        if totals["teCheckSamples"]:
+            print("Eligibility ns per sampled visit including instrumentation",
+                  round(totals["teCheckNs"] / totals["teCheckSamples"], 2))
     if all("forgeNs" in row[0] for row in windows):
         ticks = sum(int(w[0]["ticks"]) for w in windows)
         summary = {k: sum(int(w[0][k]) for w in windows) / ticks / 1e6 for k in ("worldNs", *PHASES, "tileNs")}
