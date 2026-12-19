@@ -28,6 +28,20 @@ def git(*args):
     return subprocess.check_output(["git", *args], cwd=ROOT, text=True, encoding="utf8").strip()
 
 
+def check_profile(data, run):
+    """The portable file must contain only the exact tested core properties."""
+    lines = [line.strip() for line in data.decode("utf8").splitlines()]
+    requested = [line for line in lines if line and not line.startswith("#")]
+    tested = [line for line in run["flags"] if line.startswith("-Dnut.") and not line.startswith("-Dnut.lab.")]
+    need(requested and tested, "no tested core flags")
+    for group in (requested, tested):
+        need(all(re.fullmatch(r"-Dnut\.[a-zA-Z][a-zA-Z0-9]*=(?:true|false|\d+)", s) for s in group),
+             "unsupported setting in the lab profile")
+        need(len(group) == len({s.split("=", 1)[0] for s in group}), "duplicate core setting")
+    need(set(requested) == set(tested), "lab profile differs from the completed run")
+    return len(tested)
+
+
 def build(path, settings=None):
     lab = path.resolve(strict=True)
     need(lab.parent == BUILD and lab.name.startswith("nut-pack-"), "isolated test directory required")
@@ -48,7 +62,11 @@ def build(path, settings=None):
         doc = NUT / name
         need(doc.resolve(strict=True) == doc, "linked note")
         need(not git("status", "--porcelain", "--", doc.relative_to(ROOT).as_posix()), "uncommitted " + name)
+        need(git("ls-files", "--", doc.relative_to(ROOT).as_posix()), "untracked note " + name)
         files["nut/" + name] = doc.read_bytes()
+    if settings:
+        count = check_profile(files["nut/isolated-1.2.jvmargs"], run)
+        print("verified exact tested properties", count)
     files["REVISION.txt"] = ("Core " + commit + "\nNotes " + git("rev-parse", "HEAD")
                              + "\nIsolated tests only. No world, plugin, MOD or server configuration included.\n").encode()
     files["SHA256SUMS.txt"] = "".join(sha(data) + "  " + name + "\n" for name, data in files.items()).encode()
