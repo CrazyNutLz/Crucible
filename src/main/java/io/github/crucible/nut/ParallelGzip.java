@@ -39,6 +39,8 @@ public final class ParallelGzip extends OutputStream {
     private static final AtomicLong parallelFiles = new AtomicLong();
     private static final AtomicLong completed = new AtomicLong();
     private static final AtomicLong fallbacks = new AtomicLong();
+    private static final AtomicLong regionBlocks = new AtomicLong();
+    private static final AtomicLong regionFallbacks = new AtomicLong();
     private static final AtomicLong sharedWrites = new AtomicLong();
     private static final AtomicLong sharedJobs = new AtomicLong();
 
@@ -70,6 +72,7 @@ public final class ParallelGzip extends OutputStream {
         return "gzipWorkers=" + WORKERS + " gzipFilesTotal=" + parallelFiles.get()
                 + " gzipBlocksTotal=" + completed.get() + " gzipSharedJobsTotal=" + sharedJobs.get()
                 + " gzipSharedWritesTotal=" + sharedWrites.get() + " " + ChunkDeflater.stats()
+                + " zlibBlocksTotal=" + regionBlocks.get() + " zlibFallbacksTotal=" + regionFallbacks.get()
                 + " gzipFallbacksTotal=" + fallbacks.get();
     }
 
@@ -219,12 +222,12 @@ public final class ParallelGzip extends OutputStream {
             if (!shared && future != null) future.cancel(false);
         }
 
-        byte[] bytes() throws IOException {
+        byte[] bytes(boolean region) throws IOException {
             if (future != null) {
                 try {
                     byte[] bytes = future.get(2, TimeUnit.SECONDS);
                     if (shared) sharedWrites.incrementAndGet();
-                    else completed.incrementAndGet();
+                    else (region ? regionBlocks : completed).incrementAndGet();
                     return bytes;
                 } catch (InterruptedException interrupted) {
                     Thread.currentThread().interrupt();
@@ -233,7 +236,7 @@ public final class ParallelGzip extends OutputStream {
                 }
                 cancel();
             }
-            fallbacks.incrementAndGet();
+            (region ? regionFallbacks : fallbacks).incrementAndGet();
             return block.deflate(false);
         }
     }
@@ -278,7 +281,7 @@ public final class ParallelGzip extends OutputStream {
             checksum = region ? new Adler32() : new CRC32();
             target.write(region ? ZLIB : HEADER);
         }
-        if (pending.size() >= WINDOW) target.write(pending.removeFirst().bytes());
+        if (pending.size() >= WINDOW) target.write(pending.removeFirst().bytes(region));
         part.block.checksum(checksum);
         size += part.block.size();
         pending.addLast(part);
@@ -295,7 +298,7 @@ public final class ParallelGzip extends OutputStream {
         size += current.size();
         // Keep the producer busy with the tail while earlier blocks run in parallel.
         byte[] last = current.deflate(true);
-        while (!pending.isEmpty()) target.write(pending.removeFirst().bytes());
+        while (!pending.isEmpty()) target.write(pending.removeFirst().bytes(region));
         target.write(last);
         if (region) {
             // RFC 1950 uses a big-endian Adler-32, without an uncompressed size.

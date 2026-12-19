@@ -21,18 +21,19 @@
  public class BiomeDecorator
  {
      public World currentWorld;
-@@ -61,6 +67,10 @@
+@@ -61,6 +67,11 @@
      public int clayPerChunk;
      public int bigMushroomsPerChunk;
      public boolean generateLakes;
-+    private final List<Chunk> chunksToUnload = new ArrayList<Chunk>(); // Spigot
++    private List<Chunk> chunksToUnload = new ArrayList<Chunk>(); // Spigot
++    private static final boolean NUT_ISOLATE_TREE = Boolean.parseBoolean(System.getProperty("nut.magicTreeGuard", "true"));
 +    private final java.util.concurrent.locks.ReentrantLock decorateLock = new java.util.concurrent.locks.ReentrantLock(); // Thermos - prevent decorator crashes
 +    private WorldGenAbstractTree nutActiveMagicTree;
 +    private boolean nutReportedTreeReentry;
      private static final String __OBFID = "CL_00000164";
  
      public BiomeDecorator()
-@@ -92,24 +102,60 @@
+@@ -92,24 +103,63 @@
  
      public void decorateChunk(World p_150512_1_, Random p_150512_2_, BiomeGenBase p_150512_3_, int p_150512_4_, int p_150512_5_)
      {
@@ -58,8 +59,10 @@
 +      World outerWorld = currentWorld;
 +      Random outerRandom = randomGenerator;
 +      int outerX = chunk_X, outerZ = chunk_Z;
++      List<Chunk> outerChunks = nutActiveMagicTree != null && decorateLock.getHoldCount() > 1 ? chunksToUnload : null;
 +      
 +      try {
++            if (outerChunks != null) chunksToUnload = new ArrayList<Chunk>();
 +            //throw new RuntimeException("Already decorating!!");
 +            // TODO Runtime with Timeout https://stackoverflow.com/questions/2275443/how-to-timeout-a-thread
 +            /*System.out.println("[Thermos] Already Decorating a Chunk! Waiting...");
@@ -84,7 +87,8 @@
 +            // this.randomGenerator = null; //Crucible note - does not setting this to null causes any consequences?
 +      } finally {
 +          // Nested decoration can overwrite the caller's world and chunk coordinates.
-+          if (nutActiveMagicTree != null && decorateLock.getHoldCount() > 1) {
++          if (outerChunks != null) {
++              chunksToUnload = outerChunks;
 +              currentWorld = outerWorld;
 +              randomGenerator = outerRandom;
 +              chunk_X = outerX;
@@ -102,7 +106,7 @@
          MinecraftForge.EVENT_BUS.post(new DecorateBiomeEvent.Pre(currentWorld, randomGenerator, chunk_X, chunk_Z));
          this.generateOres();
          int i;
-@@ -158,9 +204,39 @@
+@@ -158,9 +208,39 @@
              i1 = this.currentWorld.getHeightValue(k, l);
              WorldGenAbstractTree worldgenabstracttree = p_150513_1_.func_150567_a(this.randomGenerator);
 -            worldgenabstracttree.setScale(1.0D, 1.0D, 1.0D);
@@ -129,7 +133,7 @@
 +                    cpw.mods.fml.common.FMLLog.info("[NutWorld] Isolated recursive magic tree generation");
 +                }
 +            }
-+            else if ("thaumcraft.common.lib.world.WorldGenBigMagicTree".equals(worldgenabstracttree.getClass().getName()))
++            else if (NUT_ISOLATE_TREE && "thaumcraft.common.lib.world.WorldGenBigMagicTree".equals(worldgenabstracttree.getClass().getName()))
 +            {
 +                nutActiveMagicTree = worldgenabstracttree;
 +            }
@@ -146,7 +150,7 @@
 +                nutActiveMagicTree = outer;
              }
          }
-@@ -194,7 +270,7 @@
+@@ -194,7 +274,7 @@
          {
              k = this.chunk_X + this.randomGenerator.nextInt(16) + 8;
              l = this.chunk_Z + this.randomGenerator.nextInt(16) + 8;
@@ -155,7 +159,7 @@
              WorldGenerator worldgenerator = p_150513_1_.getRandomWorldGenForGrass(this.randomGenerator);
              worldgenerator.generate(this.currentWorld, this.randomGenerator, k, i1, l);
          }
-@@ -204,7 +280,7 @@
+@@ -204,7 +284,7 @@
          {
              k = this.chunk_X + this.randomGenerator.nextInt(16) + 8;
              l = this.chunk_Z + this.randomGenerator.nextInt(16) + 8;
@@ -164,7 +168,7 @@
              (new WorldGenDeadBush(Blocks.deadbush)).generate(this.currentWorld, this.randomGenerator, k, i1, l);
          }
  
-@@ -214,7 +290,7 @@
+@@ -214,7 +294,7 @@
              k = this.chunk_X + this.randomGenerator.nextInt(16) + 8;
              l = this.chunk_Z + this.randomGenerator.nextInt(16) + 8;
  
@@ -173,7 +177,7 @@
              {
                  ;
              }
-@@ -229,7 +305,7 @@
+@@ -229,7 +309,7 @@
              {
                  k = this.chunk_X + this.randomGenerator.nextInt(16) + 8;
                  l = this.chunk_Z + this.randomGenerator.nextInt(16) + 8;
@@ -182,7 +186,7 @@
                  this.mushroomBrownGen.generate(this.currentWorld, this.randomGenerator, k, i1, l);
              }
  
-@@ -237,7 +313,7 @@
+@@ -237,7 +317,7 @@
              {
                  k = this.chunk_X + this.randomGenerator.nextInt(16) + 8;
                  l = this.chunk_Z + this.randomGenerator.nextInt(16) + 8;
@@ -191,7 +195,7 @@
                  this.mushroomRedGen.generate(this.currentWorld, this.randomGenerator, k, i1, l);
              }
          }
-@@ -246,7 +322,7 @@
+@@ -246,7 +326,7 @@
          {
              j = this.chunk_X + this.randomGenerator.nextInt(16) + 8;
              k = this.chunk_Z + this.randomGenerator.nextInt(16) + 8;
@@ -200,7 +204,7 @@
              this.mushroomBrownGen.generate(this.currentWorld, this.randomGenerator, j, l, k);
          }
  
-@@ -254,7 +330,7 @@
+@@ -254,7 +334,7 @@
          {
              j = this.chunk_X + this.randomGenerator.nextInt(16) + 8;
              k = this.chunk_Z + this.randomGenerator.nextInt(16) + 8;
@@ -209,7 +213,7 @@
              this.mushroomRedGen.generate(this.currentWorld, this.randomGenerator, j, l, k);
          }
  
-@@ -263,7 +339,7 @@
+@@ -263,7 +343,7 @@
          {
              k = this.chunk_X + this.randomGenerator.nextInt(16) + 8;
              l = this.chunk_Z + this.randomGenerator.nextInt(16) + 8;
@@ -218,7 +222,7 @@
              this.reedGen.generate(this.currentWorld, this.randomGenerator, k, i1, l);
          }
  
-@@ -271,7 +347,7 @@
+@@ -271,7 +351,7 @@
          {
              k = this.chunk_X + this.randomGenerator.nextInt(16) + 8;
              l = this.chunk_Z + this.randomGenerator.nextInt(16) + 8;
@@ -227,7 +231,7 @@
              this.reedGen.generate(this.currentWorld, this.randomGenerator, k, i1, l);
          }
  
-@@ -280,7 +356,7 @@
+@@ -280,7 +360,7 @@
          {
              j = this.chunk_X + this.randomGenerator.nextInt(16) + 8;
              k = this.chunk_Z + this.randomGenerator.nextInt(16) + 8;
@@ -236,7 +240,7 @@
              (new WorldGenPumpkin()).generate(this.currentWorld, this.randomGenerator, j, l, k);
          }
  
-@@ -289,7 +365,7 @@
+@@ -289,7 +369,7 @@
          {
              k = this.chunk_X + this.randomGenerator.nextInt(16) + 8;
              l = this.chunk_Z + this.randomGenerator.nextInt(16) + 8;
@@ -245,7 +249,7 @@
              this.cactusGen.generate(this.currentWorld, this.randomGenerator, k, i1, l);
          }
  
-@@ -313,6 +389,7 @@
+@@ -313,6 +393,7 @@
              }
          }
  
@@ -253,7 +257,7 @@
          MinecraftForge.EVENT_BUS.post(new DecorateBiomeEvent.Post(currentWorld, randomGenerator, chunk_X, chunk_Z));
      }
  
-@@ -360,6 +437,33 @@
+@@ -360,6 +441,33 @@
          MinecraftForge.ORE_GEN_BUS.post(new OreGenEvent.Post(currentWorld, randomGenerator, chunk_X, chunk_Z));
      }
  

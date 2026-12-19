@@ -77,6 +77,12 @@ public final class FileQueueTest {
         IO.queueIO(() -> { throw fault; });
         await(failed);
         try {
+            IO.queueIO(() -> false);
+            throw new AssertionError("accepted data after the writer failed");
+        } catch (IllegalStateException expected) {
+            if (expected.getCause() != fault) throw expected;
+        }
+        try {
             IO.waitForFinish();
             throw new AssertionError("flush incorrectly reported success");
         } catch (IllegalStateException expected) {

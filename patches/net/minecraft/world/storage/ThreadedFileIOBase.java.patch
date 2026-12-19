@@ -76,13 +76,15 @@
 +                    Thread.sleep(25L); // legacy path, also retained for Forge sleep redirects
 +                }
              }
-@@ -66,6 +95,14 @@
+@@ -66,6 +95,16 @@
      {
 -        if (!this.threadedIOQueue.contains(p_75735_1_))
 +        synchronized (this.threadedIOQueue)
          {
 -            ++this.writeQueuedCounter;
 -            this.threadedIOQueue.add(p_75735_1_);
++            if (nutWriterFailure != null)
++                throw new IllegalStateException("File writer stopped before accepting new data", nutWriterFailure);
 +            if (nutActive != null && p_75735_1_.equals(nutActive))
 +            {
 +                nutResubmitted = true;
@@ -94,7 +96,7 @@
 +                if (this.threadedIOQueue.size() == 1) this.threadedIOQueue.notifyAll();
 +            }
          }
-@@ -75,11 +112,20 @@
+@@ -75,11 +114,20 @@
      {
 -        this.isThreadWaiting = true;
 -
