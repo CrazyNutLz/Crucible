@@ -156,6 +156,8 @@ python nut/tests/lab.py $originalJar $configDir stock
 python nut/tests/lab.py $jar $configDir
 ```
 
+若要在 19 世界小型样本上使用与 1.2 长测完全相同的候选开关，可将最后一行替换为 `python -B nut/tests/lab.py $jar $configDir --profile-from $passedFactory --readback $oldJar`。`$passedFactory` 是带 `--watch-io` 的成功 6000 刻整包候选目录。测试启动前先比较参数和两个 JAR 副本的摘要。`off` 和旧核回读不带这组开关。小型样本的 90 刻自动保存由独立测试配置控制。
+
 单元测试覆盖 261 个世界、同值不同实例、重复轮次、异常中断、关闭合并和实际 YAML 读回。可选的第三个参数启用仅测 YAML 的基准测试。首轮预热后取后三轮的中位数。
 
 集成测试依赖相邻项目 PersonalDimensionProfiler 的 build/lab 隔离样本，包含 19 个世界及 0.3.2 版统计 MOD。测试在 build 下新建独立副本，只绑定 127.0.0.1，禁用推送，将测试周期缩短到 90 tick。每种模式自动保存五次，再执行 save-all 和 stop。对比开关两组的事件数、配置文件哈希和写入次数。耗时取后四次中位数，不代表正式服全量负载。

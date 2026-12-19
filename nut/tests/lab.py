@@ -1,12 +1,13 @@
 """Local-only comparison using a dedicated GTNH test fixture. Never launch the seed or a live server."""
+import argparse
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
 import shutil
 import statistics
 import subprocess
-import sys
 import tempfile
 import time
 import zipfile
@@ -52,7 +53,29 @@ def setup(folder, jar, configs, previous=None):
         archive.write(folder / "nut/test/SaveProbe.class", "nut/test/SaveProbe.class")
 
 
-def test(jar, configs, mode, previous=None):
+def tested_profile(source, artifact):
+    from archive_lab import BUILD, NUT, check_profile, sha
+
+    lab = source.resolve(strict=True)
+    if (lab.parent != BUILD or not lab.name.startswith("nut-pack-") or not (lab / ".passed").read_bytes()
+            or (lab / ".passed").read_bytes() != (lab / ".isolated").read_bytes()):
+        raise ValueError("use a stopped, successful lab")
+    recorded = json.loads((lab / "writer-run.json").read_text("utf8"))
+    tested = lab / artifact.name
+    if (tested.resolve() != tested or not artifact.is_relative_to(BUILD)
+            or sha(artifact.read_bytes()) != recorded["jar"] or sha(tested.read_bytes()) != recorded["jar"]):
+        raise ValueError("the candidate must be the same tested JAR")
+    flags = (NUT / "isolated-1.2.jvmargs").read_bytes()
+    print("verified exact profile options", check_profile(flags, recorded))
+    return [s.strip() for s in flags.decode("utf8").splitlines() if s.strip().startswith("-Dnut.")]
+
+
+def mod_hashes(folder):
+    return {f.relative_to(folder): hashlib.sha256(f.read_bytes()).digest()
+            for f in (folder / "mods").rglob("*.jar")}
+
+
+def test(jar, configs, mode, previous=None, settings=None):
     folder = Path(tempfile.mkdtemp(prefix="nut-" + mode + "-", dir=ROOT / "build"))
     print(folder, flush=True)
     setup(folder, jar, configs, previous)
@@ -61,11 +84,16 @@ def test(jar, configs, mode, previous=None):
     if mode == "off":
         cmd += ["-Dnut.mergeWorldConfigs=false", "-Dnut.sparseChunks=false", "-Dnut.rangeChecks=false",
                 "-Dnut.notifyIO=false"]
-    if mode == "on":
+    if settings is not None:
+        if mode != "on":
+            raise ValueError("only the optimized pass can take candidate options")
+        cmd += settings
+    elif mode == "on":
         cmd += ["-Dnut.gzipWorkers=2", "-Dnut.parallelChunks=true", "-Dnut.packItemData=true",
                 "-Dnut.unloadDelayTicks=900", "-Dnut.unloadsPerTick=1", "-Dnut.unloadTimings=true",
                 "-Dnut.packUnloadItemData=true"]
     cmd += ["@crucible-java9args.txt", "-jar", jar.name, "nogui"]
+    before = mod_hashes(folder)
     output = folder / "console.txt"
     def log():
         return output.read_text("utf8", errors="replace")
@@ -96,6 +124,10 @@ def test(jar, configs, mode, previous=None):
                     proc.kill()
                     proc.wait()
                     raise
+    after = mod_hashes(folder)
+    if not before or any(after.get(name) != value for name, value in before.items()):
+        raise RuntimeError("an original fixture MOD changed")
+    print(mode, "original fixture MODs unchanged", len(before))
     assert proc.returncode == 0 and "Unloading dimension 1100" in log()
     assert "CONSOLE: Save complete." in log() and "Could not save " not in log()
     if mode != "stock":
@@ -115,17 +147,26 @@ def test(jar, configs, mode, previous=None):
 
 
 if __name__ == "__main__":
-    artifact, configs = [Path(arg).resolve(strict=True) for arg in sys.argv[1:3]]
-    if sys.argv[3:] == ["stock"]:
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("artifact", type=Path)
+    cli.add_argument("configs", type=Path)
+    cli.add_argument("mode", choices=["stock"], nargs="?")
+    cli.add_argument("--readback", type=Path, help="read a copy with the provided older core")
+    cli.add_argument("--profile-from", type=Path, help="use 1.2 settings only if matched by this completed pack lab")
+    args = cli.parse_args()
+    artifact = args.artifact.resolve(strict=True)
+    configs = args.configs.resolve(strict=True)
+    if args.mode == "stock":
+        if args.readback or args.profile_from:
+            cli.error("stock is a standalone run")
         test(artifact, configs, "stock")
     else:
+        legacy = args.readback.resolve(strict=True) if args.readback else None
+        settings = tested_profile(args.profile_from, artifact) if args.profile_from else None
         original, _ = test(artifact, configs, "off")
-        merged, folder = test(artifact, configs, "on")
+        merged, folder = test(artifact, configs, "on", settings=settings)
         if original != merged:
             raise RuntimeError("config contents differ between modes")
-        if sys.argv[3:]:
-            if len(sys.argv) != 5 or sys.argv[3] != "--readback":
-                raise ValueError("use --readback PATH_TO_OLD_CORE")
-            legacy = Path(sys.argv[4]).resolve(strict=True)
+        if legacy:
             print("Reading back a separate copy of the optimized world with", legacy.name, flush=True)
             test(legacy, configs, "stock", folder)
