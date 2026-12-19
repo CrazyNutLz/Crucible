@@ -13,6 +13,7 @@ BUILD = ROOT / "build"
 NUT = ROOT / "nut"
 NOTES = ("README.md", "开发进度.md", "验证记录.md", "1.1验证记录.md", "1.1.1验证记录.md",
          "1.2研发记录.md", "1.2验证记录.md", "isolated.jvmargs")
+PROFILE_FILES = ("isolated-1.2.jvmargs", "1.2阶段报告.md")
 
 
 def need(ok, message):
@@ -58,7 +59,7 @@ def build(path, settings=None):
     payload = source.read_bytes()
     need(run["jar"] == sha(payload) == sha(jar.read_bytes()), "tested core and archived bytes differ")
     files = {jar.name: payload}
-    for name in NOTES + (("isolated-1.2.jvmargs",) if settings else ()):
+    for name in NOTES + (PROFILE_FILES if settings else ()):
         doc = NUT / name
         need(doc.resolve(strict=True) == doc, "linked note")
         need(not git("status", "--porcelain", "--", doc.relative_to(ROOT).as_posix()), "uncommitted " + name)

@@ -24,5 +24,55 @@ class ProfileTest(unittest.TestCase):
             check_profile(self.data, self.run)
 
 
+class IntegrityTest(unittest.TestCase):
+    @staticmethod
+    def package(files):
+        import io
+        import zipfile
+        stream = io.BytesIO()
+        with zipfile.ZipFile(stream, "w") as archive:
+            for name, value in files.items():
+                archive.writestr(name, value)
+        return stream.getvalue()
+
+    def setUp(self):
+        from archive_lab import NOTES, PROFILE_FILES
+        self.build = "1.2.0-dev-abcd123"
+        self.jar = f"Crucible-1.7.10-nut-{self.build}-server.jar"
+        self.files = {"nut/" + name: b"test" for name in NOTES + PROFILE_FILES}
+        self.files["REVISION.txt"] = ("Core " + "abcd123" + "0" * 33 + "\nNotes " + "1" * 40 + "\nLab\n").encode()
+        self.files[self.jar] = self.core(self.build)
+
+    def core(self, version):
+        text = ("Implementation-Version: 1.7.10-nut-" + version
+                + "\nMain-Class: cpw.mods.fml.relauncher.ServerLaunchWrapper\n")
+        return self.package({"META-INF/MANIFEST.MF": text, "io/github/crucible/nut/TickWindow.class": b"x"})
+
+    def verify(self, files, extra=b""):
+        from archive_lab import sha
+        from verify_archive import contents
+        entries = "".join(sha(v) + "  " + k + "\n" for k, v in files.items()).encode() + extra
+        return contents(self.package({**files, "SHA256SUMS.txt": entries}), self.build)
+
+    def test_allowed(self):
+        files, jar = self.verify(self.files)
+        self.assertEqual((files, jar), (self.files, self.jar))
+
+    def test_reject(self):
+        from archive_lab import sha
+        for key in ("nut/1.2阶段报告.md", "nut/isolated-1.2.jvmargs", "REVISION.txt", self.jar):
+            with self.assertRaises(ValueError):
+                self.verify({name: data for name, data in self.files.items() if name != key})
+        # Deliberately recalculate the internal checksums for each bad package.
+        for change in ({"../extra": b"x"}, {"console.txt": b"x"}, {"World/level.dat": b"x"},
+                       {self.jar: self.core("1.2.0-dev-ff00112")},
+                       {"REVISION.txt": self.files["REVISION.txt"].replace(b"abcd123", b"0001122")}):
+            with self.assertRaises(ValueError):
+                self.verify({**self.files, **change})
+        duplicate = sha(self.files[self.jar]) + "  " + self.jar
+        with self.assertRaises(ValueError):
+            self.verify(self.files, duplicate.encode())
+
+
 if __name__ == "__main__":
     unittest.main()
