@@ -11,6 +11,8 @@ import org.bukkit.block.Chest;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.world.WorldSaveEvent;
+import org.bukkit.event.world.WorldUnloadEvent;
+import org.bukkit.event.world.ChunkUnloadEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -18,10 +20,12 @@ import org.bukkit.plugin.java.JavaPlugin;
 /** Lab only. Only changes the synthetic world's chest on the first boot. */
 public final class InventoryProbe extends JavaPlugin implements Listener, Runnable {
     private final Set<String> names = new HashSet<>();
+    private final Set<World> unloading = new HashSet<>();
     private int count;
     private int rounds;
     private boolean ready;
     private final int worlds = Integer.getInteger("nut.lab.dimensions", 0);
+    private final boolean compact = Boolean.getBoolean("nut.lab.compact");
 
     @Override public void onEnable() {
         try {
@@ -67,13 +71,27 @@ public final class InventoryProbe extends JavaPlugin implements Listener, Runnab
                 w = Bukkit.getWorld(name);
             }
             if (w == null) throw new IllegalStateException("Missing test world " + name);
-            if (!ready) w.setKeepSpawnInMemory(true);
+            if (!ready && !compact) w.setKeepSpawnInMemory(true);
             inventory(w, i + 1, seed);
         }
     }
 
+    @EventHandler public void keepMarker(ChunkUnloadEvent event) {
+        // Avoid loading a 25 x 25 spawn square in each of hundreds of test dimensions.
+        if (compact && event.getChunk().getX() == 0 && event.getChunk().getZ() == 0
+                && event.getWorld().getName().startsWith("PERSONAL_DIM_")) event.setCancelled(true);
+    }
+
+    @EventHandler(ignoreCancelled = true) public void unload(WorldUnloadEvent event) {
+        unloading.add(event.getWorld());
+    }
+
     @EventHandler public void save(WorldSaveEvent event) {
         if (!Bukkit.isPrimaryThread()) throw new IllegalStateException("off-thread event");
+        if (unloading.remove(event.getWorld())) {
+            getLogger().info("NutProbe unloadSave=" + event.getWorld().getName());
+            return;
+        }
         if (!ready) return;
         names.add(event.getWorld().getName());
         if (++count == 1) Bukkit.getScheduler().runTask(this, this);

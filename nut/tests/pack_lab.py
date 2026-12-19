@@ -1,6 +1,5 @@
 """Reproducible, loopback-only GTNH 2.9.0 save/restart tests. No live server input."""
 import argparse
-import gzip
 import hashlib
 import os
 from pathlib import Path
@@ -13,6 +12,7 @@ import time
 import zipfile
 
 from lab import ROOT, SEED, FILES
+from level_check import compare
 
 PACK_HASH = "0ab3de26e4d0de80a2df286916570d9af31c3394cb1f44aee8b9aa1f2ead9831"
 BUILD = ROOT / "build"
@@ -100,6 +100,9 @@ def launch(folder, args):
     flags = ["-Dnut.lab.root=" + str(folder), "-Dnut.lab.seed=" + str(not args.base).lower(),
              "-Dnut.lab.dimensions=" + str(args.dimensions), "-Dnut.gzipWorkers=" + str(args.workers),
              "-Dnut.sparseChunks=" + str(not args.stock_tables).lower(),
+             "-Dnut.tickReport=" + str(args.period),
+             "-Dnut.notifyIO=" + str(not args.poll_io).lower(),
+             "-Dnut.lab.compact=" + str(args.compact).lower(),
              "-Dnut.packItemData=" + str(args.pack_items).lower()]
     cmd = ["java", "-XX:ActiveProcessorCount=4", "-Xms1G", "-Xmx9G", "-Duser.language=en",
            "-Dcrucible.skipLibraryVerification=true", *flags, "@crucible-java9args.txt", "-jar", args.jar.name, "nogui"]
@@ -135,6 +138,13 @@ def launch(folder, args):
         try:
             wait_for("NutProbe ready", 600)
             sample = wait_for("NutProbe round=%d " % args.rounds, 120 + args.period * args.rounds / 5)
+            # Inspect the automatic output separately. The later stop uses the
+            # original per-world FML path and could otherwise hide a regression.
+            time.sleep(2)
+            saved = folder / "autosave"
+            saved.mkdir()
+            for f in (folder / "World").rglob("level.dat"):
+                shutil.copyfile(f, saved / (f.parent.name + ".dat"))
             send("save-all")
             wait_for("CONSOLE: Save complete.", 120)
         finally:
@@ -161,11 +171,17 @@ def launch(folder, args):
     for row, (events, unique) in zip(rows, probes):
         require(row["complete"] == "true" and row["worlds"] == events == unique and row["attempts"] == "3"
                 and int(events) >= args.dimensions + 1, (row, events, unique))
+        if args.pack_items:
+            require(int(row["itemDataHits"]) > 0 and row["itemDataInvalidations"] == "0", row)
+    if args.workers:
+        require(int(rows[-1]["gzipBlocksTotal"]) > 0, "parallel compression was not exercised")
+        if args.pack_items and "gzipSharedWritesTotal" in rows[-1]:
+            require(int(rows[-1]["gzipSharedWritesTotal"]) > 0, "shared blocks were not exercised")
     files = list((folder / "World").rglob("level.dat"))
-    require(len(files) >= args.dimensions + 1, "incomplete world metadata")
-    for f in files:
-        raw = gzip.decompress(f.read_bytes())
-        require(raw.startswith(b"\x0a\x00\x00") and b"ItemData" in raw, f)
+    autosaves = list(saved.glob("*.dat"))
+    require(len(files) >= args.dimensions + 1 and len(autosaves) >= args.dimensions + 1, "incomplete world metadata")
+    reference = (args.base or folder) / "World/level.dat"
+    compare(reference, files + autosaves)
     print("events", probes, "level.dat", len(files), "MOD hashes unchanged")
     for k in ("worldPassMs", "chunksMs", "levelMs", "fmlMs", "chunkProviderMs", "otherWorldMs", "configMs"):
         if k in rows[0]:
@@ -186,9 +202,12 @@ if __name__ == "__main__":
     parser.add_argument("--rounds", type=int, default=6)
     parser.add_argument("--period", type=int, default=120)
     parser.add_argument("--stock-tables", action="store_true")
+    parser.add_argument("--poll-io", action="store_true")
     parser.add_argument("--pack-items", action="store_true")
+    parser.add_argument("--compact", action="store_true", help="keep only each test marker's chunk loaded")
     args = parser.parse_args()
     require(0 <= args.dimensions <= 256 and args.rounds >= 3 and args.period >= 60, "invalid scenario")
+    require(args.dimensions <= 32 or args.compact, "use --compact above 32 synthetic dimensions")
     args.jar = args.jar.resolve(strict=True)
     require(args.jar.is_relative_to(BUILD) and args.jar.name.endswith("-server.jar"), args.jar)
     launch(setup(args), args)

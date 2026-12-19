@@ -1,20 +1,123 @@
 --- ../src-base/minecraft/net/minecraft/world/storage/ThreadedFileIOBase.java
 +++ ../src-work/minecraft/net/minecraft/world/storage/ThreadedFileIOBase.java
-@@ -38,7 +38,7 @@
-                 this.threadedIOQueue.remove(i--);
-                 ++this.savedIOCounter;
+@@ -13,2 +13,7 @@
+     private volatile boolean isThreadWaiting;
++    private final boolean nutNotify = Boolean.parseBoolean(System.getProperty("nut.notifyIO", "true"));
++    // Guarded by threadedIOQueue. Never run a mod callback while holding this lock.
++    private IThreadedFileIO nutActive;
++    private boolean nutResubmitted;
++    private Throwable nutWriterFailure;
+     private static final String __OBFID = "CL_00000605";
+@@ -24,4 +29,15 @@
+     {
+-        while (true)
+-            this.processQueue();
++        try
++        {
++            while (true) this.processQueue();
++        }
++        catch (RuntimeException | Error failure)
++        {
++            synchronized (this.threadedIOQueue)
++            {
++                nutWriterFailure = failure;
++                this.threadedIOQueue.notifyAll();
++            }
++            throw failure;
++        }
+     }
+@@ -32,18 +48,21 @@
+         {
+-            IThreadedFileIO ithreadedfileio = (IThreadedFileIO)this.threadedIOQueue.get(i);
+-            boolean flag = ithreadedfileio.writeNextIO();
+-
+-            if (!flag)
++            IThreadedFileIO task;
++            synchronized (this.threadedIOQueue)
+             {
+-                this.threadedIOQueue.remove(i--);
+-                ++this.savedIOCounter;
++                task = (IThreadedFileIO) this.threadedIOQueue.get(i);
++                nutActive = task;
++                nutResubmitted = false;
              }
 -
-+            /* // Spigot start - don't sleep in between chunks so we unload faster.
-             try
+-            try
++            boolean more = task.writeNextIO();
++            synchronized (this.threadedIOQueue)
              {
-                 Thread.sleep(this.isThreadWaiting ? 0L : 10L);
-@@ -46,7 +46,7 @@
-             catch (InterruptedException interruptedexception1)
-             {
-                 interruptedexception1.printStackTrace();
+-                Thread.sleep(this.isThreadWaiting ? 0L : 10L);
 -            }
-+            } */ // Spigot end
+-            catch (InterruptedException interruptedexception1)
+-            {
+-                interruptedexception1.printStackTrace();
++                nutActive = null;
++                // The producer can queue more data after writeNextIO has seen
++                // an empty task but before this thread retires the queue entry.
++                if (!more && !nutResubmitted)
++                {
++                    this.threadedIOQueue.remove(i--);
++                    ++this.savedIOCounter;
++                    if (this.threadedIOQueue.isEmpty()) this.threadedIOQueue.notifyAll();
++                }
+             }
+@@ -55,3 +74,13 @@
+             {
+-                Thread.sleep(25L);
++                if (nutNotify)
++                {
++                    synchronized (this.threadedIOQueue)
++                    {
++                        while (this.threadedIOQueue.isEmpty()) this.threadedIOQueue.wait();
++                    }
++                }
++                else
++                {
++                    Thread.sleep(25L); // legacy path, also retained for Forge sleep redirects
++                }
+             }
+@@ -66,6 +95,14 @@
+     {
+-        if (!this.threadedIOQueue.contains(p_75735_1_))
++        synchronized (this.threadedIOQueue)
+         {
+-            ++this.writeQueuedCounter;
+-            this.threadedIOQueue.add(p_75735_1_);
++            if (nutActive != null && p_75735_1_.equals(nutActive))
++            {
++                nutResubmitted = true;
++            }
++            else if (!this.threadedIOQueue.contains(p_75735_1_))
++            {
++                ++this.writeQueuedCounter;
++                this.threadedIOQueue.add(p_75735_1_);
++                if (this.threadedIOQueue.size() == 1) this.threadedIOQueue.notifyAll();
++            }
          }
- 
-         if (this.threadedIOQueue.isEmpty())
+@@ -75,11 +112,20 @@
+     {
+-        this.isThreadWaiting = true;
+-
+-        while (this.writeQueuedCounter != this.savedIOCounter)
++        synchronized (this.threadedIOQueue)
+         {
+-            Thread.sleep(10L);
++            this.isThreadWaiting = true;
++            try
++            {
++                while (this.writeQueuedCounter != this.savedIOCounter)
++                {
++                    if (nutWriterFailure != null)
++                        throw new IllegalStateException("File writer stopped with unsaved data", nutWriterFailure);
++                    this.threadedIOQueue.wait();
++                }
++            }
++            finally
++            {
++                this.isThreadWaiting = false;
++            }
+         }
+-
+-        this.isThreadWaiting = false;
+     }
+ }

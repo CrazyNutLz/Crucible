@@ -1,0 +1,49 @@
+package io.github.crucible.nut;
+
+import java.util.Arrays;
+import java.util.Locale;
+import org.apache.logging.log4j.LogManager;
+
+/** Optional main-thread observation, including Forge END. Never limits a tick. */
+public final class TickWindow {
+    private final long[] ordinary;
+    private int count;
+    private int saves;
+    private long total, ordinaryTotal, saveTotal, peak;
+
+    public static TickWindow create() {
+        int ticks = Integer.getInteger("nut.tickReport", 0);
+        return ticks < 100 || ticks > 12000 ? null : new TickWindow(ticks);
+    }
+
+    private TickWindow(int ticks) {
+        ordinary = new long[ticks];
+    }
+
+    public void record(long start, boolean autosave) {
+        long elapsed = System.nanoTime() - start;
+        total += elapsed;
+        peak = Math.max(elapsed, peak);
+        if (autosave) {
+            saves++;
+            saveTotal += elapsed;
+        } else {
+            ordinary[count++] = elapsed;
+            ordinaryTotal += elapsed;
+        }
+        if (count + saves < ordinary.length) return;
+        Arrays.sort(ordinary, 0, count);
+        LogManager.getLogger("NutTick").info(String.format(Locale.ROOT,
+                "[NutTick] ticks=%d meanMs=%.4f peakMs=%.4f ordinary=%d ordinaryMs=%.4f "
+                + "medianMs=%.4f p95Ms=%.4f p99Ms=%.4f saves=%d saveTickMs=%.4f",
+                ordinary.length, total / 1e6 / ordinary.length, peak / 1e6, count,
+                count == 0 ? 0 : ordinaryTotal / 1e6 / count, percentile(50), percentile(95), percentile(99),
+                saves, saves == 0 ? 0 : saveTotal / 1e6 / saves));
+        count = saves = 0;
+        total = ordinaryTotal = saveTotal = peak = 0;
+    }
+
+    private double percentile(int pct) {
+        return count == 0 ? 0 : ordinary[(count * pct - 1) / 100] / 1e6;
+    }
+}
