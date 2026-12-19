@@ -74,9 +74,9 @@
      private Set<Long> loadingChunks = com.google.common.collect.Sets.newHashSet();
 +
 +*/
-+
 +    private static final Logger logger = LogManager.getLogger();
 +    public LongHashSet chunksToUnload = new LongHashSet(); // LongHashSet
++    private final Set<Long> field_73248_b = new io.github.crucible.nut.UnloadQueueView(chunksToUnload); // Forge Set descriptor for lighting hooks
 +    public Chunk defaultEmptyChunk;
 +    public IChunkProvider currentChunkProvider;
 +    public IChunkLoader currentChunkLoader;
