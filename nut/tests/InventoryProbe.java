@@ -17,15 +17,20 @@ import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.java.JavaPlugin;
 
-/** Lab only. Only changes the synthetic world's chest on the first boot. */
+/** Lab only. Seeds a fresh synthetic world and checks later boots without reseeding. */
 public final class InventoryProbe extends JavaPlugin implements Listener, Runnable {
     private final Set<String> names = new HashSet<>();
+    private final StringBuilder checkpoint = new StringBuilder();
     private final Set<World> unloading = new HashSet<>();
     private int count;
     private int rounds;
     private boolean ready;
     private final int worlds = Integer.getInteger("nut.lab.dimensions", 0);
     private final boolean compact = Boolean.getBoolean("nut.lab.compact");
+    private final int machines = Integer.getInteger("nut.lab.machines", 0);
+    private final int expectedRounds = Integer.getInteger("nut.lab.rounds", 0);
+    private final boolean unique = Boolean.getBoolean("nut.lab.unique");
+    private MachineProbe gt;
 
     @Override public void onEnable() {
         try {
@@ -54,8 +59,15 @@ public final class InventoryProbe extends JavaPlugin implements Listener, Runnab
         ItemStack item = slots.getItem(7);
         if (item == null || item.getType() != Material.DIAMOND || item.getAmount() != amount)
             throw new IllegalStateException("Marker mismatch " + world.getName());
+        if (unique) {
+            int high = number / 61 + 1;
+            if (seed) slots.setItem(8, new ItemStack(Material.EMERALD, high));
+            ItemStack extra = slots.getItem(8);
+            if (extra == null || extra.getType() != Material.EMERALD || extra.getAmount() != high)
+                throw new IllegalStateException("World mismatch " + world.getName());
+        }
         for (int i = 0; i < slots.getSize(); i++) {
-            if (i != 7 && slots.getItem(i) != null) throw new IllegalStateException("Extra item " + i);
+            if (i != 7 && !(i == 8 && unique) && slots.getItem(i) != null) throw new IllegalStateException("Extra item " + i);
         }
     }
 
@@ -94,6 +106,10 @@ public final class InventoryProbe extends JavaPlugin implements Listener, Runnab
         }
         if (!ready) return;
         names.add(event.getWorld().getName());
+        if (rounds + 1 == expectedRounds && (event.getWorld().getName().equals("World")
+                || event.getWorld().getName().startsWith("PERSONAL_DIM_"))) {
+            checkpoint.append(" ").append(event.getWorld().getName()).append("=").append(event.getWorld().getFullTime());
+        }
         if (++count == 1) Bukkit.getScheduler().runTask(this, this);
     }
 
@@ -101,18 +117,25 @@ public final class InventoryProbe extends JavaPlugin implements Listener, Runnab
         try {
             boolean seed = !ready && Boolean.getBoolean("nut.lab.seed");
             check(seed);
+            if (machines > 0 && (!ready || names.contains(Bukkit.getWorlds().get(0).getName()))) {
+                if (gt == null) gt = new MachineProbe(machines, worlds);
+                boolean finished = !ready ? !seed : rounds + 1 >= expectedRounds;
+                getLogger().info("NutProbe " + gt.check(seed, finished));
+            }
             if (!ready) {
                 ready = true;
                 getLogger().info("NutProbe ready seed=" + seed + " inventories=" + (worlds + 1));
             } else {
                 // Individual unloads also issue a save event. Only a bulk round includes the overworld.
                 if (names.contains(Bukkit.getWorlds().get(0).getName())) {
+                    if (checkpoint.length() > 0) getLogger().info("NutProbe checkpoint ms=" + System.currentTimeMillis() + checkpoint);
                     getLogger().info("NutProbe round=" + (++rounds) + " events=" + count + " unique=" + names.size());
                 } else {
                     getLogger().info("NutProbe unload events=" + count + " unique=" + names.size());
                 }
                 count = 0;
                 names.clear();
+                checkpoint.setLength(0);
             }
         } catch (Throwable t) {
             getLogger().severe("NutProbe FAILED " + t);

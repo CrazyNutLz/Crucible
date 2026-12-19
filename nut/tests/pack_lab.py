@@ -12,7 +12,8 @@ import time
 import zipfile
 
 from lab import ROOT, SEED, FILES
-from level_check import compare
+from level_check import compare, metadata, parse_items, unpack, unpack_bytes
+import region_check
 
 PACK_HASH = "0ab3de26e4d0de80a2df286916570d9af31c3394cb1f44aee8b9aa1f2ead9831"
 BUILD = ROOT / "build"
@@ -47,6 +48,9 @@ def setup(args):
     folder = Path(tempfile.mkdtemp(dir=BUILD, prefix="nut-pack-"))
     print(folder, flush=True)
     (folder / ".isolated").write_text(str(args.dimensions))
+    (folder / ".machines").write_text(str(args.machines))
+    if not args.base or (args.base / ".unique").is_file():
+        (folder / ".unique").touch()
     with zipfile.ZipFile(args.archive) as z:
         for name in z.namelist():
             if name.startswith(("mods/", "config/", "serverutilities/", "libraries/", "forge-",
@@ -59,6 +63,14 @@ def setup(args):
         src = SEED / name
         require(src.resolve() == src, src)
         shutil.copyfile(src, folder / name)
+    if args.machines:
+        # Empty test worlds have no player tickets. Activate only GT machines.
+        config = folder / "tileentities.yml"
+        data = config.read_text("utf8")
+        key = "gregtech-api-metatileentity-BaseMetaTileEntity"
+        require(key not in data and data.count("  default:\n") == 1, "unexpected test tile config")
+        data = data.replace("  default:\n", f"  default:\n    {key}:\n      tick-no-players: true\n      tick-interval: 1\n")
+        config.write_text(data, encoding="utf8")
     for name in ("bStats", "PluginMetrics"):
         sub = folder / "plugins" / name
         sub.mkdir(parents=True)
@@ -76,6 +88,8 @@ def setup(args):
         previous = args.base.resolve(strict=True)
         require(previous.parent == BUILD and previous.name.startswith("nut-pack-")
                 and (previous / ".passed").read_text() == str(args.dimensions), "Not a completed test run")
+        expected = previous / ".machines"
+        require(args.machines == (int(expected.read_text()) if expected.is_file() else 0), "different GT workload")
         check_tree(previous / "World")
         shutil.copytree(previous / "World", folder / "World")
     else:
@@ -89,16 +103,61 @@ def setup(args):
             (sub / source.name).write_text(data)
     shutil.copyfile(args.jar, folder / args.jar.name)
     subprocess.run(["javac", "-proc:none", "--release", "8", "-Xlint:-options", "-cp", args.jar,
-                    "-d", folder, ROOT / "nut/tests/InventoryProbe.java"], check=True)
+                    "-d", folder, ROOT / "nut/tests/InventoryProbe.java", ROOT / "nut/tests/MachineProbe.java"], check=True)
     with zipfile.ZipFile(folder / "plugins/InventoryProbe.jar", "w") as archive:
         archive.writestr("plugin.yml", "name: InventoryProbe\nversion: '1'\nmain: nut.test.InventoryProbe\n")
         archive.write(folder / "nut/test/InventoryProbe.class", "nut/test/InventoryProbe.class")
+        archive.write(folder / "nut/test/MachineProbe.class", "nut/test/MachineProbe.class")
     return folder
+
+
+def snapshot(folder, sample, args):
+    """Wait for the actual marker worlds' autosave, not a fixed grace period.
+
+    Copy to a separate directory before manual save or shutdown can mask stale
+    metadata. File timestamps measure observation only, never fsync durability.
+    """
+    start = time.monotonic()
+    line, = [line for line in sample.splitlines() if "NutProbe checkpoint " in line]
+    after_tick = int(re.search(r"checkpoint ms=(\d+)", line).group(1))
+    clocks = dict(re.findall(r" (World|PERSONAL_DIM_\d+)=(\d+)", line))
+    require(len(clocks) == args.dimensions + 1 and "World" in clocks, "missing marker world clocks")
+    saved = folder / "autosave"
+    saved.mkdir()
+    live = folder / "World"
+    _, items = parse_items(unpack(live / "level.dat"))
+    last_write = 0
+    for name, ticks in clocks.items():
+        file = live / name / "level.dat" if name != "World" else live / "level.dat"
+        while True:
+            try:
+                # Hodgepodge may still be rotating level.dat on its writer thread.
+                data = file.read_bytes()
+                stamp = file.stat().st_mtime_ns
+                root = metadata(unpack_bytes(data), items)
+                current = root[b"Data"][b"Time"]
+                if current == int(ticks):
+                    (saved / (name + ".dat")).write_bytes(data)
+                    last_write = max(last_write, stamp)
+                    break
+                require(current < int(ticks), f"missed checkpoint in {name}: {current}, wanted {ticks}")
+            except (FileNotFoundError, PermissionError):
+                pass
+            require(time.monotonic() - start < 30, f"stale level.dat in {name}: expected {ticks}")
+            time.sleep(.05)
+    for f in live.rglob("level.dat"):
+        if f.parent.name not in clocks:
+            shutil.copyfile(f, saved / (f.parent.name + ".dat"))
+    print("checkpoint", len(clocks), "world clocks match, inspection seconds", round(time.monotonic() - start, 3),
+          "latest marker mtime after probe ms", max(0, last_write // 1000000 - after_tick))
+    return saved
 
 
 def launch(folder, args):
     flags = ["-Dnut.lab.root=" + str(folder), "-Dnut.lab.seed=" + str(not args.base).lower(),
              "-Dnut.lab.dimensions=" + str(args.dimensions), "-Dnut.gzipWorkers=" + str(args.workers),
+             "-Dnut.lab.machines=" + str(args.machines), "-Dnut.lab.rounds=" + str(args.rounds),
+             "-Dnut.lab.unique=" + str((folder / ".unique").is_file()).lower(),
              "-Dnut.sparseChunks=" + str(not args.stock_tables).lower(),
              "-Dnut.tickReport=" + str(args.period),
              "-Dnut.notifyIO=" + str(not args.poll_io).lower(),
@@ -140,11 +199,7 @@ def launch(folder, args):
             sample = wait_for("NutProbe round=%d " % args.rounds, 120 + args.period * args.rounds / 5)
             # Inspect the automatic output separately. The later stop uses the
             # original per-world FML path and could otherwise hide a regression.
-            time.sleep(2)
-            saved = folder / "autosave"
-            saved.mkdir()
-            for f in (folder / "World").rglob("level.dat"):
-                shutil.copyfile(f, saved / (f.parent.name + ".dat"))
+            saved = snapshot(folder, sample, args)
             send("save-all")
             wait_for("CONSOLE: Save complete.", 120)
         finally:
@@ -168,6 +223,17 @@ def launch(folder, args):
     rows = [dict(re.findall(r"(\w+)=([^\s]+)", line)) for line in sample.splitlines() if "[NutSave] merged=true" in line]
     probes = re.findall(r"NutProbe round=\d+ events=(\d+) unique=(\d+)", sample)
     require(len(probes) == len(rows) == args.rounds, (len(probes), len(rows)))
+    if args.machines:
+        checks = re.findall(r"NutProbe GT machines=(\d+) id=\d+ inputs=(\d+) running=(\d+) outputs=(\d+) EU=(\d+) timer0=(\d+)", sample)
+        total = str(args.machines * args.dimensions)
+        require(len(checks) == args.rounds + 1 and checks[-1][:4] == (total, "0", "0", total), checks)
+        if args.base:
+            require(checks[0][:5] == checks[-1][:5], "inventory or energy drift after restart")
+            require(checks[0][4] == (args.base / ".energy").read_text(), "lost energy on restart")
+        else:
+            require(checks[0][1] == total and int(checks[-1][4]) < int(checks[0][4]), "no GT work")
+        (folder / ".energy").write_text(checks[-1][4])
+        print("GT counts (machines, inputs, running, outputs, EU, timer)", checks)
     for row, (events, unique) in zip(rows, probes):
         require(row["complete"] == "true" and row["worlds"] == events == unique and row["attempts"] == "3"
                 and int(events) >= args.dimensions + 1, (row, events, unique))
@@ -182,6 +248,7 @@ def launch(folder, args):
     require(len(files) >= args.dimensions + 1 and len(autosaves) >= args.dimensions + 1, "incomplete world metadata")
     reference = (args.base or folder) / "World/level.dat"
     compare(reference, files + autosaves)
+    region_check.verify(folder)
     print("events", probes, "level.dat", len(files), "MOD hashes unchanged")
     for k in ("worldPassMs", "chunksMs", "levelMs", "fmlMs", "chunkProviderMs", "otherWorldMs", "configMs"):
         if k in rows[0]:
@@ -196,6 +263,7 @@ if __name__ == "__main__":
     parser.add_argument("archive", type=Path)
     parser.add_argument("jar", type=Path)
     parser.add_argument("--dimensions", type=int, default=16)
+    parser.add_argument("--machines", type=int, default=0, help="GT LV electric furnaces per synthetic private world")
     parser.add_argument("--seed", type=int, default=38927)
     parser.add_argument("--base", type=Path, help="copy the World of a successful earlier pack lab run")
     parser.add_argument("--workers", type=int, choices=range(5), default=0)
@@ -208,6 +276,10 @@ if __name__ == "__main__":
     args = parser.parse_args()
     require(0 <= args.dimensions <= 256 and args.rounds >= 3 and args.period >= 60, "invalid scenario")
     require(args.dimensions <= 32 or args.compact, "use --compact above 32 synthetic dimensions")
+    require(0 <= args.machines <= 2048 and args.machines * args.dimensions <= 8192, "invalid GT load")
+    if args.machines:
+        require(args.dimensions > 0 and args.compact and 600 <= args.period * args.rounds <= 1100,
+                "use --compact and 600-1100 ticks for the playerless GT fixture")
     args.jar = args.jar.resolve(strict=True)
     require(args.jar.is_relative_to(BUILD) and args.jar.name.endswith("-server.jar"), args.jar)
     launch(setup(args), args)

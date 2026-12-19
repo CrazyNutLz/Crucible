@@ -1,0 +1,145 @@
+"""Offline Anvil structural and inventory checks for stopped, synthetic pack labs."""
+from pathlib import Path
+import re
+import struct
+import sys
+import zlib
+
+
+class NBT:
+    """Keep modified UTF-8 bytes opaque. All field names we inspect are ASCII."""
+    def __init__(self, data):
+        self.data = memoryview(data)
+        self.pos = 0
+
+    def read(self, length):
+        start = self.pos
+        self.pos += length
+        if length < 0 or self.pos > len(self.data):
+            raise ValueError(f"Bad NBT length {length} at {start}")
+        return self.data[start:self.pos]
+
+    def number(self, kind):
+        return struct.unpack(">" + kind, self.read(struct.calcsize(">" + kind)))[0]
+
+    def string(self):
+        return bytes(self.read(self.number("H")))
+
+    def tag(self, kind, depth):
+        if depth > 512:
+            raise ValueError("Too many nested NBT tags")
+        if 1 <= kind <= 6:
+            return self.number("bhiqfd"[kind - 1])
+        if kind == 8:
+            return self.string()
+        if kind == 10:
+            tags = {}
+            while True:
+                child = self.number("B")
+                if child == 0:
+                    return tags
+                name = self.string()
+                if name in tags:
+                    raise ValueError(f"Duplicate tag {name!r}")
+                tags[name] = self.tag(child, depth + 1)
+        if kind == 9:
+            child, length = self.number("B"), self.number("i")
+            if not 0 <= length <= len(self.data) - self.pos:
+                raise ValueError("Bad list length")
+            return [self.tag(child, depth + 1) for _ in range(length)]
+        if kind in (7, 11, 12):
+            return self.read(self.number("i") * {7: 1, 11: 4, 12: 8}[kind])
+        raise ValueError(f"Unknown NBT type {kind}")
+
+    def root(self):
+        if self.number("B") != 10 or self.string():
+            raise ValueError("Expected an unnamed compound root")
+        root = self.tag(10, 0)
+        if self.pos != len(self.data):
+            raise ValueError("Trailing NBT bytes")
+        return root
+
+
+def chunks(path):
+    match = re.fullmatch(r"r\.(-?\d+)\.(-?\d+)\.mca", path.name)
+    if not match:
+        raise ValueError(path)
+    rx, rz = map(int, match.groups())
+    buf = path.read_bytes()
+    if len(buf) < 8192 or len(buf) % 4096:
+        raise ValueError(f"Invalid region length {path}")
+    used = {0, 1}
+    for i, (entry,) in enumerate(struct.iter_unpack(">I", buf[:4096])):
+        if not entry:
+            continue
+        sector, length = entry >> 8, entry & 255
+        span = range(sector, sector + length)
+        if not length or (sector + length) * 4096 > len(buf) or not used.isdisjoint(span):
+            raise ValueError(f"Overlapping or invalid sectors {path} index {i}")
+        used.update(span)
+        start = sector * 4096
+        size, method = struct.unpack_from(">IB", buf, start)
+        if size <= 1 or size + 4 > length * 4096 or method not in (1, 2):
+            raise ValueError(f"Bad chunk header {path} index {i}")
+        d = zlib.decompressobj(31 if method == 1 else 15)
+        raw = d.decompress(buf[start + 5:start + 4 + size], 32 * 1024 * 1024)
+        if not d.eof or d.unused_data or d.unconsumed_tail:
+            raise ValueError(f"Bad compressed chunk {path} index {i}")
+        tag = NBT(raw).root()[b"Level"]
+        x, z = rx * 32 + i % 32, rz * 32 + i // 32
+        if (tag[b"xPos"], tag[b"zPos"]) != (x, z):
+            raise ValueError(f"Misplaced chunk {path} index {i}")
+        yield x, z, tag
+
+
+def check_machines(tiles, count):
+    remaining = {(1 + 2 * (n % 8), 110 + 2 * (n // 64), 1 + 2 * ((n // 8) % 8)) for n in range(count)}
+    for tile in tiles:
+        if tile[b"id"] != b"BaseMetaTileEntity":
+            continue
+        location = tile[b"x"], tile[b"y"], tile[b"z"]
+        remaining.remove(location)
+        if (tile[b"mID"], tile[b"mMainFacing"], tile[b"mFacing"]) != (261, 2, 3):
+            raise ValueError(f"Wrong machine or orientation at {location}")
+        if (tile[b"mProgresstime"], tile[b"mMaxProgresstime"], tile[b"mStoredEnergy"]) != (0, 0, 1536):
+            raise ValueError(f"Wrong machine progress or energy at {location}")
+        result, = tile[b"Inventory"]
+        if (result[b"IntSlot"], result[b"id"], result[b"Count"], result[b"Damage"]) != (6, 1, 1, 0):
+            raise ValueError(f"Wrong machine output at {location}")
+    if remaining:
+        raise ValueError(f"Lost {len(remaining)} machines")
+
+
+def verify(folder):
+    root = folder / "World"
+    dims = int((folder / ".isolated").read_text())
+    unique = (folder / ".unique").is_file()
+    machines = int((folder / ".machines").read_text()) if (folder / ".machines").is_file() else 0
+    markers = {root: 0}
+    markers.update({root / f"PERSONAL_DIM_{1100 + i}": i + 1 for i in range(dims)})
+    files = list(root.rglob("region/r.*.*.mca"))
+    count = 0
+    for path in files:
+        for x, z, tag in chunks(path):
+            count += 1
+            world = path.parent.parent
+            if x or z or world not in markers:
+                continue
+            n = markers.pop(world)
+            if n and machines:
+                check_machines(tag[b"TileEntities"], machines)
+            chest, = (te for te in tag[b"TileEntities"] if (te[b"x"], te[b"y"], te[b"z"]) == (4, 90, 4))
+            actual = sorted((t[b"Slot"], t[b"id"], t[b"Count"], t[b"Damage"]) for t in chest[b"Items"])
+            expected = [(7, 264, n % 61 + 1, 0)]
+            if unique:
+                expected.append((8, 388, n // 61 + 1, 0))
+            if chest[b"id"] != b"Chest" or actual != expected:
+                raise ValueError(f"Bad chest in {world}: {actual}")
+    if markers:
+        raise ValueError(f"Missing test chunks in {list(markers)}")
+    print("verified", len(files), "regions,", count, "chunks,", dims + 1, "chests,", machines * dims, "GT machines on disk")
+
+
+if __name__ == "__main__":
+    for run in sys.argv[1:]:
+        verify(Path(run))
