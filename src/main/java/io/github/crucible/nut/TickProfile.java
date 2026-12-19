@@ -52,8 +52,9 @@ public final class TickProfile {
         this.limit = limit;
         this.metaIds = metaIds;
         this.sink = sink;
-        active = new ProfileWindow(1024, 1024, slots);
-        spare = new AtomicReference<ProfileWindow>(new ProfileWindow(1024, 1024, slots));
+        boolean estimate = Boolean.getBoolean("nut.profilePhases") && Boolean.getBoolean("nut.profileParallel");
+        active = new ProfileWindow(1024, 1024, slots, estimate);
+        spare = new AtomicReference<ProfileWindow>(new ProfileWindow(1024, 1024, slots, estimate));
         reporter = new ThreadPoolExecutor(0, 1, 60, TimeUnit.SECONDS, new ArrayBlockingQueue<Runnable>(1), r -> {
             Thread t = new Thread(r, "Nut-Profile");
             t.setDaemon(true);
@@ -138,7 +139,9 @@ public final class TickProfile {
     }
 
     public void endTick(int tick) {
-        if (owner != Thread.currentThread() || ++active.tickCount < ticks) return;
+        if (owner != Thread.currentThread()) return;
+        active.endTick();
+        if (++active.tickCount < ticks) return;
         active.lastTick = tick;
         active.number = ++number;
         active.discarded = discarded;

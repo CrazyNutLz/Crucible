@@ -133,9 +133,32 @@ public final class TickProfileTest {
         p.endTick(21); // shutdown race must not escape onto the server thread
     }
 
+    private static void replay() {
+        ProfileWindow w = new ProfileWindow(2, 1, 1, true);
+        List<String> lines = new ArrayList<>();
+        int id = 0;
+        for (long cost : new long[]{4, 4, 4, 4, 11})
+            w.world(++id, cost, 2, 1, new long[]{0, 1, 2, 0});
+        w.endTick();
+        w.world(1, 3, 0, 0, new long[]{0, 3, 0, 0});
+        w.endTick();
+        w.endTick(); // empty tick
+        w.publish(lines::add, 1, 1);
+        contains(lines, "worldFloor2Ns=17 worldFloor4Ns=14 worldFloor8Ns=14 worldReplay4Ns=18");
+        contains(lines, "tickFloor2Ns=6 tickFloor4Ns=5 tickFloor8Ns=4 tickReplay4Ns=5");
+        contains(lines, "tileFloor2Ns=5 tileFloor4Ns=3 tileFloor8Ns=2 tileReplay4Ns=4");
+        w.clear();
+        lines.clear();
+        w.world(3, 88, 8, 1, new long[]{0, 5, 20, 0});
+        w.endTick();
+        w.publish(lines::add, 1, 1);
+        contains(lines, "worldFloor2Ns=88 worldFloor4Ns=88 worldFloor8Ns=88 worldReplay4Ns=88");
+    }
+
     public static void main(String[] args) throws Exception {
         check(TickProfile.ACTIVE == null);
         keysAndOverflow();
+        replay();
         for (int stride : new int[]{1, 2, 32, 256}) sampling(stride);
         slowSink();
         System.out.println("PASS tick profile isolation, stable ranks, arbitrary keys, overflow, nesting, stride, saturation");

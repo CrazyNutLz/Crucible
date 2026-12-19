@@ -10,9 +10,17 @@ final class ProfileWindow {
     long calls, updates, samples, sampledNs, incomplete, totalWorldNs, totalTileNs;
     private final long[] phases = new long[4];
     private boolean detailed;
+    private final ParallelEstimate all, worldTick, tiles;
     int tickCount, lastTick, number, discarded;
 
     ProfileWindow(int dimensions, int machines, int coordinates) {
+        this(dimensions, machines, coordinates, false);
+    }
+
+    ProfileWindow(int dimensions, int machines, int coordinates, boolean estimate) {
+        all = estimate ? new ParallelEstimate() : null;
+        worldTick = estimate ? new ParallelEstimate() : null;
+        tiles = estimate ? new ParallelEstimate() : null;
         worlds = new Dimensions(dimensions);
         types = new Samples(machines);
         locations = new Samples(coordinates);
@@ -26,8 +34,26 @@ final class ProfileWindow {
         if (costs != null) {
             detailed = true;
             for (int j = 0; j < 4; j++) phases[j] += costs[j];
+            if (all != null) {
+                all.add(nanos);
+                worldTick.add(costs[TickProfile.WORLD]);
+                this.tiles.add(tileNs);
+            }
         }
         worlds.record(id, nanos, tileNs, tiles, costs);
+    }
+
+    void endTick() {
+        if (all != null) {
+            all.endTick();
+            worldTick.endTick();
+            tiles.endTick();
+        }
+    }
+
+    private String estimates() {
+        if (!detailed || all == null) return "";
+        return all.stats("world") + worldTick.stats("tick") + tiles.stats("tile");
     }
 
     private String detail(long[] costs, int offset) {
@@ -50,7 +76,7 @@ final class ProfileWindow {
                 + " sampledNs=" + sampledNs + " incomplete=" + incomplete
                 + " droppedWindows=" + discarded + " overflowWorlds=" + worlds.missed
                 + " overflowTypes=" + types.missed + " overflowPositions=" + locations.missed
-                + " worldNs=" + totalWorldNs + " tileNs=" + totalTileNs + detail(phases, 0));
+                + " worldNs=" + totalWorldNs + " tileNs=" + totalTileNs + detail(phases, 0) + estimates());
         for (int i : worlds.top(limit)) {
             if (i < 0) break;
             sink.accept(tag + " dim=" + worlds.ids[i] + " calls=" + worlds.count[i]
@@ -66,6 +92,11 @@ final class ProfileWindow {
         totalWorldNs = totalTileNs = 0;
         detailed = false;
         Arrays.fill(phases, 0);
+        if (all != null) {
+            all.clear();
+            worldTick.clear();
+            tiles.clear();
+        }
         tickCount = 0;
         worlds.clear();
         types.clear();
