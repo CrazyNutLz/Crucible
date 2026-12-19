@@ -184,6 +184,15 @@ def verify_end(folder, sample):
         require(data[b"FML"] == registry and data[b"Data"][b"LevelName"] == b"DIM1", path)
         if path.name == "level.dat":
             require(data[b"Data"][b"DayTime"] == int(days[-1]), "stale End metadata")
+        elif "NutProbe saveRead day=" in sample:
+            # The save callback queued a read. Both completed saves must
+            # survive rotation if there was no other autosave in between.
+            first, = re.findall(r"NutProbe saveRead day=(\d+)", sample)
+            between = sample.split("NutProbe saveRead day=", 1)[1].split("NutProbe unloadSave=DIM1", 1)[0]
+            require("[NutSave] merged=true" not in between, "ambiguous End backup after intermediate autosave")
+            require(data[b"Data"][b"DayTime"] == int(first) and int(first) < int(days[-1]),
+                    "missing first save made before the read callback")
+            print("verified End backup before save listener read", first)
     print("verified End unload DayTime", days[-1], "backup", (root / "DIM1/level.dat_old").is_file())
 
 
