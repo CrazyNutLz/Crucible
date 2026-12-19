@@ -29,7 +29,7 @@ public final class RegionHeader {
     public static synchronized String stats() {
         return "opens=" + opens + " bulk=" + bulkReads + " created=" + created
                 + " partial=" + partials + " openNs=" + openTime + " peakNs=" + peak
-                + (RegionCommit.ENABLED ? RegionCommit.stats() : "");
+                + (RegionCommit.CHECK_ERRORS ? RegionCommit.stats() : "");
     }
 
     public static int sectors(long length) throws IOException {

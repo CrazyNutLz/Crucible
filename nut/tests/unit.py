@@ -71,6 +71,9 @@ with tempfile.TemporaryDirectory() as temp:
                        "-Dnut.bulkRegionHeaders=true"]):
         run_test("RegionCommitTest", flags=["-Dnut.stageRegionWrites=true", *flags], classpath=region_cp)
     run_test("RegionHeaderTest", flags=["-Dnut.stageRegionWrites=true"], classpath=region_cp)
+    for extra in ([], ["-Dnut.bulkRegionHeaders=true"], ["-Dnut.bulkRegionHeaders=true",
+                  "-Dnut.gzipWorkers=2", "-Dnut.parallelChunks=true", "-Dnut.stageRegionWrites=true"]):
+        run_test("RegionCacheTest", flags=["-Dnut.guardRegionCache=true", *extra], classpath=region_cp)
     for mode in ("false", "true"):
         run_test("RegionHeaderTest", *(["bench"] if len(sys.argv) > 3 else []),
                  flags=["-Dnut.bulkRegionHeaders=" + mode],

@@ -372,6 +372,8 @@ def launch(folder, args):
         flags.append("-Dnut.stageRegionWrites=true")
     if args.stage_failure:
         flags.append("-Dnut.lab.stageFailure=true")
+    if args.guard_region_cache:
+        flags.append("-Dnut.guardRegionCache=true")
     if args.reserve_tile_tags:
         flags.append("-Dnut.reserveTileTags=true")
     if args.direct_tag_write:
@@ -487,7 +489,8 @@ def launch(folder, args):
                   "java.nio.file.AccessDeniedException", "java.nio.file.FileSystemException",
                   "Error handling file saving", "Exception in thread", "Exception ticking world",
                   "Cannot safely open Anvil region", "Anvil length changed before first write",
-                  "Staged Anvil", "Refusing unload after staged Anvil failure"):
+                  "Staged Anvil", "Guarded Anvil", "Refusing stale Anvil buffer",
+                  "Refusing unload after staged Anvil failure", "Refusing unload after guarded Anvil failure"):
         require(error not in audit, error + " in " + str(output))
     require("Forge Mod Loader has successfully loaded" in result and "Done (" in result, output)
     if args.base:
@@ -536,6 +539,14 @@ def launch(folder, args):
             print("verified staged writes", diff)
         else:
             require(all("stageFailed" not in r for r in regions), "unrequested staged writes")
+        if args.guard_region_cache:
+            keys = ("guardedWrites", "reboundWrites", "guardFailures")
+            diff = {k: int(regions[1][k]) - int(regions[0][k]) for k in keys}
+            require(0 <= diff["reboundWrites"] <= diff["guardedWrites"] and diff["guardedWrites"] > 0
+                    and int(regions[1]["guardFailures"]) == 0, diff)
+            print("verified region cache guards", diff)
+        else:
+            require(all("guardedWrites" not in r for r in regions), "unexpected cache guard")
     if args.cpu_report:
         totals = dict(re.findall(r"NutProbe cpu thread=([\w-]+) ms=([\d.]+)", sample))
         usage = [dict(re.findall(r"(\w+)=([\w-]+)", line)) for line in sample.splitlines()
@@ -868,6 +879,7 @@ if __name__ == "__main__":
     parser.add_argument("--region-timings", action="store_true", help="time region opens at ready and drain")
     parser.add_argument("--bulk-region-headers", action="store_true", help="read both Anvil header tables together")
     parser.add_argument("--compare-empty-tickets", action="store_true", help="compare exact empty Forge files in silent saves")
+    parser.add_argument("--guard-region-cache", action="store_true", help="keep evicted outputs on live region handles")
     parser.add_argument("--stage-regions", action="store_true", help="stage new sectors before changing Anvil locations")
     parser.add_argument("--stage-failure", action="store_true", help="inject a short write to a scratch file after drain")
     parser.add_argument("--reserve-tile-tags", action="store_true", help="pre-size exact GT machine NBT maps")
@@ -904,6 +916,7 @@ if __name__ == "__main__":
     require(not args.pack_unload_lists or (args.pack_unload_items and args.pack_lists and args.cycle_worlds > 1),
             "unload list coverage needs grouped unloads and both packing options")
     require(not args.region_timings or args.cpu_report, "region timings need CPU report")
+    require(not args.guard_region_cache or args.region_timings, "cache guard tests require --region-timings")
     require(not args.stage_regions or (args.region_timings and args.bulk_region_headers),
             "staged region test requires --region-timings --bulk-region-headers")
     require(not args.compare_empty_tickets or args.unload_scenario != "stop", "need complete checks")

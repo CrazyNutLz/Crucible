@@ -997,9 +997,10 @@ public final class CraftServer implements Server {
                 handle.saveAllChunks(true, null);
                 long saved = timings ? System.nanoTime() : 0L;
                 handle.flush();
-                if (io.github.crucible.nut.RegionCommit.ENABLED
+                if (io.github.crucible.nut.RegionCommit.CHECK_ERRORS
                         && !io.github.crucible.nut.RegionCommit.mayDetach(handle.getSaveHandler().getWorldDirectory())) {
-                    getLogger().severe("Refusing unload after staged Anvil failure in dimension " + handle.provider.dimensionId);
+                    String mode = io.github.crucible.nut.RegionCommit.ENABLED ? "staged" : "guarded";
+                    getLogger().severe("Refusing unload after " + mode + " Anvil failure in dimension " + handle.provider.dimensionId);
                     return false;
                 }
                 if (timings) {

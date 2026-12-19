@@ -1,6 +1,6 @@
 --- ../src-base/minecraft/net/minecraft/world/chunk/storage/RegionFile.java
 +++ ../src-work/minecraft/net/minecraft/world/chunk/storage/RegionFile.java
-@@ -1,373 +1,354 @@
+@@ -1,373 +1,363 @@
  package net.minecraft.world.chunk.storage;
  
 -import java.io.BufferedInputStream;
@@ -54,6 +54,8 @@
 +    private RandomAccessFile dataFile = null;
 +    private long nutPartialLength;
 +    private boolean nutWriteFailed;
++    long nutGeneration; // zero for handles constructed outside RegionFileCache
++    boolean nutEvicted; // guarded by RegionFileCache.class
 +
 +    public RegionFile(File fileNameIn) {
 +        this.fileName = fileNameIn;
@@ -178,7 +180,7 @@
 +            if (RegionHeader.TIMINGS) RegionHeader.opened(System.nanoTime() - opened, bulk,
 +                    this.sizeDelta != 0, this.nutPartialLength != 0);
 +        } catch (IOException | RuntimeException failure) {
-+            if (RegionCommit.ENABLED) RegionCommit.failed(fileNameIn);
++            if (RegionCommit.CHECK_ERRORS) RegionCommit.failed(fileNameIn);
 +            // Do not cache a half-initialized allocator after an open failure.
 +            try { close(); } catch (IOException closing) { failure.addSuppressed(closing); }
 +            throw new IllegalStateException("Cannot safely open Anvil region " + fileNameIn, failure);
@@ -360,8 +362,9 @@
 -            {
 -                return;
 +    protected synchronized void write(int x, int z, byte[] data, int length) {
-+        if (RegionCommit.ENABLED && nutWriteFailed)
-+            throw new UncheckedIOException(new IOException("Staged Anvil writer already failed"));
++        if (RegionCommit.CHECK_ERRORS && nutWriteFailed)
++            throw new UncheckedIOException(new IOException(RegionCommit.ENABLED
++                    ? "Staged Anvil writer already failed" : "Guarded Anvil writer already failed"));
 +        try {
 +            int offset = this.getOffset(x, z);
 +            int sector = offset >> 8;
@@ -382,7 +385,7 @@
 +                    CrucibleModContainer.logger.warn("[Crucible] Found Oversized Chunk to be saved at [{}] in Chunk ({}, {})! Its recommended to not overload a chunk with too much data!", getFilePathName(), x, z);
 +                }
 +                if (!FORGE_ENABLE_EXTENDED_SAVE) {
-+                    if (RegionCommit.ENABLED) throw new IOException("Staged Anvil chunk exceeds configured limit");
++                    if (RegionCommit.CHECK_ERRORS) throw new IOException("Anvil chunk exceeds configured limit");
 +                    return;
 +                }
              }
@@ -509,10 +512,11 @@
 -        {
 +            this.setChunkTimestamp(x, z, (int) (MinecraftServer.getSystemTimeMillis() / 1000L));
 +        } catch (IOException ioexception) {
-+            if (RegionCommit.ENABLED) {
++            if (RegionCommit.CHECK_ERRORS) {
 +                nutWriteFailed = true;
 +                RegionCommit.failed(this.fileName);
-+                throw new UncheckedIOException(new IOException("Staged Anvil write failed for chunk "
++                String mode = RegionCommit.ENABLED ? "Staged" : "Guarded";
++                throw new UncheckedIOException(new IOException(mode + " Anvil write failed for chunk "
 +                        + x + "," + z + " in " + this.fileName, ioexception));
 +            }
              ioexception.printStackTrace();
@@ -607,9 +611,14 @@
 -        {
 +        public void close() throws IOException {
 +            try {
-+                RegionFile.this.write(this.chunkX, this.chunkZ, this.buf, this.count);
++                if (RegionCommit.GUARD && RegionFile.this.nutGeneration != 0) {
++                    RegionFileCache.nutPublish(RegionFile.this, RegionFile.this.fileName,
++                            this.chunkX, this.chunkZ, this.buf, this.count);
++                } else {
++                    RegionFile.this.write(this.chunkX, this.chunkZ, this.buf, this.count);
++                }
 +            } catch (UncheckedIOException failure) {
-+                if (!RegionCommit.ENABLED) throw failure;
++                if (!RegionCommit.CHECK_ERRORS) throw failure;
 +                throw failure.getCause();
 +            }
 -            RegionFile.this.write(this.chunkX, this.chunkZ, this.buf, this.count);

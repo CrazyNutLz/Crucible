@@ -1,6 +1,6 @@
 --- ../src-base/minecraft/net/minecraft/world/chunk/storage/RegionFileCache.java
 +++ ../src-work/minecraft/net/minecraft/world/chunk/storage/RegionFileCache.java
-@@ -1,79 +1,153 @@
+@@ -1,79 +1,192 @@
  package net.minecraft.world.chunk.storage;
  
 +import io.github.crucible.CrucibleConfigs;
@@ -22,6 +22,39 @@
 -    private static final String __OBFID = "CL_00000383";
 +	public static final Map<File, RegionFile> REGIONS_BY_FILE = new LinkedHashMap<File, RegionFile>(CrucibleConfigs.configs.crucible_chunkCacheSize, 0.75f, true); // Spigot - private -> public, Paper - HashMap -> LinkedHashMap
 +	private static final String __OBFID = "CL_00000383";
++    // The compressed buffer can outlive an ordinary LRU eviction. A full
++    // cache clear, however, is a hard boundary between world lifetimes.
++    private static long nutGeneration = 1;
++    private static RegionFile nutOpen(File file) {
++        RegionFile region = new RegionFile(file);
++        if (io.github.crucible.nut.RegionCommit.GUARD) region.nutGeneration = nutGeneration;
++        REGIONS_BY_FILE.put(file, region);
++        return region;
++    }
++
++    // No NBT, compression, future wait or event executes inside this method.
++    // The cache monitor protects only the final lookup and compressed write.
++    static synchronized void nutPublish(RegionFile original, File file, int x, int z,
++                                        byte[] data, int length) throws IOException {
++        if (original.nutGeneration != nutGeneration) throw nutStale(file);
++        RegionFile current = REGIONS_BY_FILE.get(file);
++        if (current != original) {
++            if (!original.nutEvicted || !file.isFile()) throw nutStale(file);
++            if (current == null) {
++                if (REGIONS_BY_FILE.size() >= CrucibleConfigs.configs.crucible_chunkCacheSize)
++                    deleteOldestReference();
++                current = nutOpen(file);
++            }
++            if (current.nutGeneration != nutGeneration || current.nutEvicted) throw nutStale(file);
++        }
++        current.write(x, z, data, length);
++        io.github.crucible.nut.RegionCommit.guarded(current != original);
++    }
++
++    private static IOException nutStale(File file) {
++        io.github.crucible.nut.RegionCommit.failed(file);
++        return new IOException("Refusing stale Anvil buffer after cache reset or removal");
++    }
  
 -    public static synchronized RegionFile createOrLoadRegionFile(File p_76550_0_, int p_76550_1_, int p_76550_2_)
 -    {
@@ -74,9 +107,7 @@
 -            return regionfile1;
 -        }
 -    }
-+			RegionFile regionfile1 = new RegionFile(file3);
-+			REGIONS_BY_FILE.put(file3, regionfile1);
-+			return regionfile1;
++			return nutOpen(file3);
 +		}
 +	}
  
@@ -96,7 +127,9 @@
 +		{
 +			try
 +			{
-+				REGIONS_BY_FILE.remove(toJunk).close();
++				RegionFile evicted = REGIONS_BY_FILE.remove(toJunk);
++				if (io.github.crucible.nut.RegionCommit.GUARD) evicted.nutEvicted = true;
++				evicted.close();
 +			}
 +			catch(IOException e)
 +			{
@@ -123,6 +156,7 @@
 -        }
 +	public static synchronized void clearRegionFileReferences()
 +	{
++		if (io.github.crucible.nut.RegionCommit.GUARD) ++nutGeneration;
 +		Iterator iterator = REGIONS_BY_FILE.values().iterator();
  
 -        regionsByFilename.clear();
@@ -174,9 +208,7 @@
 +				deleteOldestReference();
 +			}
 +
-+			RegionFile regionfile1 = new RegionFile(file2);
-+			REGIONS_BY_FILE.put(file2, regionfile1);
-+			return regionfile1;
++			return nutOpen(file2);
 +		}
 +		else
 +		{
@@ -186,6 +218,13 @@
 +
 +	public static DataInputStream getChunkInputStream(File p_76549_0_, int p_76549_1_, int p_76549_2_)
 +	{
++        if (io.github.crucible.nut.RegionCommit.GUARD) {
++            synchronized (RegionFileCache.class) {
++                // RegionFile copies the compressed bytes before returning.
++                RegionFile live = createOrLoadRegionFile(p_76549_0_, p_76549_1_, p_76549_2_);
++                return live.getChunkDataInputStream(p_76549_1_ & 31, p_76549_2_ & 31);
++            }
++        }
 +		RegionFile regionfile = createOrLoadRegionFile(p_76549_0_, p_76549_1_, p_76549_2_);
 +		return regionfile.getChunkDataInputStream(p_76549_1_ & 31, p_76549_2_ & 31);
 +	}

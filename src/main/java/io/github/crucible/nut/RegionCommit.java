@@ -15,10 +15,12 @@ import java.util.Set;
  */
 public final class RegionCommit {
     public static final boolean ENABLED = Boolean.getBoolean("nut.stageRegionWrites");
+    public static final boolean GUARD = Boolean.getBoolean("nut.guardRegionCache");
+    public static final boolean CHECK_ERRORS = ENABLED || GUARD;
     private static final int SECTOR = 4096;
     private static final Set<File> failedDirectories = new HashSet<>();
     private static boolean unknownFailure;
-    private static long appends, reuses, failures;
+    private static long appends, reuses, failures, guardedWrites, rebound;
 
     private RegionCommit() {}
 
@@ -52,8 +54,15 @@ public final class RegionCommit {
         else ++reuses;
     }
 
+    public static synchronized void guarded(boolean replaced) {
+        ++guardedWrites;
+        if (replaced) ++rebound;
+    }
+
     static synchronized String stats() {
-        return " stageAppends=" + appends + " stageReuses=" + reuses + " stageFailed=" + failures;
+        return (ENABLED ? " stageAppends=" + appends + " stageReuses=" + reuses + " stageFailed=" + failures : "")
+                + (GUARD ? " guardedWrites=" + guardedWrites + " reboundWrites=" + rebound
+                        + " guardFailures=" + failures : "");
     }
 
     private static void encode(byte[] bytes, int value) {
