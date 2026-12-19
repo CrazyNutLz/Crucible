@@ -320,6 +320,12 @@ public abstract class FluidRegistry
 
     public static void writeDefaultFluidList(NBTTagCompound forgeData)
     {
+        io.github.crucible.nut.SaveLists packed = net.minecraftforge.cauldron.configuration.WorldSaveBatch.lists();
+        if (packed != null)
+        {
+            forgeData.setTag("DefaultFluidList", packed.fluids(fluids));
+            return;
+        }
         NBTTagList tagList = new NBTTagList();
 
         for (Entry<String, Fluid> def : fluids.entrySet())

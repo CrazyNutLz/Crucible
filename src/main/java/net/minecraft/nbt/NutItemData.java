@@ -10,7 +10,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Private backing for a single world's FML.ItemData. A save pass shares only
+ * Private backing for one world's validated metadata list. A pass shares only
  * the bytes produced by vanilla NBT, never a mutable list, compound or tag.
  * The first access to an element (including through an iterator) detaches the
  * entire list. An edit through a returned compound must affect later writes.
@@ -19,10 +19,13 @@ public final class NutItemData extends AbstractList<NBTBase> {
     public static final class Image {
         private final ParallelGzip.Payload payload;
         private final int size;
+        private final byte type;
 
         public Image(NBTTagList source) throws IOException {
-            if (source.tagCount() == 0 || source.func_150303_d() != 10)
-                throw new IllegalArgumentException("Expected a nonempty FML item list");
+            int id = source.func_150303_d();
+            if (source.tagCount() == 0 || (id != 8 && id != 10))
+                throw new IllegalArgumentException("Expected a nonempty list of strings or compounds");
+            type = (byte) id;
             ByteArrayOutputStream buffer = new ByteArrayOutputStream();
             source.write(new DataOutputStream(buffer));
             payload = new ParallelGzip.Payload(buffer);
@@ -41,6 +44,8 @@ public final class NutItemData extends AbstractList<NBTBase> {
         this.image = image;
     }
 
+    byte type() { return image.type; }
+
     boolean writePacked(DataOutput out) throws IOException {
         return editable == null && image.payload.writeTo(out);
     }
@@ -56,10 +61,12 @@ public final class NutItemData extends AbstractList<NBTBase> {
             try {
                 decoded.func_152446_a(image.payload.open(), 0, NBTSizeTracker.field_152451_a);
             } catch (IOException e) {
-                throw new IllegalStateException("Cannot decode in-memory FML item list", e);
+                throw new IllegalStateException("Cannot decode packed metadata list", e);
             }
             ArrayList<NBTBase> result = new ArrayList<>(image.size);
-            for (int i = 0; i < image.size; ++i) result.add(decoded.getCompoundTagAt(i));
+            for (int i = 0; i < image.size; ++i) {
+                result.add(image.type == 10 ? decoded.getCompoundTagAt(i) : new NBTTagString(decoded.getStringTagAt(i)));
+            }
             editable = result;
         }
         return editable;

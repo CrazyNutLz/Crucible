@@ -267,6 +267,8 @@ def launch(folder, args):
              "-Dnut.notifyIO=" + str(not args.poll_io).lower(),
              "-Dnut.lab.compact=" + str(args.compact).lower(),
              "-Dnut.packItemData=" + str(args.pack_items).lower()]
+    if args.pack_lists:
+        flags.append("-Dnut.packSaveLists=true")
     if args.direct_registry:
         flags.append("-Dnut.directRegistryCheck=true")
     if args.cpu_report:
@@ -517,9 +519,17 @@ def launch(folder, args):
             require(checks[0][1] == total and int(checks[-1][4]) < int(checks[0][4]), "no GT work")
         (folder / ".energy").write_text(checks[-1][4])
         print("GT counts (machines, inputs, running, outputs, EU, timer)", checks)
-    for row, (events, unique) in zip(rows, probes):
+    disabled = [set() for _ in rows]
+    for index, name in re.findall(r"NutProbe noAutoSave round=(\d+) world=(\S+)", sample):
+        disabled[int(index) - 1].add(name)
+    if any(disabled):
+        print("worlds with automatic saving disabled in these windows", disabled)
+    for index, (row, (events, unique)) in enumerate(zip(rows, probes)):
         require(row["complete"] == "true" and row["worlds"] == events == unique and row["attempts"] == "3"
                 and int(events) >= args.dimensions + 1, (row, events, unique))
+        if args.pack_lists:
+            require(int(row["modListHits"]) == int(row["fluidListHits"]) and row["listChanges"] == "0"
+                    and int(row["modListHits"]) == int(events) - len(disabled[index]) - 1, row)
         if args.pack_items:
             require(int(row["itemDataHits"]) > 0 and row["itemDataInvalidations"] == "0", row)
             if args.direct_registry:
@@ -534,7 +544,23 @@ def launch(folder, args):
     autosaves = list(saved.glob("*.dat"))
     require(len(files) >= args.dimensions + 1 and len(autosaves) >= args.dimensions + 1, "incomplete world metadata")
     reference = (args.base or folder) / "World/level.dat"
-    compare(reference, files + autosaves)
+    if args.pack_lists:
+        # A world may fire a Bukkit save event while its provider's canSave
+        # is false. Require an untouched file to be byte-identical to the
+        # stopped seed. Do not waive any checks on newly written data.
+        unchanged = []
+        for f in autosaves:
+            if all(f.stem in names for names in disabled) and args.base and f.stem != "World":
+                seed = args.base / "World" / f.stem / "level.dat"
+                if seed.is_file():
+                    require(f.read_bytes() == seed.read_bytes(), "changed disabled snapshot " + f.name)
+                    unchanged.append(f)
+        compare(reference, files + [f for f in autosaves if f not in unchanged], folder / "World/level.dat")
+        if unchanged:
+            compare(reference, unchanged)
+            print("verified exact previous bytes for disabled snapshots", [f.stem for f in unchanged])
+    else:
+        compare(reference, files + autosaves)
     region_check.verify(folder)
     print("events", probes, "level.dat", len(files), "MOD hashes unchanged")
     for k in ("worldPassMs", "chunksMs", "levelMs", "fmlMs", "chunkProviderMs", "otherWorldMs", "configMs"):
@@ -575,6 +601,7 @@ if __name__ == "__main__":
     parser.add_argument("--stock-tables", action="store_true")
     parser.add_argument("--poll-io", action="store_true")
     parser.add_argument("--pack-items", action="store_true")
+    parser.add_argument("--pack-lists", action="store_true", help="check packed mod and fluid list wire bytes")
     parser.add_argument("--direct-registry", action="store_true", help="verify vanilla slot order, still check names and IDs")
     parser.add_argument("--join-forge-unloads", action="store_true", help="join a later Forge request to an existing wait")
     parser.add_argument("--duplicate-forge", action="store_true", help="also request the waiting dimension through Forge")

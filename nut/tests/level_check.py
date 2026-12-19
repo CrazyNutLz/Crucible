@@ -58,16 +58,49 @@ def metadata(raw, items):
     return NBT(raw[:offset] + MARKER + bytes(4) + raw[offset + len(items):]).root()
 
 
-def compare(reference, files):
+def list_bytes(raw, name, tag):
+    marker = b"\x09" + struct.pack(">H", len(name)) + name
+    start = raw.index(marker) + len(marker)
+    if raw[start] != tag or raw.find(marker, start) != -1:
+        raise ValueError(f"Missing or ambiguous list {name!r}")
+    reader = NBT(memoryview(raw)[start:])
+    values = reader.tag(9, 0)
+    if not values:
+        raise ValueError(f"Unexpected empty {name!r}")
+    return raw[start:start + reader.pos], values
+
+
+def compare(reference, files, local=None):
     original = unpack(reference)
     count, items = parse_items(original)
-    registry = metadata(original, items)[b"FML"]
+    previous = metadata(original, items)
+    registry = previous[b"FML"]
+    if local is not None:
+        # A previous JVM can iterate registered fluids in a different order.
+        # The local shutdown writes use the original (unpacked) list path.
+        current = unpack(local)
+        expected = metadata(current, items)
+        mods, mod_rows = list_bytes(current, b"ModList", 10)
+        fluids, fluid_rows = list_bytes(current, b"DefaultFluidList", 8)
+        if (registry[b"ModList"] != mod_rows or expected[b"Forge"][b"DefaultFluidList"] != fluid_rows
+                or sorted(previous[b"Forge"][b"DefaultFluidList"]) != sorted(fluid_rows)):
+            raise ValueError("Different metadata lists in the seed and current shutdown")
     for file in files:
         try:
-            root = metadata(unpack(file), items)
+            raw = unpack(file)
+            root = metadata(raw, items)
+            if local is not None:
+                for key, payload in ((b"ModList", mods), (b"DefaultFluidList", fluids)):
+                    marker = b"\x09" + struct.pack(">H", len(key)) + key
+                    if raw.count(marker) != 1 or not raw.startswith(payload, raw.index(marker) + len(marker)):
+                        raise ValueError(f"Changed wire bytes for {key!r}")
+                if root[b"Forge"][b"DefaultFluidList"] != fluid_rows:
+                    raise ValueError("Different active fluid list")
             name = file.parent.name if file.name == "level.dat" else file.stem
             if root[b"FML"] != registry or root[b"Data"][b"LevelName"] != name.encode("ascii"):
                 raise ValueError("Unexpected FML registry or level name")
         except Exception as error:
             raise ValueError(f"Checking {file} against {reference}") from error
+    if local is not None:
+        print("verified raw lists in", len(files), "files, mods", len(mod_rows), "fluids", len(fluid_rows))
     print("verified", len(files), "level files,", count, "mappings, sha256", hashlib.sha256(items).hexdigest())

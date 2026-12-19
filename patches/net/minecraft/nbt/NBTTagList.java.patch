@@ -12,7 +12,7 @@
 +    static NBTTagList nutItems(NutItemData items)
 +    {
 +        NBTTagList list = new NBTTagList();
-+        list.tagType = 10;
++        list.tagType = items.type();
 +        list.tagList = items;
 +        return list;
 +    }

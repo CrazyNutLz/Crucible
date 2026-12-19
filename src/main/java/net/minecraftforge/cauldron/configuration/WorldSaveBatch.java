@@ -2,6 +2,7 @@ package net.minecraftforge.cauldron.configuration;
 
 import io.github.crucible.nut.ParallelGzip;
 import io.github.crucible.nut.RegistryBatch;
+import io.github.crucible.nut.SaveLists;
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -19,6 +20,8 @@ public final class WorldSaveBatch implements AutoCloseable {
     private static final boolean PACK_UNLOAD = PACK_ITEMS && Boolean.getBoolean("nut.packUnloadItemData");
     private static final ThreadLocal<UnloadScope> UNLOAD = new ThreadLocal<>();
 
+    private static final boolean PACK_LISTS = Boolean.getBoolean("nut.packSaveLists");
+    private final SaveLists lists;
     private final RegistryBatch registry;
     private final WorldSaveBatch previous = CURRENT.get();
     private final long started = now();
@@ -34,7 +37,14 @@ public final class WorldSaveBatch implements AutoCloseable {
         // Crucible uses a silent pass for periodic saves. Keep verbose shutdown saves inline.
         merge = silent && MERGE;
         registry = silent && PACK_ITEMS ? new RegistryBatch() : null;
+        lists = silent && PACK_LISTS ? new SaveLists() : null;
         CURRENT.set(this);
+    }
+
+    public static SaveLists lists() {
+        if (!PACK_LISTS) return null;
+        WorldSaveBatch batch = CURRENT.get();
+        return batch == null ? null : batch.lists;
     }
 
     public static RegistryBatch registry() {
@@ -150,6 +160,7 @@ public final class WorldSaveBatch implements AutoCloseable {
                 merge, complete, worlds, chunks / 1e6, events / 1e6, configs / 1e6, requests, attempts,
                 worlds == 0 ? "-" : Integer.toString(slowestDimension), slowest / 1e6, (end - started) / 1e6,
                 level / 1e6, fml / 1e6, chunkProvider / 1e6, (chunks - level - chunkProvider) / 1e6,
-                ParallelGzip.stats() + (registry == null ? "" : " " + registry.stats())));
+                ParallelGzip.stats() + (registry == null ? "" : " " + registry.stats())
+                        + (lists == null ? "" : lists.stats())));
     }
 }

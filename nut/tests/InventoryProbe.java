@@ -265,6 +265,8 @@ public final class InventoryProbe extends JavaPlugin implements Listener, Runnab
         // writes when the next autosave starts. That extra window can extend
         // beyond vanilla's 1200-tick playerless sleep. It is not a test batch.
         if (!ready || rounds >= expectedRounds) return;
+        if (!event.getWorld().isAutoSave())
+            getLogger().info("NutProbe noAutoSave round=" + (rounds + 1) + " world=" + event.getWorld().getName());
         if (watch != null) watch.event(rounds + 1);
         names.add(event.getWorld().getName());
         if (rounds + 1 == expectedRounds && (event.getWorld().getName().equals("World")

@@ -96,13 +96,22 @@ public class FMLContainer extends DummyModContainer implements WorldAccessContai
     {
         long start = WorldSaveBatch.now();
         NBTTagCompound fmlData = new NBTTagCompound();
-        NBTTagList list = new NBTTagList();
-        for (ModContainer mc : Loader.instance().getActiveModList())
+        io.github.crucible.nut.SaveLists packed = WorldSaveBatch.lists();
+        NBTTagList list;
+        if (packed != null)
         {
-            NBTTagCompound mod = new NBTTagCompound();
-            mod.setString("ModId", mc.getModId());
-            mod.setString("ModVersion", mc.getVersion());
-            list.appendTag(mod);
+            list = packed.mods(Loader.instance().getActiveModList());
+        }
+        else
+        {
+            list = new NBTTagList();
+            for (ModContainer mc : Loader.instance().getActiveModList())
+            {
+                NBTTagCompound mod = new NBTTagCompound();
+                mod.setString("ModId", mc.getModId());
+                mod.setString("ModVersion", mc.getVersion());
+                list.appendTag(mod);
+            }
         }
         fmlData.setTag("ModList", list);
         // name <-> id mappings
@@ -128,7 +137,7 @@ public class FMLContainer extends DummyModContainer implements WorldAccessContai
         }
         else
         {
-            // Only ItemData can be reused. All other fields remain per-world.
+            // Substitutions and the remaining fields still come from this world.
             blockSubs = Sets.newHashSet();
             itemSubs = Sets.newHashSet();
             GameData.getBlockRegistry().serializeSubstitutions(blockSubs);
