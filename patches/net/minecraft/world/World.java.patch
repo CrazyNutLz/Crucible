@@ -300,7 +300,7 @@
 +        this.ticksPerMonsterSpawns = this.getServer().getTicksPerMonsterSpawns(); // CraftBukkit
 +        // CraftBukkit end
 +        // Spigot start
-+        this.activeChunkSet_CB = new gnu.trove.map.hash.TLongShortHashMap(spigotConfig.chunksPerTick * 5, 0.7f, Long.MIN_VALUE, Short.MIN_VALUE);
++        this.activeChunkSet_CB = io.github.crucible.nut.ActiveChunkMap.create(spigotConfig.chunksPerTick * 5);
 +        this.activeChunkSet_CB.setAutoCompactionFactor(0);
 +        // Spigot end
 +        this.ambientTickCountdown = this.rand.nextInt(12000);
@@ -444,7 +444,7 @@
 +            this.sushchestvoConfig = new SushchestvoWorldConfig(p_i45369_2_, MinecraftServer.getServer().sushchestvoConfig);
 +            this.world = DimensionManager.getWorld(0).getWorld();
 +            this.timings = DimensionManager.getWorld(0).timings;
-+            this.activeChunkSet_CB = new gnu.trove.map.hash.TLongShortHashMap(spigotConfig.chunksPerTick * 5, 0.7f, Long.MIN_VALUE, Short.MIN_VALUE);
++            this.activeChunkSet_CB = io.github.crucible.nut.ActiveChunkMap.create(spigotConfig.chunksPerTick * 5);
 +            this.activeChunkSet_CB.setAutoCompactionFactor(0);
 +            this.mapStorage = DimensionManager.getWorld(0).mapStorage;
 +        }

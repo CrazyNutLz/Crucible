@@ -1,0 +1,111 @@
+package io.github.crucible.nut;
+
+import gnu.trove.iterator.TLongShortIterator;
+import gnu.trove.map.hash.TLongShortHashMap;
+
+import java.util.BitSet;
+import java.util.ConcurrentModificationException;
+import java.util.NoSuchElementException;
+
+/**
+ * Same Trove table and descending slot order as World.activeChunkSet_CB. The order
+ * matters: it determines which chunk consumes each random draw. Many dimensions
+ * only have a handful of tickets in a table sized for thousands of chunks.
+ */
+public final class ActiveChunkMap extends TLongShortHashMap {
+    private static final long serialVersionUID = 1L;
+    private static final boolean ENABLED = Boolean.parseBoolean(System.getProperty("nut.sparseChunks", "true"));
+
+    // Include tombstones: clear must restore FREE for those slots too.
+    private final transient BitSet touched = new BitSet();
+
+    public static TLongShortHashMap create(int capacity) {
+        return ENABLED ? new ActiveChunkMap(capacity)
+                : new TLongShortHashMap(capacity, 0.7f, Long.MIN_VALUE, Short.MIN_VALUE);
+    }
+
+    public ActiveChunkMap() { // Externalizable
+        this(10);
+    }
+
+    public ActiveChunkMap(int capacity) {
+        super(capacity, 0.7f, Long.MIN_VALUE, Short.MIN_VALUE);
+    }
+
+    @Override
+    protected int insertKey(long key) {
+        int slot = super.insertKey(key);
+        if (slot >= 0) touched.set(slot);
+        return slot;
+    }
+
+    @Override
+    protected void rehash(int capacity) {
+        touched.clear();
+        super.rehash(capacity); // Trove 3.0.3 reinserts live keys through insertKey
+    }
+
+    @Override
+    public void clear() {
+        if (capacity() - _free > capacity() / 16) {
+            super.clear();
+        } else {
+            for (int i = touched.nextSetBit(0); i >= 0; i = touched.nextSetBit(i + 1)) {
+                _set[i] = no_entry_key;
+                _values[i] = no_entry_value;
+                _states[i] = FREE;
+            }
+            _size = 0;
+            _free = capacity();
+        }
+        touched.clear();
+    }
+
+    @Override
+    public TLongShortIterator iterator() {
+        return capacity() - _free > capacity() / 16 ? super.iterator() : new SparseIterator();
+    }
+
+    private final class SparseIterator implements TLongShortIterator {
+        private int expected = _size;
+        private int slot = capacity();
+
+        private int nextSlot() {
+            checkSize();
+            int i = touched.previousSetBit(slot - 1);
+            while (i >= 0 && _states[i] != FULL) i = touched.previousSetBit(i - 1);
+            return i;
+        }
+
+        private void checkSize() {
+            if (expected != _size) throw new ConcurrentModificationException();
+        }
+
+        @Override public boolean hasNext() { return nextSlot() >= 0; }
+        @Override public void advance() {
+            int next = nextSlot();
+            if (next < 0) throw new NoSuchElementException();
+            slot = next;
+        }
+
+        @Override public long key() { return _set[slot]; }
+        @Override public short value() { return _values[slot]; }
+        @Override public short setValue(short value) {
+            short old = _values[slot];
+            _values[slot] = value;
+            return old;
+        }
+
+        @Override public void remove() {
+            checkSize();
+            if (slot >= capacity() || _states[slot] != FULL) throw new IllegalStateException();
+            tempDisableAutoCompaction();
+            try {
+                removeAt(slot);
+            } finally {
+                reenableAutoCompaction(false);
+            }
+            --expected;
+        }
+    }
+}
