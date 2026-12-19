@@ -46,6 +46,7 @@ final class MachineProbe {
     private final Object machine;
     private final int size;
     private final long[] timers, clocks;
+    private final int products = Integer.getInteger("nut.lab.products", 1);
     private boolean started;
 
     MachineProbe(int count, int dimensions) throws Exception {
@@ -66,7 +67,7 @@ final class MachineProbe {
         result = Material.STONE;
         Object actual = smelt.invoke(registry, inputStack.invoke(null, new ItemStack(ingredient, 1)));
         if (actual == null) throw new IllegalStateException("pack changed its smelting recipe");
-        verify(actual, result);
+        verify(actual, result, 1);
         size = count;
         timers = new long[count * dimensions];
         clocks = new long[dimensions];
@@ -104,15 +105,19 @@ final class MachineProbe {
                 timers[n] = tick;
                 Object in = get.invoke(te, input), out = get.invoke(te, output);
                 if (in != null) {
-                    verify(in, ingredient);
+                    verify(in, ingredient, 1);
                     inputs++;
                 }
                 if (out != null) {
-                    verify(out, result);
-                    outputs++;
+                    int amount = verify(out, result, products);
+                    if (mustFinish && amount != products) throw new IllegalStateException("missing output " + n);
+                    outputs += amount;
                 }
                 if ((Integer) maximum.invoke(te) > 0) running++;
-                stored += (Long) energy.invoke(te);
+                long eu = (Long) energy.invoke(te);
+                if (mustFinish && eu != 2048 - products * 512)
+                    throw new IllegalStateException("energy mismatch in " + n + " EU=" + eu);
+                stored += eu;
                 if ((in != null && out != null) || (mustFinish && (out == null || (Integer) progress.invoke(te) != 0)))
                     throw new IllegalStateException("recipe " + n + " in=" + in + " out=" + out
                             + " progress=" + progress.invoke(te) + "/" + maximum.invoke(te) + " EU=" + energy.invoke(te));
@@ -124,9 +129,30 @@ final class MachineProbe {
                 + " outputs=" + outputs + " EU=" + stored + " timer0=" + timers[0] + " recipe=" + ingredient + "->" + result;
     }
 
-    private void verify(Object nms, Material material) throws Exception {
+    void startSecond(boolean verify) throws Exception {
+        if (!Bukkit.isPrimaryThread() || products != 1) throw new IllegalStateException("wrong stage");
+        for (int d = 0; d < clocks.length; d++) {
+            World w = Bukkit.getWorld("PERSONAL_DIM_" + (1100 + d));
+            Object handle = w.getClass().getMethod("getHandle").invoke(w);
+            for (int j = 0; j < size; j++) {
+                Object te = lookup.invoke(handle, 1 + 2 * (j % 8), 110 + 2 * (j / 64), 1 + 2 * ((j / 8) % 8));
+                verify(get.invoke(te, output), result, 1);
+                if (get.invoke(te, input) != null) throw new IllegalStateException("input not consumed");
+                if (!verify) {
+                    if ((Long) energy.invoke(te) != 1536L) throw new IllegalStateException("wrong start EU");
+                    set.invoke(te, input, inputStack.invoke(null, new ItemStack(ingredient, 1)));
+                } else {
+                    int step = (Integer) progress.invoke(te);
+                    if (step <= 0 || step >= (Integer) maximum.invoke(te)) throw new IllegalStateException("progress " + step);
+                }
+            }
+        }
+    }
+
+    private int verify(Object nms, Material material, int maximum) throws Exception {
         ItemStack item = (ItemStack) copy.invoke(null, nms);
-        if (item.getType() != material || item.getAmount() != 1 || item.getDurability() != 0)
+        if (item.getType() != material || item.getAmount() < 1 || item.getAmount() > maximum || item.getDurability() != 0)
             throw new IllegalStateException("bad furnace inventory " + item);
+        return item.getAmount();
     }
 }

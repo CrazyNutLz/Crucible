@@ -49,6 +49,9 @@ def setup(args):
     print(folder, flush=True)
     (folder / ".isolated").write_text(str(args.dimensions))
     (folder / ".machines").write_text(str(args.machines))
+    (folder / ".products").write_text(str(args.products))
+    if args.in_flight:
+        (folder / ".inflight").touch()
     if not args.base or (args.base / ".unique").is_file():
         (folder / ".unique").touch()
     with zipfile.ZipFile(args.archive) as z:
@@ -105,7 +108,8 @@ def setup(args):
     subprocess.run(["javac", "-proc:none", "--release", "8", "-Xlint:-options", "-cp", args.jar,
                     "-d", folder, ROOT / "nut/tests/InventoryProbe.java", ROOT / "nut/tests/MachineProbe.java"], check=True)
     with zipfile.ZipFile(folder / "plugins/InventoryProbe.jar", "w") as archive:
-        archive.writestr("plugin.yml", "name: InventoryProbe\nversion: '1'\nmain: nut.test.InventoryProbe\n")
+        archive.writestr("plugin.yml", "name: InventoryProbe\nversion: '1'\nmain: nut.test.InventoryProbe\n"
+                         + ("commands:\n  nutnext:\n    description: Run isolated second batch\n" if args.in_flight else ""))
         archive.write(folder / "nut/test/InventoryProbe.class", "nut/test/InventoryProbe.class")
         archive.write(folder / "nut/test/MachineProbe.class", "nut/test/MachineProbe.class")
     return folder
@@ -159,8 +163,11 @@ def launch(folder, args):
     flags = ["-Dnut.lab.root=" + str(folder), "-Dnut.lab.seed=" + str(not args.base).lower(),
              "-Dnut.lab.dimensions=" + str(args.dimensions), "-Dnut.gzipWorkers=" + str(args.workers),
              "-Dnut.lab.machines=" + str(args.machines), "-Dnut.lab.rounds=" + str(args.rounds),
+             "-Dnut.lab.inflight=" + str(args.in_flight).lower(), "-Dnut.lab.resume=" + str(args.resume).lower(),
+             "-Dnut.lab.products=" + str(args.products),
              "-Dnut.lab.unique=" + str((folder / ".unique").is_file()).lower(),
              "-Dnut.sparseChunks=" + str(not args.stock_tables).lower(),
+             "-Dnut.rangeChecks=" + str(not args.stock_tables).lower(),
              "-Dnut.tickReport=" + str(args.period),
              "-Dnut.notifyIO=" + str(not args.poll_io).lower(),
              "-Dnut.lab.compact=" + str(args.compact).lower(),
@@ -186,7 +193,7 @@ def launch(folder, args):
         def send(command):
             proc.stdin.write((command + "\n").encode())
             proc.stdin.flush()
-        def wait_for(needle, seconds):
+        def wait_for(needle, seconds, interval=.25):
             until = time.monotonic() + seconds
             while time.monotonic() < until:
                 s = log()
@@ -194,7 +201,7 @@ def launch(folder, args):
                     break
                 if needle in s:
                     return s
-                time.sleep(.25)
+                time.sleep(interval)
             raise RuntimeError("Not observed: " + needle + " in " + str(output))
         try:
             wait_for("NutProbe ready", 600)
@@ -204,6 +211,9 @@ def launch(folder, args):
             saved = snapshot(folder, sample, args)
             send("save-all")
             wait_for("CONSOLE: Save complete.", 120)
+            if args.in_flight:
+                send("nutnext")
+                wait_for("NutProbe processing=" + str(args.dimensions * args.machines), 10, .025)
         finally:
             if proc.poll() is None:
                 try:
@@ -228,8 +238,11 @@ def launch(folder, args):
     if args.machines:
         checks = re.findall(r"NutProbe GT machines=(\d+) id=\d+ inputs=(\d+) running=(\d+) outputs=(\d+) EU=(\d+) timer0=(\d+)", sample)
         total = str(args.machines * args.dimensions)
-        require(len(checks) == args.rounds + 1 and checks[-1][:4] == (total, "0", "0", total), checks)
-        if args.base:
+        outputs = str(args.machines * args.dimensions * args.products)
+        require(len(checks) == args.rounds + 1 and checks[-1][:4] == (total, "0", "0", outputs), checks)
+        if args.resume:
+            require(int(checks[-1][4]) == int(total) * 1024, "energy mismatch after processing second input")
+        elif args.base:
             require(checks[0][:5] == checks[-1][:5], "inventory or energy drift after restart")
             require(checks[0][4] == (args.base / ".energy").read_text(), "lost energy on restart")
         else:
@@ -266,6 +279,7 @@ if __name__ == "__main__":
     parser.add_argument("jar", type=Path)
     parser.add_argument("--dimensions", type=int, default=16)
     parser.add_argument("--machines", type=int, default=0, help="GT LV electric furnaces per synthetic private world")
+    parser.add_argument("--in-flight", action="store_true", help="stop during a second furnace recipe, then retest with --base")
     parser.add_argument("--seed", type=int, default=38927)
     parser.add_argument("--base", type=Path, help="copy the World of a successful earlier pack lab run")
     parser.add_argument("--workers", type=int, choices=range(5), default=0)
@@ -279,6 +293,12 @@ if __name__ == "__main__":
     require(0 <= args.dimensions <= 256 and args.rounds >= 3 and args.period >= 60, "invalid scenario")
     require(args.dimensions <= 32 or args.compact, "use --compact above 32 synthetic dimensions")
     require(0 <= args.machines <= 2048 and args.machines * args.dimensions <= 8192, "invalid GT load")
+    args.resume = bool(args.base and (args.base / ".inflight").is_file())
+    args.products = 2 if args.resume else 1
+    if args.base and (args.base / ".products").is_file():
+        args.products = max(args.products, int((args.base / ".products").read_text()))
+    if args.in_flight:
+        require(args.machines > 0 and args.products == 1, "in-flight test needs first-batch furnaces")
     if args.machines:
         require(args.dimensions > 0 and args.compact and 600 <= args.period * args.rounds <= 1100,
                 "use --compact and 600-1100 ticks for the playerless GT fixture")

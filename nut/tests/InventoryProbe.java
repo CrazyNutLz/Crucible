@@ -8,6 +8,8 @@ import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.block.Chest;
+import org.bukkit.command.Command;
+import org.bukkit.command.CommandSender;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.world.WorldSaveEvent;
@@ -31,6 +33,7 @@ public final class InventoryProbe extends JavaPlugin implements Listener, Runnab
     private final int expectedRounds = Integer.getInteger("nut.lab.rounds", 0);
     private final boolean unique = Boolean.getBoolean("nut.lab.unique");
     private MachineProbe gt;
+    private boolean second;
 
     @Override public void onEnable() {
         try {
@@ -113,13 +116,33 @@ public final class InventoryProbe extends JavaPlugin implements Listener, Runnab
         if (++count == 1) Bukkit.getScheduler().runTask(this, this);
     }
 
+    @Override public boolean onCommand(CommandSender sender, Command cmd, String label, String[] args) {
+        if (sender != Bukkit.getConsoleSender() || !cmd.getName().equals("nutnext")
+                || !Boolean.getBoolean("nut.lab.inflight") || gt == null || second || rounds != expectedRounds) return false;
+        try {
+            second = true;
+            gt.startSecond(false);
+            Bukkit.getScheduler().runTaskLater(this, () -> {
+                try {
+                    gt.startSecond(true);
+                    getLogger().info("NutProbe processing=" + (worlds * machines));
+                } catch (Exception e) {
+                    getLogger().severe("NutProbe FAILED processing " + e);
+                }
+            }, 10L);
+        } catch (Exception e) {
+            getLogger().severe("NutProbe FAILED staging " + e);
+        }
+        return true;
+    }
+
     @Override public void run() {
         try {
             boolean seed = !ready && Boolean.getBoolean("nut.lab.seed");
             check(seed);
             if (machines > 0 && (!ready || names.contains(Bukkit.getWorlds().get(0).getName()))) {
                 if (gt == null) gt = new MachineProbe(machines, worlds);
-                boolean finished = !ready ? !seed : rounds + 1 >= expectedRounds;
+                boolean finished = !ready ? !seed && !Boolean.getBoolean("nut.lab.resume") : rounds + 1 >= expectedRounds;
                 getLogger().info("NutProbe " + gt.check(seed, finished));
             }
             if (!ready) {
