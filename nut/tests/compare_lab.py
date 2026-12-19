@@ -26,11 +26,12 @@ def read(folder, skip=1):
     ticks = rows("[NutTick] ticks=")
     if not saves or len(saves) != len(ticks) or any(t["saves"] != "1" for t in ticks):
         raise ValueError("Use one tick report per autosave with at least 100 ticks per window")
+    worlds = [r["worlds"] for r in saves]
     identity = (
         hashlib.sha256((folder / "World/uid.dat").read_bytes()).digest(),
         field(".passed"), field(".machines", "0"), field(".products", "1"), field(".industrial", "0"),
         re.findall(r"NutProbe industrial round=.*? used=\d+", sample),
-        [t["ticks"] for t in ticks], [r["worlds"] for r in saves],
+        [t["ticks"] for t in ticks], worlds,
         re.findall(r"NutProbe GT machines=(\d+) id=(\d+) inputs=(\d+) running=(\d+) outputs=(\d+) EU=(\d+)", sample)
     )
     fields = {}
@@ -40,7 +41,7 @@ def read(folder, skip=1):
             fields[key] = statistics.median(float(row[key]) for row in batch)
     fields["maximumTickMs"] = max(float(row["peakMs"]) for row in ticks)
     fields["allTicksMeanMs"] = statistics.mean(float(row["meanMs"]) for row in ticks)
-    print(folder.name, "worlds", identity[5], "worldPassMs", [float(s["worldPassMs"]) for s in saves])
+    print(folder.name, "worlds", worlds, "worldPassMs", [float(s["worldPassMs"]) for s in saves])
     return identity, fields
 
 
