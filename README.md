@@ -2,6 +2,9 @@
 ![](https://img.shields.io/github/actions/workflow/status/CrucibleMC/Crucible/staging-build.yml?style=flat-square)
 ![](https://img.shields.io/discord/682358465175355393?color=blue&label=Discord&logo=Discord&style=flat-square)
 ![Crucible](logo.png)
+
+**Crucible Nut 1.1 development branch** · [GTNH core changes and isolated tests / 中文说明](nut/README.md)
+
 ### What's Crucible?
 
 Crucible, a fork of [Thermos](https://github.com/CyberdyneCC/Thermos),
