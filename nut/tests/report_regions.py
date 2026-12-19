@@ -1,7 +1,9 @@
 """Count logical bytes, active Anvil spans and free sectors in completed lab copies."""
 import argparse
+from collections import Counter
+import json
 from pathlib import Path
-from region_check import layout
+from region_check import NBT, inflate, layout
 
 
 def measure(folder):
@@ -36,7 +38,105 @@ def report(folders):
         print("relative to first file set", [f"{size / results[0][2] - 1:+.2%}" for _, _, size in results[1:]])
 
 
+class StoredLists(NBT):
+    class Sequence(list):
+        pass
+
+    def tag(self, kind, depth):
+        position = self.pos
+        data = super().tag(kind, depth)
+        if kind == 9 and depth == 2:
+            data = self.Sequence(data)
+            data.encoded = self.data[position:self.pos]
+        return data
+
+
+def payloads(root, relative):
+    path = root / relative
+    if not path.exists():
+        return {}
+    if path.resolve() != path:
+        raise ValueError("linked region file")
+    data = memoryview(path.read_bytes())
+    return {i: data[s * 4096 + 4:s * 4096 + 4 + length] for i, s, _, length, _ in layout(data, path)}
+
+
+def differences(x, y, relative, i):
+    if x == y:
+        return "wire", set()
+    a, b = [inflate(v, relative, i) for v in (x, y)]
+    if a == b:
+        return "encoding", set()
+    first, second = [StoredLists(raw).root()[b"Level"] for raw in (a, b)]
+    if not all(isinstance(d.get(b"Sections"), StoredLists.Sequence) for d in (first, second)):
+        raise ValueError("missing section list")
+    if first[b"Sections"].encoded != second[b"Sections"].encoded:
+        raise ValueError(f"Different section bytes in {relative} at slot {i}")
+    fields = {k for k in first.keys() | second.keys() if first.get(k) != second.get(k)}
+    return "nonsection", fields
+
+
+def validate_slots(seed, left, right):
+    if not seed or not seed <= left or not seed <= right:
+        raise ValueError("lost seed slots")
+    counts = []
+    for side in (left - right, right - left):
+        # The base fixture can generate a different neighbour in the End.
+        # Report it explicitly, never count it as a matched chunk.
+        if any(path.parent != Path("DIM1/region") for path, _ in side):
+            raise ValueError("unmatched chunks outside the End")
+        counts.append(len(side))
+    if counts not in ([0, 0], [1, 1]):
+        raise ValueError("unexpected number of unmatched End chunks")
+    return counts
+
+
+def compare_sections(seed, left, right):
+    from archive_lab import BUILD
+    from level_check import parse_items, unpack
+
+    runs = [p.resolve(strict=True) for p in (seed, left, right)]
+    if len(set(runs)) != 3 or any(p.parent != BUILD or not p.name.startswith("nut-pack-") for p in runs):
+        raise ValueError("use three distinct local labs")
+    seed, left, right = runs
+    measurements = [measure(path) for path in runs]
+    if len({uid for uid, _, _ in measurements}) != 1:
+        raise ValueError("different world identity")
+    records = [json.loads((p / "writer-run.json").read_text("utf8")) for p in (left, right)]
+    if records[0]["mods"] != records[1]["mods"] or any(r["base"] != seed.name for r in records):
+        raise ValueError("different base or MODs")
+    roots = [p / "World" for p in runs]
+    mapping = parse_items(unpack(roots[0] / "level.dat"))
+    if any(parse_items(unpack(w / "level.dat")) != mapping for w in roots[1:]):
+        raise ValueError("changed ItemData mapping")
+    base, a, b = (s for _, s, _ in measurements)
+    extra = validate_slots(base, a, b)
+    counts, fields = Counter(), Counter()
+    retained = [0, 0]
+    for path in sorted({p for p, _ in a | b}):
+        previous, x, y = [payloads(w, path) for w in roots]
+        for j, current in enumerate((x, y)):
+            retained[j] += sum(current[k] == value for k, value in previous.items())
+        for i in x.keys() & y.keys():
+            key, changes = differences(x[i], y[i], path, i)
+            counts[key] += 1
+            fields.update(changes)
+    if sum(counts.values()) != len(a & b):
+        raise ValueError("incomplete coverage")
+    print("verified exact Sections tags", len(a & b), "of which seed slots", len(base),
+          "unmatched new End slots", extra)
+    print("unchanged compressed payloads vs seed", retained, "pair categories", dict(counts))
+    print("other decoded Level field differences", dict(fields))
+
+
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("folders", type=Path, nargs="+")
-    report(cli.parse_args().folders)
+    cli.add_argument("--sections-from", type=Path, help="check the section data in two replays of this seed")
+    args = cli.parse_args()
+    if args.sections_from:
+        if len(args.folders) != 2:
+            cli.error("supply two replays")
+        compare_sections(args.sections_from, *args.folders)
+    else:
+        report(args.folders)

@@ -84,6 +84,17 @@ def layout(buf, path):
         yield i, sector, length, size, method
 
 
+def inflate(payload, path, i):
+    method = payload[0]
+    if method not in (1, 2):
+        raise ValueError(f"Unknown chunk compression {path} index {i}")
+    d = zlib.decompressobj(31 if method == 1 else 15)
+    raw = d.decompress(payload[1:], 32 * 1024 * 1024)
+    if not d.eof or d.unused_data or d.unconsumed_tail:
+        raise ValueError(f"Bad compressed chunk {path} index {i}")
+    return raw
+
+
 def chunks(path, decoder=NBT):
     match = re.fullmatch(r"r\.(-?\d+)\.(-?\d+)\.mca", path.name)
     if not match:
@@ -92,10 +103,7 @@ def chunks(path, decoder=NBT):
     buf = path.read_bytes()
     for i, sector, length, size, method in layout(buf, path):
         start = sector * 4096
-        d = zlib.decompressobj(31 if method == 1 else 15)
-        raw = d.decompress(buf[start + 5:start + 4 + size], 32 * 1024 * 1024)
-        if not d.eof or d.unused_data or d.unconsumed_tail:
-            raise ValueError(f"Bad compressed chunk {path} index {i}")
+        raw = inflate(memoryview(buf)[start + 4:start + 4 + size], path, i)
         tag = decoder(raw).root()[b"Level"]
         x, z = rx * 32 + i % 32, rz * 32 + i // 32
         if (tag[b"xPos"], tag[b"zPos"]) != (x, z):
