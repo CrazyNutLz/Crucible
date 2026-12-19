@@ -47,6 +47,7 @@ class SectionTest(unittest.TestCase):
         a, b = seed | {(path, 1)}, seed | {(path, 32)}
         self.assertEqual(validate_slots(seed, a, b), [1, 1])
         self.assertEqual(validate_slots(seed, a, a), [0, 0])
+        self.assertEqual(validate_slots(seed, a, seed, collect=True), [1, 0])
         for x, y in ((set(), seed), (seed, b), (a, seed | {(Path("region/r.0.0.mca"), 1)}),
                      (a | {(path, 2)}, b | {(path, 3)})):
             with self.assertRaises(ValueError):

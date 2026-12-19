@@ -102,7 +102,7 @@ def differences(x, y, relative, i, diagnostic=None):
     return "nonsection", fields
 
 
-def validate_slots(seed, left, right):
+def validate_slots(seed, left, right, *, collect=False):
     if not seed or not seed <= left or not seed <= right:
         raise ValueError("lost seed slots")
     counts = []
@@ -112,7 +112,7 @@ def validate_slots(seed, left, right):
         if any(path.parent != Path("DIM1/region") for path, _ in side):
             raise ValueError("unmatched chunks outside the End")
         counts.append(len(side))
-    if counts not in ([0, 0], [1, 1]):
+    if not collect and counts not in ([0, 0], [1, 1]):
         raise ValueError("unexpected number of unmatched End chunks")
     return counts
 
@@ -136,7 +136,9 @@ def compare_sections(seed, left, right):
     if any(parse_items(unpack(w / "level.dat")) != mapping for w in roots[1:]):
         raise ValueError("changed ItemData mapping")
     base, a, b = (s for _, s, _ in measurements)
-    extra = validate_slots(base, a, b)
+    # Count common section differences even for unmatched additions, and
+    # still fail the strict slot check after printing the diagnostic.
+    extra = validate_slots(base, a, b, collect=True)
     counts, fields, diagnostic = Counter(), Counter(), Counter()
     retained = [0, 0]
     for path in sorted({p for p, _ in a | b}):
@@ -153,9 +155,14 @@ def compare_sections(seed, left, right):
           "unmatched new End slots", extra)
     print("unchanged compressed payloads vs seed", retained, "pair categories", dict(counts))
     print("decoded Level field differences", dict(fields))
+    mismatches = []
     if counts["sections"]:
         print("section differences, absent treated as air only to count block changes", diagnostic.most_common(24))
-        raise ValueError(f"Different section bytes in {counts['sections']} common chunks")
+        mismatches.append(f"Different section bytes in {counts['sections']} common chunks")
+    if extra not in ([0, 0], [1, 1]):
+        mismatches.append("unexpected number of unmatched End chunks")
+    if mismatches:
+        raise ValueError(", ".join(mismatches))
 
 
 if __name__ == "__main__":
