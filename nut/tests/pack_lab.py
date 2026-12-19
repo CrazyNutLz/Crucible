@@ -84,6 +84,8 @@ def setup(args):
     if args.industrial_lines:
         (folder / ".industrial").write_text(str(args.industrial_lines))
         (folder / ".industrial-batch").write_text(str(args.industrial_batch))
+        if args.wireless_links:
+            (folder / ".wireless-links").write_text(str(args.wireless_links))
     (folder / ".products").write_text(str(args.products))
     if args.in_flight:
         (folder / ".inflight").touch()
@@ -135,6 +137,9 @@ def setup(args):
         industrial = previous / ".industrial"
         require((int(industrial.read_text()) if industrial.is_file() else 0) == (0 if args.seed_industry else args.industrial_lines),
                 "different industrial workload")
+        wireless = previous / ".wireless-links"
+        require((int(wireless.read_text()) if wireless.is_file() else 0) == (0 if args.seed_industry else args.wireless_links),
+                "different wireless layout")
         if args.industrial_lines and not args.seed_industry:
             stored_batch = previous / ".industrial-batch"
             require((int(stored_batch.read_text()) if stored_batch.is_file() else 4) == args.industrial_batch,
@@ -318,6 +323,8 @@ def launch(folder, args):
     if args.industrial_lines:
         flags.append("-Dnut.lab.industrialLines=" + str(args.industrial_lines))
         flags.append("-Dnut.lab.industrialBatch=" + str(args.industrial_batch))
+        if args.wireless_links:
+            flags.append("-Dnut.lab.wirelessLinks=" + str(args.wireless_links))
         flags.append("-Dnut.lab.partialBlast=" + str(args.partial_blast).lower())
         flags.append("-Dnut.lab.buildIndustry=" + str(args.build_industry).lower())
     if args.packet_workers is not None:
@@ -840,6 +847,7 @@ if __name__ == "__main__":
     parser.add_argument("--pack-items", action="store_true")
     parser.add_argument("--seed-industry", action="store_true", help="build new lines on a passed marker-only base")
     parser.add_argument("--industrial-batch", type=int, default=4, help="items per line, metered steam every 600 ticks")
+    parser.add_argument("--wireless-links", type=int, default=0, help="independent wireless links per pair of industrial dimensions")
     parser.add_argument("--industrial-lines", type=int, default=0, help="real steam, cable, hopper and blast lines per world")
     parser.add_argument("--packet-workers", type=int, choices=(0, 1, 2), help="in-memory GTNH bulk packet test")
     parser.add_argument("--listener-stride", type=int, default=0, help="sample admitted FML world tick handlers")
@@ -938,6 +946,9 @@ if __name__ == "__main__":
     args.build_industry = bool(args.industrial_lines and (args.seed_industry or not args.base))
     duration = args.period * args.rounds
     args.partial_blast = args.build_industry and duration <= 6500
+    require(not args.wireless_links or (args.industrial_lines and args.dimensions % 2 == 0
+            and 1 <= args.wireless_links <= 25 and (not args.build_industry or duration >= 6200)),
+            "wireless probe needs even industrial dimensions and time for unmodified GT transfer cycles")
     require(args.industrial_batch == 4 or args.industrial_lines and 5 <= args.industrial_batch <= 128,
             "invalid steam-fed batch size")
     if args.industrial_lines:

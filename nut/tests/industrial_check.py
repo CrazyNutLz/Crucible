@@ -3,6 +3,7 @@ import json
 import re
 import region_check
 import report_profile
+import wireless_check
 
 
 def need(ok, what):
@@ -68,12 +69,15 @@ def verify(text, folder, args):
         else:
             need(text.count("NutProbe steam supplied") == 1, "wrong number of steam loads")
         need(any(int(row["blastStep"]) > 0 for row in checks), "no multi-block progress observed")
+    wireless = wireless_check.verify(text, folder, args)
     if args.profile_stride:
-        check_profile(text, args, last)
+        check_profile(text, args, last, wireless)
     for dim in range(1100, 1100 + args.dimensions):
         path = folder / "World" / ("PERSONAL_DIM_%d" % dim) / "region/r.0.0.mca"
-        check_chunk(next(t[b"TileEntities"] for x, z, t in region_check.chunks(path) if not x and not z),
-                    args.industrial_lines, last)
+        tiles = next(t[b"TileEntities"] for x, z, t in region_check.chunks(path) if not x and not z)
+        check_chunk(tiles, args.industrial_lines, last)
+        if wireless:
+            wireless_check.verify_tiles(tiles, dim - 1100, args.wireless_links, wireless)
     state = folder / ".industry.json"
     if (folder / ".passed").exists():
         need(json.loads(state.read_text()) == last, "changed industrial summary")
@@ -84,7 +88,7 @@ def verify(text, folder, args):
           "hoppers,", count * batch, "stone,", args.dimensions, "brick blast furnaces")
 
 
-def check_profile(text, args, last):
+def check_profile(text, args, last, wireless=None):
     expected = {(8, 201, 8): last["blast"]}
     for j in range(args.industrial_lines):
         x, y, z = 1 + 5 * (j % 3), 105 + 6 * (j // 15), 1 + 3 * ((j // 3) % 5)
@@ -98,7 +102,12 @@ def check_profile(text, args, last):
             observed.add(row["meta"])
             if "at" in row:
                 d, x, y, z = map(int, row["at"].split(","))
-                need(1100 <= d < 1100 + args.dimensions and expected.get((x, y, z)) == row["meta"], row)
+                want = expected.get((x, y, z))
+                if wireless and y == 165 and 1 <= x <= 13 and 1 <= z <= 13 and x % 3 == z % 3 == 1:
+                    j = (x - 1) // 3 + 5 * ((z - 1) // 3)
+                    need(j < args.wireless_links, row)
+                    want = str(wireless_check.expected(d - 1100, j, args.wireless_links, wireless)[0])
+                need(1100 <= d < 1100 + args.dimensions and want == row["meta"], row)
                 locations.add(row["at"])
     if args.profile_stride <= 32:
         need(locations and set(expected.values()) <= observed, ("missing industrial profile classes", observed))

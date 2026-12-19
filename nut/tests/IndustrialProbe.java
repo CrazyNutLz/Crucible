@@ -100,6 +100,74 @@ final class IndustrialProbe {
         return list.getMethod("get", long.class, Object[].class).invoke(field(list, name), 1L, new Object[0]);
     }
 
+    // Each synthetic owner links a TecTech dynamo and a GT energy hatch
+    // in separate dimensions. Only the initial transmitter is charged.
+    // The global balance and all later transfers belong entirely to GT.
+    private Machine transmitter, receiver;
+    private Method balance;
+    private int[] previousCharge;
+
+    String wireless(int perPair, boolean build, int round, boolean last) throws Exception {
+        require(Bukkit.isPrimaryThread() && perPair >= 1 && perPair <= 25 && clocks.length % 2 == 0,
+                "invalid wireless setup");
+        int count = perPair * clocks.length / 2;
+        if (transmitter == null) {
+            Class<?> tt = type("tectech.thing.CustomItemList");
+            transmitter = new Machine(tt.getMethod("get", long.class, Object[].class)
+                    .invoke(field(tt, "eM_dynamoWirelessMulti"), 1L, new Object[0]));
+            receiver = new Machine(entryStack("Wireless_Hatch_Energy_LV"));
+            Class<?> network = type("gregtech.common.misc.WirelessNetworkManager");
+            balance = network.getMethod("getUserEU", java.util.UUID.class);
+            require((Long) field(network, "ticks_between_energy_addition") == 2000L
+                    && (Long) get(receiver.prototype, "maxEUStore") == 256000L
+                    && receiver.prototype.getClass().getName().endsWith(".MTEWirelessEnergy")
+                    && transmitter.prototype.getClass().getName().endsWith(".MTEHatchWirelessDynamoMulti"),
+                    "changed wireless machines or cadence");
+            previousCharge = new int[count];
+        }
+        long pending = 0, delivered = 0, credit = 0;
+        for (int d = 0; d < clocks.length; d += 2) {
+            Object a = get(Bukkit.getWorld("PERSONAL_DIM_" + (1100 + d)), "getHandle");
+            Object b = get(Bukkit.getWorld("PERSONAL_DIM_" + (1101 + d)), "getHandle");
+            for (int j = 0; j < perPair; ++j) {
+                int index = d / 2 * perPair + j;
+                int x = 1 + j % 5 * 3, z = 1 + j / 5 * 3;
+                java.util.UUID owner = java.util.UUID.nameUUIDFromBytes(("nut.lab.wireless." + index)
+                        .getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+                int target = index % 2 == 0 ? 256000 : 128000;
+                int source = target + index + 1;
+                Object tx = transmitter.at(j % 2 == 0 ? a : b, x, 165, z, build, east);
+                Object rx = receiver.at(j % 2 == 0 ? b : a, x, 165, z, build, west);
+                if (build) {
+                    for (Object t : new Object[]{tx, rx}) {
+                        t.getClass().getMethod("setOwnerName", String.class).invoke(t, "NutLab" + index);
+                        t.getClass().getMethod("setOwnerUuid", java.util.UUID.class).invoke(t, owner);
+                    }
+                    require((Boolean) tx.getClass().getMethod("setStoredEU", long.class).invoke(tx, (long) source),
+                            "transmitter refused initial buffer");
+                }
+                require(owner.equals(get(tx, "getOwnerUuid")) && owner.equals(get(rx, "getOwnerUuid")),
+                        "wireless owner drift at " + index);
+                long sent = (Long) get(tx, "getStoredEU");
+                long received = (Long) get(rx, "getStoredEU");
+                long global = ((java.math.BigInteger) balance.invoke(null, owner)).longValueExact();
+                require((sent == source || sent == 0) && received >= previousCharge[index] && received <= target
+                        && received % 128000 == 0 && global >= 0 && sent + received + global == source,
+                        "wireless conservation " + index + " tx=" + sent + " rx=" + received + " stored=" + global);
+                if (build) require(sent == source, "unexpected initial transfer");
+                if (last || round == 0 && !build)
+                    require(sent == 0 && received == target && global == index + 1,
+                            "wireless completion " + index + " tx=" + sent + " rx=" + received + " stored=" + global);
+                previousCharge[index] = (int) received;
+                pending += sent;
+                delivered += received;
+                credit += global;
+            }
+        }
+        return "wireless round=" + round + " links=" + count + " dynamo=" + transmitter.id + " hatch=" + receiver.id
+                + " pending=" + pending + " delivered=" + delivered + " global=" + credit;
+    }
+
     private int itemId(Object v) throws Exception {
         return (Integer) item.getMethod("func_150891_b", item).invoke(null, get(v, "func_77973_b"));
     }

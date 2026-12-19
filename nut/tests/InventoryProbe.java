@@ -429,6 +429,8 @@ public final class InventoryProbe extends JavaPlugin implements Listener, Runnab
                 int round = ready ? rounds + 1 : 0;
                 boolean build = !ready && Boolean.getBoolean("nut.lab.buildIndustry");
                 getLogger().info("NutProbe " + industry.check(build, round, round == expectedRounds));
+                int links = Integer.getInteger("nut.lab.wirelessLinks", 0);
+                if (links > 0) getLogger().info("NutProbe " + industry.wireless(links, build, round, round == expectedRounds));
                 if (build) {
                     // GT rejects external fluid fills for the first five ticks.
                     Runnable feed = () -> {
