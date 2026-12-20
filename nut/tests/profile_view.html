@@ -51,6 +51,14 @@ section{padding:21px 24px;margin-top:16px;border:1px solid var(--line);border-ra
 #bound b{color:var(--ink)}
 #kinds{display:flex;gap:4px;flex-wrap:wrap}#kinds button{border-color:transparent}
 #rankInfo{margin:12px 0}
+#lookup{margin-top:16px;padding:14px 0;border-block:1px solid var(--line)}
+#lookupBar{height:11px;margin-top:12px}
+#lookupLegend{gap:4px 18px}
+#lookupLegend .key{flex-wrap:wrap}
+table.lookup th:first-child,table.lookup td:first-child{width:32%}
+table.lookup td small:last-child{margin-top:4px;color:var(--ink)}
+select{min-width:0}
+@media(pointer:coarse){button,select{min-height:44px}}
 .scroller{overflow-x:auto}
 table{width:100%;border-collapse:collapse;line-height:1.45}
 th,td{text-align:right;padding:10px 12px;border-bottom:1px solid var(--line);white-space:nowrap;vertical-align:middle}
@@ -73,6 +81,8 @@ footer{padding:14px 2px}
   thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(100%)}
   tr{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));border-top:1px solid var(--line);padding:12px 0}
   td,td:first-child,td.scale{grid-column:span 2;text-align:left;border:none;width:100%;min-width:0;padding:4px 1px}
+  table.lookup td:first-child{width:100%;min-width:0}
+  table.lookup td:nth-child(2),table.lookup td:nth-child(3){grid-column:span 2}
   td:first-child{grid-column:1/-1}td:nth-child(2),td:nth-child(3){grid-column:span 3}
   td[data-column]::before{content:attr(data-column);display:block;font-size:12px;color:var(--muted)}
   td.scale i{inset:auto auto 0 0;max-width:90%}
@@ -112,16 +122,17 @@ footer{padding:14px 2px}
 <section>
   <div class="row">
     <div id="kinds" role="group" aria-label="耗时排行"></div>
-    <label>排序<select id="sort">
-      <option value="total">累计耗时</option>
-      <option value="avg">单次平均</option>
-      <option value="peak">单次峰值</option>
-      <option value="count">次数</option>
-    </select></label>
+    <label>排序<select id="sort"></select></label>
+  </div>
+  <div id="lookup" hidden>
+    <div class="row"><h2>维度循环内的区块索引访问</h2><strong id="lookupTotal"></strong></div>
+    <div id="lookupBar" class="chart" aria-hidden="true"></div>
+    <div id="lookupLegend" class="legend"></div>
+    <p id="worldReads" class="hint"></p>
   </div>
   <p id="rankInfo" class="hint" aria-live="polite"></p>
   <div class="scroller">
-    <table aria-label="分窗口进入排名的记录"><thead id="head"></thead><tbody id="body"></tbody></table>
+    <table id="results" aria-label="分窗口进入排名的记录"><thead id="head"></thead><tbody id="body"></tbody></table>
   </div>
 </section>
 <footer>
@@ -136,7 +147,7 @@ footer{padding:14px 2px}
 "use strict";
 const $=id=>document.getElementById(id);
 const data=JSON.parse($("sample").textContent);
-const kinds={machine:"机器与方块实体",dim:"维度",pos:"坐标",event:"Forge 监听器"};
+const kinds={machine:"机器与方块实体",query:"区块查询",dim:"维度",pos:"坐标",event:"Forge 监听器"};
 const number=n=>n.toLocaleString("zh-CN");
 const ms=n=>(n/1e6).toFixed(3);
 const short=s=>s.split(".").slice(-1)[0];
@@ -154,7 +165,7 @@ function option(parent,value,text){
 }
 function label(d){
   const layout=d.lines?d.dims*d.lines+" 线 × "+d.batch+" 件":d.dims*d.machines+" 台电炉";
-  return layout+" · "+d.dims+" 维";
+  return layout+(d.span?" · 跨区块":"")+(d.networks?" · "+(d.networks*d.dims)+" 个 ME 网络":"")+" · "+d.dims+" 维";
 }
 function series(){return data[Number($("dataset").value)];}
 function chosen(){
@@ -171,9 +182,10 @@ function selectDataset(){
   w.forEach((v,i)=>option(period,i,"第 "+(i+1)+" 窗 · "+v.ticks+" 刻"));
   if(old && Array.from(period.options).some(o=>o.value===old))period.value=old;
   const groups=w[0].groups;
-  if(!groups[kind])kind="machine";
+  const available=k=>k==="query"?!!w[0].queries:!!groups[k];
+  if(!available(kind))kind="machine";
   $("kinds").replaceChildren();
-  Object.keys(kinds).filter(k=>groups[k]).forEach(k=>{
+  Object.keys(kinds).filter(available).forEach(k=>{
     const button=element("button",$("kinds"),kinds[k]);
     button.type="button"; button.value=k;
     button.addEventListener("click",()=>{kind=k;rank();});
@@ -193,14 +205,14 @@ function refresh(){
   const sum=k=>frames.reduce((n,r)=>n+r[k],0);
   const ticks=sum("ticks"), n=frames.length;
   const per=k=>sum(k)/ticks;
-  $("summary").textContent="构建 "+d.revision+"  ·  "+number(ticks)+" 刻  ·  "+n+" 个窗口";
+  $("summary").textContent=label(d)+"  ·  "+number(ticks)+" 刻  ·  "+n+" 个窗口";
   $("meta").textContent="机器每 "+d.stride+" 次采 1 次"+(frames[0].listenerStride?"  ·  监听器每 "+frames[0].listenerStride+" 次采 1 次":"");
   $("metrics").replaceChildren();
   metric("普通刻均值",(sum("normal")/n).toFixed(3)+" ms",number(ticks-n)+" 个普通刻");
   metric("保存刻均值",(sum("save")/n).toFixed(2)+" ms",number(sum("worldsSaved"))+" 次世界保存事件");
   metric("方块实体更新",number(sum("updates")),number(sum("samples"))+" 次调用采样");
   if("teVisited" in frames[0]){
-    metric("原规则未准入",number(sum("tePolicy")),"限时器退出 "+number(sum("teLimited"))+" 次");
+    metric("按原规则过滤的次数",number(sum("tePolicy")),"限时器退出 "+number(sum("teLimited"))+" 次");
   }else{
     metric("维度访问",number(sum("worlds")),"未开启调度判定采样");
   }
@@ -227,10 +239,10 @@ function refresh(){
   $("bound").replaceChildren();
   $("bound").hidden=!("replay" in frames[0]);
   if(!$("bound").hidden){
-    element("b",$("bound"),"四线程耗时回放  ");
+    element("b",$("bound"),"四线程模拟  ");
     const bound=100*(sum("tileNs")-sum("floor"))/(sum("mean")*frames[0].ticks*1e6);
     element("span",$("bound"),"方块实体阶段 "+ms(per("tileNs"))+" → "+ms(per("replay"))+" ms / 刻。");
-    element("span",$("bound"),"相对含保存的整刻，理论降幅上限 "+bound.toFixed(1)+"%。只重放时长，未并行运行世界，未计依赖和同步。");
+    element("span",$("bound"),"按含保存的总耗时估算，理论降幅上限为 "+bound.toFixed(1)+"%。仅回放每刻耗时，未并行运行世界，未计依赖和同步。");
   }
   rank();
 }
@@ -250,40 +262,96 @@ function describe(row){
 function aggregate(frames,category){
   const merged=new Map();
   for(const frame of frames){
-    for(const entry of frame.groups[category]){
+    for(const entry of frame.groups[category==="query"?"machine":category]){
       const key=JSON.stringify([entry.dim,entry.type,entry.meta,entry.at,entry.phase]);
       if(!merged.has(key))merged.set(key,{...entry,total:0,count:0,peak:0,windows:0,tile:0,updates:0});
       const row=merged.get(key);
       row.total+=entry.total;row.count+=entry.count;row.peak=Math.max(row.peak,entry.peak);
+      if(category==="query"){
+        if(!row.reads)row.reads={};
+        for(const [key,value] of Object.entries(entry.queries))row.reads[key]=(row.reads[key]||0)+value;
+        row.calls=indexed(row.reads);
+        row.cross=row.reads.qCross;
+        row.density=row.calls/row.count;
+      }
       row.tile+=entry.tile||0;row.updates+=entry.updates||0;row.windows++;
     }
   }
   return Array.from(merged.values()).map(r=>({...r,avg:r.total/r.count}));
 }
+const chunkKeys=["qFirst","qRecent","qTable","qEmpty","qAbsent","qLocal"];
+const indexed=t=>chunkKeys.reduce((n,k)=>n+(t[k]||0),0);
+const namesOfReads=[["qBlock","方块"],["qData","元数据"],["qTile","方块实体"]];
+const worldReads=q=>namesOfReads.map(([key,name])=>name+" "+number(q[key])).join(" · ");
+function lookupSummary(frames){
+  const block=$("lookup");
+  block.hidden=kind!=="query";
+  if(block.hidden)return;
+  const counts={};
+  for(const frame of frames){
+    for(const [key,value] of Object.entries(frame.queries))counts[key]=(counts[key]||0)+value;
+  }
+  const total=indexed(counts);
+  const ticks=frames.reduce((n,f)=>n+f.ticks,0);
+  $("lookupTotal").textContent=number(total)+" 次 · 每刻 "+number(Math.round(total/ticks))+" 次";
+  const bar=$("lookupBar"),legend=$("lookupLegend");
+  bar.replaceChildren();legend.replaceChildren();
+  const labels=[["qLocal","坐标槽","teal"],["qFirst","首位","blue"],["qRecent","其余三位","purple"],
+                ["qTable","查表命中","gold"],["qEmpty","空槽","rose"],["qAbsent","无桶","rest"]];
+  for(const [key,title,color] of labels){
+    if(!(key in counts))continue;
+    const value=counts[key],swatch="var(--"+color+")";
+    if(value>0){
+      const segment=element("span",bar);
+      segment.style.background=swatch;segment.style.flex=String(value);
+    }
+    const label=element("span",legend);label.className="key";
+    element("i",label).style.background=swatch;
+    element("span",label,title);
+    const rate=total?100*value/total:0;
+    element("strong",label,number(value)+" · "+(value&&rate<0.01?"<0.01":rate.toFixed(2))+"%");
+  }
+  $("worldReads").textContent="世界查询  "+worldReads(counts)+"。一次世界查询可能触发多次区块访问，两组数据不能相加。";
+}
 function rank(){
-  const frames=chosen(),sort=$("sort").value;
+  const frames=chosen(), query=kind==="query";
+  lookupSummary(frames);
+  const select=$("sort");
+  if(select.dataset.mode!==String(query)){
+    select.dataset.mode=String(query);
+    const choices=query?[["calls","区块调用"],["cross","跨区块调用"],["density","每次更新的区块调用"],["total","累计耗时"],["count","样本次数"]]
+      :[["total","累计耗时"],["avg","单次平均"],["peak","单次峰值"],["count","次数"]];
+    select.replaceChildren();
+    choices.forEach(([key,name])=>option(select,key,name));
+  }
+  const sort=select.value;
   const rows=aggregate(frames,kind).sort((a,b)=>b[sort]-a[sort]||b.total-a.total);
   const ceiling=rows.length?rows[0][sort]:0;
   for(const button of $("kinds").children)button.setAttribute("aria-pressed",String(button.value===kind));
   const n=rows.reduce((v,row)=>v+row.count,0);
-  const sampled=kind!=="dim";
-  const noun=sampled?"样本":"调用";
-  $("rankInfo").textContent=number(rows.length)+" 个上榜条目，共 "+number(n)+" 次"+noun+"。每行只累计进入排名的窗口。";
+  const noun=kind==="dim"?"调用":"样本";
+  $("rankInfo").textContent=number(rows.length)+" 个上榜条目，共 "+number(n)+" 次"+noun+"。每行只累计进入耗时排名的窗口。"
+    +(query?"跨区块表示目标与当前机器的区块坐标不同，次数已计入总数。":"");
   $("head").replaceChildren();$("body").replaceChildren();
+  $("results").classList.toggle("lookup",query);
   const heading=element("tr",$("head"));
-  const columns=[kinds[kind],"入榜窗口",noun+"次数","累计 ms","均值 µs","峰值 µs"];
+  const fields=query?["count","total","calls","cross","density"]:["count","total","avg","peak"];
+  const columns=query?["机器与世界查询","入榜窗口","更新样本","采样 ms","区块调用","跨区块","调用 / 样本"]
+    :[kinds[kind],"入榜窗口",noun+"次数","累计 ms","均值 µs","峰值 µs"];
   columns.forEach((value,i)=>{
     const h=element("th",heading,value);h.scope="col";
-    if(["","","count","total","avg","peak"][i]===sort)h.setAttribute("aria-sort","descending");
+    if(fields[i-2]===sort)h.setAttribute("aria-sort","descending");
   });
   for(const row of rows){
     const tr=element("tr",$("body")),label=element("td",tr);
     const [title,detail]=describe(row);
     element("b",label,title);element("small",label,detail);
+    if(query)element("small",label,worldReads(row.reads));
     element("td",tr,row.windows+" / "+frames.length).dataset.column=columns[1];
-    for(const k of ["count","total","avg","peak"]){
+    for(const k of fields){
       const td=element("td",tr);td.dataset.column=columns[td.cellIndex];
-      const value=k==="count"?number(row[k]):k==="total"?ms(row[k]):(row[k]/1000).toFixed(2);
+      const value=k==="total"?ms(row[k]):k==="density"?row[k].toFixed(3):
+        (k==="avg"||k==="peak")?(row[k]/1000).toFixed(2):number(row[k]);
       element("span",td,value);
       if(k===sort){
         td.className="scale";
@@ -292,9 +360,9 @@ function rank(){
       }
     }
   }
-  if(!rows.length)element("td",element("tr",$("body")),"这个窗口没有可排名的样本。").colSpan=6;
+  if(!rows.length)element("td",element("tr",$("body")),"这个窗口没有可排名的样本。").colSpan=columns.length;
 }
-data.forEach((d,i)=>option($("dataset"),i,label(d)+" · "+d.revision));
+data.forEach((d,i)=>option($("dataset"),i,d.revision+" · "+(d.lines?(d.lines*d.dims)+" 线":(d.machines*d.dims)+" 台")+(d.span?" · 跨区块":"")+(d.networks?" + ME":"")));
 $("dataset").addEventListener("change",selectDataset);
 $("period").addEventListener("change",refresh);
 $("sort").addEventListener("change",rank);

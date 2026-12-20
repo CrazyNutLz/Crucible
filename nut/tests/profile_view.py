@@ -9,9 +9,9 @@ import re
 from archive_lab import BUILD
 from report_cadence import windows
 from report_parallel import analyze
-from report_profile import CHECKS, PHASES, listeners, need, parse, verify, verify_listeners
+from report_profile import CHECKS, PHASES, QUERIES, listeners, need, parse, verify, verify_listeners
 
-CORE = re.compile(r"Crucible-1\.7\.10-nut-1\.2\.0-dev-([0-9a-f]{7,12})-server\.jar")
+CORE = re.compile(r"Crucible-1\.7\.10-nut-1\.[23]\.0-dev-([0-9a-f]{7,12})-server\.jar")
 HEADER = ("ticks", "updates", "samples", "sampledNs", "worldNs", "tileNs", "worlds", *PHASES)
 CALLS = ("listenerStride", "listenerCalls", "listenerSamples", "listenerNs")
 MAX_INTEGER = 2 ** 53 - 1
@@ -28,6 +28,12 @@ def symbol(value):
     return value
 
 
+def lookups(row, sampled=False):
+    fields = (*QUERIES, *(("qLocal",) if "qLocal" in row else ()), *(("qCross",) if sampled else ()))
+    need(all(k in row for k in fields), "missing query counter")
+    return {k: number(row[k]) for k in fields}
+
+
 def ranked(row, kind):
     total = number(row["worldNs" if kind == "dim" else "sampledNs"])
     n = number(row["calls" if kind == "dim" else "samples"])
@@ -41,6 +47,8 @@ def ranked(row, kind):
         result.update(type=symbol(row["method"]), phase=row["phase"])
     else:
         result.update(type=symbol(row["type"]), meta=number(row["meta"], True))
+        if kind == "machine" and "qFirst" in row:
+            result["queries"] = lookups(row, True)
         if kind == "pos":
             pos = [number(item, True) for item in row["at"].split(",")]
             need(len(pos) == 4, "incomplete location")
@@ -65,7 +73,7 @@ def read(folder, positions=False):
     matched = CORE.fullmatch(jar.name)
     run = json.loads(get("writer-run.json"))
     need(matched and jar.resolve() == jar and hashlib.sha256(jar.read_bytes()).hexdigest() == run["jar"],
-         "the tested 1.2 JAR or its metadata changed")
+         "the tested 1.2 or 1.3 JAR or its metadata changed")
     machines = number(get(".machines"))
     lines = number(get(".industrial", "0"))
     batch = number(get(".industrial-batch", "4"))
@@ -80,7 +88,15 @@ def read(folder, positions=False):
     events = "listenerCalls" in head
     parallel = "tileReplay4Ns" in head
     need(stride > 0 and period > 0 and "forgeNs" in head, "enable --profile-phases with --profile-stride")
-    verify(text, period, stride, dims, machines, len(frames), True, checks)
+    queries = "qFirst" in head
+    flags = run["flags"]
+    span = "-Dnut.lab.spanIndustry=true" in flags
+    networks = number(get(".ae-lines", "0"))
+    need(queries == ("-Dnut.profileQueries=true" in flags), "missing or unexpected lookup profile")
+    need(span == (root / ".span-industry").is_file() and (not span or lines >= 3), "changed line placement")
+    need((["-Dnut.lab.aeLines=" + str(networks)] if networks else [])
+         == [f for f in flags if f.startswith("-Dnut.lab.aeLines=")], "changed ME grid count")
+    verify(text, period, stride, dims, machines, len(frames), True, checks, queries)
     methods = listeners(text)
     if events:
         verify_listeners(text, int(head["listenerStride"]), len(frames))
@@ -93,6 +109,8 @@ def read(folder, positions=False):
         item = {key: number(h[key]) for key in (*HEADER, *(CHECKS if checks else ()), *(CALLS if events else ()))}
         item.update(mean=float(tick["meanMs"]), normal=float(tick["ordinaryMs"]),
                     save=float(tick["saveTickMs"]), worldsSaved=number(save["worlds"]))
+        if queries:
+            item["queries"] = lookups(h)
         if parallel:
             item.update(floor=number(h["tileFloor4Ns"]), replay=number(h["tileReplay4Ns"]))
         groups = {"dim": by_dim, "machine": by_type}
@@ -103,7 +121,7 @@ def read(folder, positions=False):
         item["groups"] = {key: [ranked(r, key) for r in group] for key, group in groups.items()}
         rows.append(item)
     return dict(revision=matched[1], dims=dims, stride=stride, machines=machines, lines=lines,
-                batch=batch, windows=rows)
+                span=span, networks=networks, batch=batch, windows=rows)
 
 
 def render(values):

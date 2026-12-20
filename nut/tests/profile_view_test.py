@@ -5,7 +5,7 @@ import json
 import re
 import unittest
 
-from profile_view import number, ranked, render
+from profile_view import CORE, QUERIES, number, ranked, render
 
 
 class ViewTest(unittest.TestCase):
@@ -21,6 +21,25 @@ class ViewTest(unittest.TestCase):
         self.assertIn("default-src 'none'", html)
         self.assertNotIn(".innerHTML", code)
         self.assertNotIn("fetch(", code)
+
+    def test_version_gate(self):
+        for version in ("1.2.0", "1.3.0"):
+            self.assertEqual(CORE.fullmatch(f"Crucible-1.7.10-nut-{version}-dev-123abcd-server.jar")[1], "123abcd")
+        for version in ("1.4.0", "1.3", "1.3.0-test", "1.1.1"):
+            self.assertIsNone(CORE.fullmatch(f"Crucible-1.7.10-nut-{version}-dev-123abcd-server.jar"))
+
+    def test_queries(self):
+        values = {k: "3" for k in QUERIES}
+        row = dict(samples="4", sampledNs="1000", peakNs="320", meta="261",
+                   type="example.Fixture", at="-1,0,66,2", qCross="2", qNoise="unused", **values)
+        self.assertEqual(ranked(row, "machine")["queries"], {k: int(v) for k, v in {**values, "qCross": "2"}.items()})
+        self.assertNotIn("queries", ranked(row, "pos"))
+        self.assertEqual(ranked(dict(row, qLocal="7"), "machine")["queries"]["qLocal"], 7)
+        with self.assertRaises(RuntimeError):
+            ranked(dict(row, qBlock="-1"), "machine")
+        del row["qCross"]
+        with self.assertRaises(RuntimeError):
+            ranked(row, "machine")
 
     def test_ranked(self):
         row = dict(samples="4", sampledNs="1000", peakNs="320", meta="-1",
