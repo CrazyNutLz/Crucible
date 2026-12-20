@@ -36,6 +36,7 @@ with tempfile.TemporaryDirectory() as temp:
     run_test("io.github.crucible.nut.TickProfileTest")
     run_test("io.github.crucible.nut.TickWindowTest")
     run_test("io.github.crucible.nut.TickTrialTest")
+    run_test("io.github.crucible.nut.EnergyCellSaveTest")
     for mode in ("false", "true"):
         run_test("io.github.crucible.nut.TileQueriesTest", flags=["-Dnut.profileTicks=100",
                  "-Dnut.profileQueries=" + mode, "-Dnut.profileStride=1"])

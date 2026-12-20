@@ -452,7 +452,17 @@
  
              if (p_73151_1_)
              {
-@@ -309,7 +493,7 @@
+@@ -300,4 +484,8 @@
+-            if (chunk.needsSaving(p_73151_1_))
++            if (chunk.needsSaving(p_73151_1_)
++                    || (io.github.crucible.nut.EnergyCellSave.ENABLED && p_73151_1_
++                    && chunk.getClass() == Chunk.class && chunk.isChunkLoaded
++                    && chunk.worldObj == this.worldObj
++                    && io.github.crucible.nut.EnergyCellSave.containsCell(chunk.chunkTileEntityMap)))
+             {
+                 this.safeSaveChunk(chunk);
+                 chunk.isModified = false;
+@@ -309,7 +497,7 @@
                  }
              }
          }
@@ -461,7 +471,7 @@
          return true;
      }
  
-@@ -325,36 +509,74 @@
+@@ -325,36 +513,74 @@
      {
          if (!this.worldObj.levelSaving)
          {
@@ -554,7 +564,7 @@
              if (this.currentChunkLoader != null)
              {
                  this.currentChunkLoader.chunkTick();
-@@ -371,7 +593,7 @@
+@@ -371,7 +597,7 @@
  
      public String makeString()
      {
@@ -563,7 +573,7 @@
      }
  
      public List getPossibleCreatures(EnumCreatureType p_73155_1_, int p_73155_2_, int p_73155_3_, int p_73155_4_)
-@@ -386,8 +608,33 @@
+@@ -386,8 +612,33 @@
  
      public int getLoadedChunkCount()
      {
