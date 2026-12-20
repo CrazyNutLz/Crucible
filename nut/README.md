@@ -45,6 +45,14 @@ python -B nut/tests/report_hotspots.py $lab "$lab/ordinary.jfr" --skip 2 --metho
 
 保护开关默认关闭。它会在完整保存时额外写入含 `TileEnergyCell` 或 `TileDenseEnergyCell` 的已加载普通区块，可能增加保存时长与写入量。对未识别的类型、自定义 Chunk、未加载区块和禁止保存的世界没有这种保证。兼容性与已知问题见[验证记录](1.3验证记录.md)。
 
+### 跨区块工业线与整服事件
+
+- 为至少三条一组的蒸汽供电线开启 `--span-industry` 可使其中两条分别越过东、西区块边界。与 `--seed-ae` 组合可同时观察供电、漏斗、在制品和真实网格转移。重启使用相同布局，移除所有 `--seed-*` 参数。含锚点的网格可能先于常规检查点运行。探针在启用时只观察已有区块，逐网检查停服值。
+- `--compact-index --chunk-slots` 使用 4×4 坐标槽，独立默认关闭。若有其他线程修改索引或调用方取得内部映射，该索引永久退回常规路径。启用进程内交错诊断时用 `--compact-index --tick-trial chunkSlots --trial-seed 123` 并关闭固定开关。
+- `--profile-stride 32 --profile-phases --profile-server-events` 记录整服刻开头和结尾，在两段各自的真实派发期间计时所有最外层 ASM 监听器。它与 `--listener-stride 64` 启用的世界刻抽样分开。二者可以同时使用。只有维度循环内的 World 和区块查询会计入 `--profile-queries`。
+- 使用 `python -B nut/tests/profile_view.py $labA $labB --name comparisons` 可在本地比较通过检查的诊断样本。需要显示合成坐标时另加 `--include-coordinates`。查看器只读取已停止的实验，校验每个核心的摘要和采样边界。名称不可与已有报告重复。查看器中受探针影响的耗时只能用于定位。
+- 用 `python -B nut/tests/compare_industry.py $labA $labB` 对照相同工业布局。按区块记录的时钟检查高炉和漏斗，ME 存储在同一自动保存检查点比较，并另外核验停服状态。
+
 ## 1.2 隔离开发
 
 `nut/core-1.2` 的试验功能都保留独立开关。批量保存逐世界核验 FML 数据，后台线程只处理已封存的字节。诊断工作线程只处理采样计数、类名与坐标。GT 机器、世界更新、事件、重载决策和文件提交均保留原执行者和顺序。坐标属于本机诊断信息，勿上传原始控制台输出和存档。
