@@ -5,7 +5,8 @@ public class TickLimiter {
 
     /** Only these exact implementations have non-reentrant size/get and budget checks. */
     public static boolean simpleTileList(java.util.List<?> list, TickLimiter limiter) {
-        if (!TILE_CURSOR || list == null || limiter == null || limiter.getClass() != TickLimiter.class) return false;
+        if (!io.github.crucible.nut.TickTrial.enabled("tileCursor", TILE_CURSOR)
+                || list == null || limiter == null || limiter.getClass() != TickLimiter.class) return false;
         Class<?> type = list.getClass();
         return type == java.util.ArrayList.class || type == io.github.crucible.util.HashedArrayList.class;
     }

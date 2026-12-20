@@ -35,6 +35,7 @@ with tempfile.TemporaryDirectory() as temp:
     run_test("io.github.crucible.nut.SharedChecksumTest")
     run_test("io.github.crucible.nut.TickProfileTest")
     run_test("io.github.crucible.nut.TickWindowTest")
+    run_test("io.github.crucible.nut.TickTrialTest")
     for mode, stride in (("false", 1), ("true", 1), ("true", 32), ("true", 128)):
         run_test("io.github.crucible.nut.TileChecksTest", flags=["-Dnut.profileTicks=100",
                  "-Dnut.profileTileChecks=" + mode, "-Dnut.profileStride=" + str(stride)])
@@ -67,6 +68,9 @@ with tempfile.TemporaryDirectory() as temp:
                     "-cp", listener_cp, "-d", temp, *sorted((root / "nut/tests/dev").glob("*Test.java"))],
                    cwd=temp, check=True)
     run_test("HookShapeTest", str(dev), str(jar), classpath=listener_cp)
+    for mode in ("false", "true"):
+        run_test("io.github.crucible.nut.WorldListenersTest", classpath=listener_cp,
+                 flags=["-Dnut.worldListeners=" + mode])
     for stride in (0, 1, 128, 3):
         run_test("io.github.crucible.nut.ListenerProfileTest", classpath=listener_cp,
                  flags=["-Dnut.profileTicks=100", "-Dnut.profilePhases=true", "-Dnut.listenerStride=" + str(stride)])

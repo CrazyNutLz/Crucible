@@ -36,6 +36,7 @@ def measure(folder, skip):
             settings[key[6:]] = value
         else:
             keep.append(line)
+    require(not any(s.startswith("-Dnut.lab.trial=") for s in keep), "exclude interleaved diagnostics")
     require("-Dnut.lab.cpuReport=true" in keep and "-Dnut.lab.watchIO=true" in keep, "missing counters")
     variant = metadata.pop("jar"), settings
     text = (folder / "console.txt").read_text("utf8", errors="replace").split("CONSOLE: Forcing save")[0]

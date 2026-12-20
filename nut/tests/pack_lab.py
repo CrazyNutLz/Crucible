@@ -413,6 +413,10 @@ def launch(folder, args):
         flags.append("-Dnut.directTagWrite=true")
     if args.compact_index:
         flags.append("-Dnut.compactChunkIndex=true")
+    if args.world_listeners:
+        flags.append("-Dnut.worldListeners=true")
+    if args.tick_trial:
+        flags.extend(["-Dnut.lab.trial=" + args.tick_trial, "-Dnut.lab.trialSeed=" + str(args.trial_seed)])
     if args.tile_cursor:
         flags.append("-Dnut.tileCursor=true")
     if args.fast_intervals:
@@ -772,6 +776,9 @@ def launch(folder, args):
     rows = [dict(re.findall(r"(\w+)=([^\s]+)", line)) for line in sample.splitlines() if "[NutSave] merged=true" in line]
     probes = re.findall(r"NutProbe round=\d+ events=(\d+) unique=(\d+)", sample)
     require(len(probes) == len(rows) == args.rounds, (len(probes), len(rows)))
+    if args.tick_trial:
+        from report_trial import verify
+        verify(sample, args.tick_trial, args.trial_seed, args.period, args.rounds)
     if args.machines:
         checks = re.findall(r"NutProbe GT machines=(\d+) id=\d+ inputs=(\d+) running=(\d+) outputs=(\d+) EU=(\d+) timer0=(\d+)", sample)
         total = str(args.machines * args.dimensions)
@@ -924,6 +931,10 @@ if __name__ == "__main__":
     parser.add_argument("--reserve-tile-tags", action="store_true", help="pre-size exact GT machine NBT maps")
     parser.add_argument("--direct-tag-write", action="store_true", help="iterate plain NBT map entries once")
     parser.add_argument("--compact-index", action="store_true", help="retire empty Thermos buckets and test replacements")
+    parser.add_argument("--world-listeners", action="store_true", help="split typed world listener calls")
+    parser.add_argument("--tick-trial", choices=("control", "tileCursor", "worldListeners"),
+                        help="interleave two implementations on ordinary ticks, diagnostic only")
+    parser.add_argument("--trial-seed", type=int, default=1, help="opposite signs reverse assignments")
     parser.add_argument("--tile-cursor", action="store_true", help="reuse exact list bound within a single tile visit")
     parser.add_argument("--fast-intervals", action="store_true", help="avoid division by one without skipping clock reads")
     parser.add_argument("--single-ticket", action="store_true", help="one weak-map lookup per persistent ticket query")
@@ -963,6 +974,10 @@ if __name__ == "__main__":
     require(not args.stage_failure or (args.stage_regions and args.dimensions and not args.cycle_worlds
             and not args.in_flight and not args.industrial_lines and args.unload_scenario in ("auto", "overlap")
             and not args.stall_ms), "staged failure needs an independent staged run with personal dimensions")
+    require(not args.tick_trial or args.watch_io and args.cpu_report and 100 <= args.period <= 12000
+            and 0 < abs(args.trial_seed) <= 2147483647 and not args.record_ticks and not args.profile_stride
+            and not (args.tick_trial == "worldListeners" and args.world_listeners)
+            and not (args.tick_trial == "tileCursor" and args.tile_cursor), "invalid tick trial")
     require(not args.record_ticks or args.cpu_report and args.watch_io, "recording needs CPU and I/O metadata")
     require(not args.worker_timings or args.cpu_report and args.workers, "worker timings need CPU report and workers")
     require(not (args.shared_checksums or args.compact_gzip_buffers) or args.shared_list_blocks,

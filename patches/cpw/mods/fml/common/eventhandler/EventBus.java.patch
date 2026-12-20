@@ -33,7 +33,7 @@
      public void unregister(Object object)
      {
          ArrayList<IEventListener> list = listeners.remove(object);
-@@ -131,19 +150,44 @@
+@@ -131,19 +150,50 @@
  
      public boolean post(Event event)
      {
@@ -75,9 +75,15 @@
 +            int index = 0;
 +            try
 +            {
-+                for (; index < listeners.length; index++)
++                if (MinecraftServer.serverStarted && io.github.crucible.nut.WorldListeners.accepts(event))
 +                {
-+                    listeners[index].invoke(event);
++                    for (; index < listeners.length; index++)
++                        io.github.crucible.nut.WorldListeners.invoke(listeners[index], event);
++                }
++                else
++                {
++                    for (; index < listeners.length; index++)
++                        listeners[index].invoke(event);
 +                }
 +            }
 +            catch (Throwable throwable)
@@ -88,7 +94,7 @@
          }
          return (event.isCancelable() ? event.isCanceled() : false);
      }
-@@ -158,4 +202,8 @@
+@@ -158,4 +208,8 @@
              FMLLog.log(Level.ERROR, "%d: %s", x, listeners[x]);
          }
      }

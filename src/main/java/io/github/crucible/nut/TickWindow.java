@@ -31,6 +31,7 @@ public final class TickWindow {
             ordinary[count++] = elapsed;
             ordinaryTotal += elapsed;
         }
+        TickTrial.record(elapsed, autosave, count + saves == ordinary.length);
         if (count + saves < ordinary.length) return;
         Arrays.sort(ordinary, 0, count);
         LogManager.getLogger("NutTick").info(String.format(Locale.ROOT,
