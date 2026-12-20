@@ -16,21 +16,36 @@ import java.util.Set;
 public final class RegionCommit {
     public static final boolean ENABLED = Boolean.getBoolean("nut.stageRegionWrites");
     public static final boolean GUARD = Boolean.getBoolean("nut.guardRegionCache");
-    public static final boolean CHECK_ERRORS = ENABLED || GUARD;
+    /** A reported I/O failure matters even with experimental algorithms disabled. */
+    public static String mode() {
+        return ENABLED ? "Staged" : GUARD ? "Guarded" : "Standard";
+    }
     private static final int SECTOR = 4096;
     private static final Set<File> failedDirectories = new HashSet<>();
     private static boolean unknownFailure;
-    private static long appends, reuses, failures, guardedWrites, rebound;
+    private static long appends, reuses, guardedWrites, rebound;
+    private static volatile long failures;
+
+    public static long failures() { return failures; }
 
     private RegionCommit() {}
 
     // File IO queues may consume the exception. Retain the failure independently
     // of a cache eviction or flush, but never retain a world or open file.
-    public static synchronized void failed(File region) {
+    public static void failed(File region) {
+        failDirectory(region.getAbsoluteFile().getParentFile());
+    }
+
+    /** The chunk loader can fail before it ever opens a RegionFile. */
+    public static void failedChunk(File world) {
+        failDirectory(world == null ? null : new File(world, "region"));
+    }
+
+    private static synchronized void failDirectory(File regionDirectory) {
         ++failures;
         if (unknownFailure) return;
         try {
-            File directory = region.getCanonicalFile().getParentFile();
+            File directory = regionDirectory == null ? null : regionDirectory.getCanonicalFile();
             if (directory == null || failedDirectories.size() >= 256) unknownFailure = true;
             else failedDirectories.add(directory);
         } catch (IOException | SecurityException cannotIdentify) {

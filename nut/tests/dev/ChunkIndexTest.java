@@ -16,7 +16,7 @@ public final class ChunkIndexTest {
         return ((long) x << 32) ^ (z & 0xFFFFFFFFL);
     }
 
-    private static void replace(boolean observe) {
+    private static void replace(boolean compact) {
         ChunkBlockHashMap index = new ChunkBlockHashMap();
         Chunk a = new EmptyChunk(null, -16, -1), b = new EmptyChunk(null, -16, -1);
         index.put(a);
@@ -26,12 +26,7 @@ public final class ChunkIndexTest {
         if (index.get(-16, -1) != b) throw new AssertionError("replacement not visible");
         index.remove(b);
         boolean stale = index.get(-16, -1) != null;
-        if (observe) {
-            System.out.printf("duplicate put: occupied=%d after remove=%d stale=%b retained buckets=%d%n",
-                    size, index.size(), stale, index.raw().size());
-            return;
-        }
-        if (size != 1 || index.size() != 0 || stale || !index.raw().isEmpty())
+        if (size != 1 || index.size() != 0 || stale || index.raw().isEmpty() != compact)
             throw new AssertionError("duplicate or replacement survived unload");
         index.put(a);
         index.put(b);
@@ -46,7 +41,7 @@ public final class ChunkIndexTest {
         if (bucket[0][1] != a) throw new AssertionError("exposed bucket");
     }
 
-    private static void churn() {
+    private static void churn(boolean compact) {
         ChunkBlockHashMap index = new ChunkBlockHashMap();
         Map<Long, Chunk> reference = new HashMap<>();
         Random rng = new Random(710);
@@ -71,7 +66,10 @@ public final class ChunkIndexTest {
                 throw new AssertionError("chunk mismatch at " + j);
         }
         for (Chunk c : reference.values()) index.remove(c);
-        if (index.size() != 0 || !index.raw().isEmpty()) throw new AssertionError("bucket leak");
+        if (index.size() != 0 || index.raw().isEmpty() != compact) throw new AssertionError("bucket retention policy");
+        for (Chunk[][] bucket : index.raw().values())
+            for (Chunk[] row : bucket) for (Chunk chunk : row)
+                if (chunk != null) throw new AssertionError("retained unloaded chunk");
     }
 
     private static void wrapper() {
@@ -167,12 +165,10 @@ public final class ChunkIndexTest {
         if ((slots(new ChunkBlockHashMap()) != null) != (enabled && direct))
             throw new AssertionError("unexpected chunk cache");
         if (enabled && direct) slotChecks();
-        replace(!enabled);
-        if (enabled) {
-            churn();
-            wrapper();
-        }
+        replace(enabled);
+        churn(enabled);
+        wrapper();
         if (args.length > 0) memory();
-        if (enabled) System.out.println("PASS: replacements, stale removal, exposure, signed coordinates and 200000 mutations");
+        System.out.println("PASS: index compact=" + enabled + ", replacements, stale removal, exposure, signed coordinates and 200000 mutations");
     }
 }

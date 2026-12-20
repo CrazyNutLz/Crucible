@@ -76,7 +76,7 @@ public final class ChunkMapTest {
             it.hasNext();
             throw new AssertionError("structural change not detected");
         } catch (ConcurrentModificationException expected) { }
-        boolean enabled = Boolean.parseBoolean(System.getProperty("nut.sparseChunks", "true"));
+        boolean enabled = Boolean.parseBoolean(System.getProperty("nut.sparseChunks", "false"));
         if (enabled != (ActiveChunkMap.create(100) instanceof ActiveChunkMap)) throw new AssertionError("switch");
         System.out.println("PASS: Trove order, values, removal, tombstones, collisions, growth, compaction, switch");
     }

@@ -154,6 +154,14 @@ public final class WorldSaveBatch implements AutoCloseable {
         return result;
     }
 
+    private int energyCellAttempts;
+
+    public static void energyCellAttempt() {
+        if (!TIMINGS) return;
+        WorldSaveBatch batch = CURRENT.get();
+        if (batch != null) ++batch.energyCellAttempts;
+    }
+
     public static void levelSaved(long start) {
         WorldSaveBatch batch = CURRENT.get();
         if (TIMINGS && batch != null) batch.level += now() - start;
@@ -231,6 +239,7 @@ public final class WorldSaveBatch implements AutoCloseable {
                 level / 1e6, fml / 1e6, chunkProvider / 1e6, (chunks - level - chunkProvider) / 1e6,
                 ParallelGzip.stats() + (registry == null ? "" : " " + registry.stats())
                         + (lists == null ? "" : lists.stats())
-                        + (ticketFiles == null ? "" : ticketFiles.stats())));
+                        + (ticketFiles == null ? "" : ticketFiles.stats())
+                        + " aeExtraAttempts=" + energyCellAttempts));
     }
 }

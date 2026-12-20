@@ -1,0 +1,127 @@
+// Test-only models. unit.py inserts the patched core's real save methods before javac.
+// Never packaged, and no AE2 or Forge classes are loaded by a server from this directory.
+package appeng.tile.networking;
+
+import io.github.crucible.nut.EnergyCellSave;
+import io.github.crucible.nut.RegionCommit;
+import java.io.*;
+import java.util.*;
+
+final class TileEnergyCell {}
+
+public final class SaveBoundaryTest {
+    private static void need(boolean b) { if (!b) throw new AssertionError(); }
+    private static final class MinecraftException extends Exception {}
+    private static final class World {
+        boolean locked;
+        void checkSessionLock() throws MinecraftException { if (!locked) throw new MinecraftException(); }
+        long getTotalWorldTime() { return 7; }
+    }
+    private static final class NBTTagCompound { void setTag(String key, NBTTagCompound tag) {} }
+    private static final class ChunkDataEvent {
+        static final class Save {
+            final Chunk c;
+            Save(Chunk c, NBTTagCompound data) { this.c = c; }
+        }
+    }
+    private static final class MinecraftForge {
+        static final MinecraftForge EVENT_BUS = new MinecraftForge();
+        int called;
+        void post(ChunkDataEvent.Save event) {
+            called++;
+            if (event.c.touch) event.c.isModified = true;
+        }
+    }
+    private static class Chunk {
+        int xPosition, zPosition;
+        long lastSaveTime;
+        World worldObj;
+        boolean isModified, touch, broken;
+        boolean isChunkLoaded = true;
+        final Map<Integer, Object> chunkTileEntityMap = new HashMap<>();
+        boolean needsSaving(boolean full) { return isModified; }
+        Object getChunkCoordIntPair() { return this; }
+    }
+    private final World worldObj = new World();
+    private final File chunkSaveLocation = new File("model-only");
+    private final List<Chunk> loadedChunks = new ArrayList<>();
+    private Chunk live;
+    private final SaveBoundaryTest currentChunkLoader = this;
+    private final SaveBoundaryTest logger = this;
+    private long nutFailedSaves;
+    private int errors, queued, calls;
+
+    private void error(String text, Exception ex) { errors++; }
+    private Chunk getChunkIfLoaded(int x, int z) { return live; }
+    private void safeSaveExtraChunkData(Chunk chunk) {}
+    private void addChunkToPending(Object key, NBTTagCompound nbt) { queued++; }
+    private void writeChunkToNBT(Chunk chunk, World world, NBTTagCompound tag) {
+        calls++;
+        if (chunk.broken) EnergyCellSave.rejectPartial(chunk, new IOException("injected"));
+    }
+    // SAVE_CHUNK
+    // SAFE_SAVE
+
+    private boolean pass(boolean p_73151_1_) {
+        // SAVE_LOOP
+        return true;
+    }
+
+    private void exercise() throws Exception {
+        Chunk c = new Chunk();
+        c.worldObj = worldObj;
+        live = c;
+        loadedChunks.add(c);
+        c.isModified = true;
+        pass(true); // session lock is absent
+        need(c.isModified && errors == 1 && queued == 0 && calls == 0 && !RegionCommit.mayDetach(chunkSaveLocation));
+        worldObj.locked = true;
+        pass(true);
+        need(!c.isModified && queued == 1 && calls == 1);
+        pass(true);
+        c.chunkTileEntityMap.put(1, new TileEnergyCell());
+        pass(false); // incremental
+        c.isChunkLoaded = false;
+        pass(true);
+        c.isChunkLoaded = true;
+        live = new Chunk();
+        pass(true); // stale
+        live = c;
+        c.worldObj = new World();
+        pass(true); // foreign
+        c.worldObj = worldObj;
+        need(queued == 1 && calls == 1);
+        c.touch = true;
+        pass(true);
+        if (!EnergyCellSave.ENABLED) {
+            need(queued == 1 && !c.isModified && errors == 1);
+            return;
+        }
+        need(queued == 2 && c.isModified && errors == 1);
+        c.touch = false;
+        pass(true);
+        need(queued == 3 && !c.isModified);
+        c.broken = true;
+        pass(true);
+        need(queued == 3 && errors == 2 && calls == 4 && MinecraftForge.EVENT_BUS.called == 3);
+        EnergyCellSave.rejectPartial(c, new IOException("scope leaked"));
+        c.broken = false;
+        pass(true);
+        need(queued == 4 && calls == 5 && !c.isModified);
+        try (EnergyCellSave.Scope outer = new EnergyCellSave.Scope(c)) {
+            try (EnergyCellSave.Scope inner = new EnergyCellSave.Scope(new Chunk())) {
+                EnergyCellSave.rejectPartial(c, new IOException("unrelated"));
+            }
+            try {
+                EnergyCellSave.rejectPartial(c, new IOException("outer"));
+                throw new AssertionError("outer scope lost");
+            } catch (IllegalStateException expected) { }
+        }
+        EnergyCellSave.rejectPartial(c, new IOException("nested scope leaked"));
+    }
+
+    public static void main(String[] args) throws Exception {
+        new SaveBoundaryTest().exercise();
+        System.out.println("PASS: lock failure, retry, extra save identity, event dirty state and partial rejection, AE=" + EnergyCellSave.ENABLED);
+    }
+}

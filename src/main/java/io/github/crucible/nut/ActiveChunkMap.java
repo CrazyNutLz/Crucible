@@ -14,7 +14,7 @@ import java.util.NoSuchElementException;
  */
 public final class ActiveChunkMap extends TLongShortHashMap {
     private static final long serialVersionUID = 1L;
-    private static final boolean ENABLED = Boolean.parseBoolean(System.getProperty("nut.sparseChunks", "true"));
+    private static final boolean ENABLED = Boolean.parseBoolean(System.getProperty("nut.sparseChunks", "false"));
 
     // Include tombstones: clear must restore FREE for those slots too.
     private final transient BitSet touched = new BitSet();

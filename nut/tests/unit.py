@@ -25,13 +25,24 @@ with tempfile.TemporaryDirectory() as temp:
     b = world.index("    public void setTileEntity(int ", a)
     c = provider.index("    public Chunk provideChunk(int ")
     d = provider.index("    public Chunk safeLoadChunk(int ", c)
+    anvil = (root / "eclipse/cauldron/src/main/java/net/minecraft/world/chunk/storage/AnvilChunkLoader.java").read_text("utf8")
+    template = (root / "nut/tests/tools/SaveBoundaryTest.java.in").read_text("utf8")
+    save = Path(temp, "SaveBoundaryTest.java")
+    lo = provider.index("        int i = 0;", provider.index("    public boolean saveChunks(boolean "))
+    hi = provider.index("        } // Paper - Timings", lo)
+    check = anvil[anvil.index("    public void saveChunk(World "):anvil.index("    protected void addChunkToPending(")]
+    safe = provider[provider.index("    public void safeSaveChunk("):provider.index("    public void populate(")]
+    if anvil.count("EnergyCellSave.rejectPartial(p_75820_1_, e);") != 2:
+        raise RuntimeError("supplemental save guards missing")
+    save.write_text(template.replace("    // SAVE_CHUNK", check).replace("    // SAFE_SAVE", safe)
+                    .replace("        // SAVE_LOOP", provider[lo:hi]), encoding="utf8")
     template = (root / "nut/tests/tools/TileLookupTest.java.in").read_text("utf8")
     lookup = Path(temp, "TileLookupTest.java")
     lookup.write_text(template.replace("    // WORLD_LOOKUP\n", world[a:b])
                       .replace("    // PROVIDER_LOOKUP\n", provider[c:d]), encoding="utf8")
     subprocess.run(["javac", "--release", "8", "-Xlint:-options", "-proc:none", "-cp", cp, "-d", temp,
                     root / "src/main/java/net/minecraftforge/cauldron/configuration/WorldSaveBatch.java",
-                    *sorted((root / "nut/tests").glob("*Test.java")), cursor, lookup, root / "nut/tests/YamlBench.java"],
+                    *sorted((root / "nut/tests").glob("*Test.java")), cursor, lookup, save, root / "nut/tests/YamlBench.java"],
                    cwd=temp, check=True)
     def run_test(target, *args, flags=(), classpath=cp):
         subprocess.run(["java", "-Xmx384M", "-XX:ActiveProcessorCount=3", *flags, "-cp", classpath, target, *args],
@@ -59,6 +70,8 @@ with tempfile.TemporaryDirectory() as temp:
                  flags=["-Dnut.profileTicks=100", "-Dnut.profilePhases=true", "-Dnut.profileParallel=" + parallel,
                         "-Dnut.profileQueries=" + queries, "-Dnut.profileLinks=" + links])
     run_test("io.github.crucible.nut.EnergyCellSaveTest")
+    for enabled in ("false", "true"):
+        run_test("appeng.tile.networking.SaveBoundaryTest", flags=["-Dnut.saveEnergyCells=" + enabled])
     for mode in ("false", "true"):
         run_test("io.github.crucible.nut.TileQueriesTest", flags=["-Dnut.profileTicks=100",
                  "-Dnut.profileQueries=" + mode, "-Dnut.profileStride=1"])
@@ -78,6 +91,7 @@ with tempfile.TemporaryDirectory() as temp:
                         "-Dnut.packetSingles=true", "-Dnut.packetBuffers=" + buffers])
     run_test("EmptyWorldUnloadsTest")
     run_test("ChunkMapTest", flags=["-Dnut.sparseChunks=false"])
+    run_test("ChunkMapTest", flags=["-Dnut.sparseChunks=true"])
     run_test("ChunkMapTest", *(["bench"] if len(sys.argv) > 3 else []))
     for workers in (0, 1, 2, 4):
         run_test("io.github.crucible.nut.GzipTest", flags=["-Dnut.gzipWorkers=" + str(workers)])
@@ -156,6 +170,7 @@ final class WorldQueryFixture {
                        "-Dnut.bulkRegionHeaders=true"]):
         run_test("RegionCommitTest", flags=["-Dnut.stageRegionWrites=true", *flags], classpath=region_cp)
     run_test("RegionHeaderTest", flags=["-Dnut.stageRegionWrites=true"], classpath=region_cp)
+    run_test("RegionDefaultFailureTest", classpath=region_cp)
     for extra in ([], ["-Dnut.bulkRegionHeaders=true"], ["-Dnut.bulkRegionHeaders=true",
                   "-Dnut.gzipWorkers=2", "-Dnut.parallelChunks=true", "-Dnut.stageRegionWrites=true"]):
         run_test("RegionCacheTest", flags=["-Dnut.guardRegionCache=true", *extra], classpath=region_cp)

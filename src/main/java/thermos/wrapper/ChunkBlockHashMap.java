@@ -10,7 +10,7 @@ import io.github.crucible.nut.TileQueries;
 import java.util.Collection;
 
 public class ChunkBlockHashMap {
-    public static final boolean RANGE_CHECKS = Boolean.parseBoolean(System.getProperty("nut.rangeChecks", "true"));
+    public static final boolean RANGE_CHECKS = Boolean.parseBoolean(System.getProperty("nut.rangeChecks", "false"));
 
     private static final boolean COMPACT = Boolean.getBoolean("nut.compactChunkIndex");
     private final LongObjMap<Chunk[][]> map = HashLongObjMaps.newMutableMap(COMPACT ? 8 : 1000);
@@ -241,7 +241,7 @@ public class ChunkBlockHashMap {
         boolean fresh = temp_chunk_bunch == null;
         if (fresh) temp_chunk_bunch = new Chunk[16][16];
         Chunk previous = temp_chunk_bunch[x][z];
-        if (!COMPACT || previous == null) {
+        if (previous == null) {
             size++;
         } else {
             if (previous == chunk) return;
@@ -282,42 +282,12 @@ public class ChunkBlockHashMap {
         x = (x + (x >> 31)) ^ (x >> 31);
         z = (z + (z >> 31)) ^ (z >> 31);
 
-        if (COMPACT) {
-            // A delayed callback for a replaced instance cannot retire its successor.
-            if (temp_chunk_bunch == null || temp_chunk_bunch[x][z] != chunk) return;
-            temp_chunk_bunch[x][z] = null;
-            size--;
-            forget(chunk);
-            if (!exposed && empty(temp_chunk_bunch)) map.remove(key);
-            return;
-        }
-
-        if (temp_chunk_bunch != null) {
-            if (temp_chunk_bunch[x][z] != null) {
-                size--;
-                temp_chunk_bunch[x][z] = null;
-            }
-        }
-        if (last1 != null && last1.xPosition == chunk.xPosition && last1.zPosition == chunk.zPosition) {
-            last1 = null;
-            last1 = last2;
-            last2 = last3;
-            last3 = last4;
-            last4 = null;
-        }
-        if (last2 != null && last2.xPosition == chunk.xPosition && last2.zPosition == chunk.zPosition) {
-            last2 = null;
-            last2 = last3;
-            last3 = last4;
-            last4 = null;
-        }
-        if (last3 != null && last3.xPosition == chunk.xPosition && last3.zPosition == chunk.zPosition) {
-            last3 = null;
-            last3 = last4;
-            last4 = null;
-        }
-        if (last4 != null && last4.xPosition == chunk.xPosition && last4.zPosition == chunk.zPosition) {
-            last4 = null;
-        }
+        // Identity checks are required with either capacity policy. A late
+        // removal for a replaced chunk must never detach its successor.
+        if (temp_chunk_bunch == null || temp_chunk_bunch[x][z] != chunk) return;
+        temp_chunk_bunch[x][z] = null;
+        size--;
+        forget(chunk);
+        if (COMPACT && !exposed && empty(temp_chunk_bunch)) map.remove(key);
     }
 }

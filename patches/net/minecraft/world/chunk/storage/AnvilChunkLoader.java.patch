@@ -71,26 +71,33 @@
                  // Have to move tile entities since we don't load them at this stage
                  NBTTagList tileEntities = p_75822_4_.getCompoundTag("Level").getTagList("TileEntities", 10);
  
-@@ -187,8 +199,18 @@
+@@ -187,8 +199,17 @@
  
      public void saveChunk(World p_75816_1_, Chunk p_75816_2_) throws MinecraftException, IOException
      {
 -        p_75816_1_.checkSessionLock();
-+        // CraftBukkit start - "handle" exception
++        // Do not queue data after losing the session lock.
 +        try
 +        {
 +            p_75816_1_.checkSessionLock();
 +        }
 +        catch (MinecraftException ex)
 +        {
-+            ex.printStackTrace();
++            io.github.crucible.nut.RegionCommit.failedChunk(this.chunkSaveLocation);
++            throw ex;
 +        }
  
-+        // CraftBukkit end
-+
          try
          {
              NBTTagCompound nbttagcompound = new NBTTagCompound();
+@@ -201,5 +222,6 @@
+         catch (Exception exception)
+         {
+-            exception.printStackTrace();
++            io.github.crucible.nut.RegionCommit.failedChunk(this.chunkSaveLocation);
++            throw new IOException("Failed to prepare Anvil chunk", exception);
+         }
+     }
 @@ -230,7 +252,7 @@
  
      public boolean writeNextIO()
@@ -100,7 +107,7 @@
          Object object = this.syncLockObject;
  
          synchronized (this.syncLockObject)
-@@ -240,15 +262,15 @@
+@@ -240,15 +262,16 @@
                  return false;
              }
  
@@ -120,7 +127,8 @@
              }
              catch (Exception exception)
              {
-@@ -259,7 +281,7 @@
++                io.github.crucible.nut.RegionCommit.failedChunk(this.chunkSaveLocation);
+@@ -259,7 +282,7 @@
          return true;
      }
  
@@ -129,7 +137,7 @@
      {
          DataOutputStream dataoutputstream = RegionFileCache.getChunkOutputStream(this.chunkSaveLocation, p_75821_1_.chunkCoordinate.chunkXPos, p_75821_1_.chunkCoordinate.chunkZPos);
          CompressedStreamTools.write(p_75821_1_.nbtTags, dataoutputstream);
-@@ -307,19 +329,19 @@
+@@ -307,19 +330,19 @@
  
                  if (extendedblockstorage.getBlockMSBArray() != null)
                  {
@@ -154,7 +162,14 @@
                  }
  
                  nbttaglist.appendTag(nbttagcompound1);
-@@ -365,7 +387,9 @@
+@@ -352,5 +375,6 @@
+                 catch (Exception e)
+                 {
++                    io.github.crucible.nut.EnergyCellSave.rejectPartial(p_75820_1_, e);
+                     FMLLog.log(Level.ERROR, e,
+                             "An Entity type %s has thrown an exception trying to write state. It will not persist. Report this to the mod author",
+                             entity.getClass().getName());
+@@ -365,7 +389,9 @@
          while (iterator1.hasNext())
          {
              TileEntity tileentity = (TileEntity)iterator1.next();
@@ -164,7 +179,14 @@
              try {
              tileentity.writeToNBT(nbttagcompound1);
              nbttaglist3.appendTag(nbttagcompound1);
-@@ -379,17 +403,16 @@
+@@ -373,5 +399,6 @@
+             catch (Exception e)
+             {
++                io.github.crucible.nut.EnergyCellSave.rejectPartial(p_75820_1_, e);
+                 FMLLog.log(Level.ERROR, e,
+                         "A TileEntity type %s has throw an exception trying to write state. It will not persist. Report this to the mod author",
+                         tileentity.getClass().getName());
+@@ -379,17 +406,16 @@
          }
  
          p_75820_3_.setTag("TileEntities", nbttaglist3);
@@ -188,7 +210,7 @@
                  NBTTagCompound nbttagcompound2 = new NBTTagCompound();
                  nbttagcompound2.setInteger("i", Block.getIdFromBlock(nextticklistentry.func_151351_a()));
                  nbttagcompound2.setInteger("x", nextticklistentry.xCoord);
-@@ -401,7 +424,6 @@
+@@ -401,7 +427,6 @@
              }
  
              p_75820_3_.setTag("TileTicks", nbttaglist1);
@@ -196,7 +218,7 @@
      }
  
      private Chunk readChunkFromNBT(World p_75823_1_, NBTTagCompound p_75823_2_)
-@@ -455,6 +477,8 @@
+@@ -455,6 +480,8 @@
  
      public void loadEntities(World p_75823_1_, NBTTagCompound p_75823_2_, Chunk chunk)
      {
@@ -205,7 +227,7 @@
          NBTTagList nbttaglist1 = p_75823_2_.getTagList("Entities", 10);
  
          if (nbttaglist1 != null)
-@@ -468,24 +492,31 @@
+@@ -468,24 +495,31 @@
                  if (entity2 != null)
                  {
                      chunk.addEntity(entity2);
@@ -246,7 +268,7 @@
          NBTTagList nbttaglist2 = p_75823_2_.getTagList("TileEntities", 10);
  
          if (nbttaglist2 != null)
-@@ -497,11 +528,35 @@
+@@ -497,11 +531,35 @@
  
                  if (tileentity != null)
                  {
@@ -282,7 +304,7 @@
          if (p_75823_2_.hasKey("TileTicks", 9))
          {
              NBTTagList nbttaglist3 = p_75823_2_.getTagList("TileTicks", 10);
-@@ -515,6 +570,7 @@
+@@ -515,6 +573,7 @@
                  }
              }
          }

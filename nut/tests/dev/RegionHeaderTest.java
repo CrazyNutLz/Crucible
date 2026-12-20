@@ -169,6 +169,17 @@ public final class RegionHeaderTest {
         } finally { r.close(); }
         for (int length : new int[]{1, 4095, 4096, HEADER - 1}) reject(new byte[length]);
         for (int length : new int[]{HEADER + 64, 3 * SECTOR - 1, 3 * SECTOR, 3 * SECTOR + 13}) partial(length);
+        // A sector-aligned length does not imply a valid allocation table.
+        for (int location : new int[]{513, 257, 512, 769, 514, 0x7fffff01, 0x80000001}) {
+            byte[] aligned = one(3 * SECTOR);
+            ByteBuffer.wrap(aligned).putInt(4, location);
+            reject(aligned);
+        }
+        for (int payload : new int[]{0, -1, Integer.MAX_VALUE}) {
+            byte[] extended = one(3 * SECTOR);
+            ByteBuffer.wrap(extended).putInt(0, 767).putInt(HEADER, payload);
+            reject(extended);
+        }
         reject(Arrays.copyOf(one(3 * SECTOR), HEADER + 8));
         byte[] bad = one(3 * SECTOR + 13);
         ByteBuffer.wrap(bad).putInt(4, 513);
