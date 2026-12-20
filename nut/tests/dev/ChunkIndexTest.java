@@ -72,11 +72,13 @@ public final class ChunkIndexTest {
                 if (chunk != null) throw new AssertionError("retained unloaded chunk");
     }
 
-    private static void wrapper() {
+    private static void wrapper(boolean compact) {
+        java.util.Set<Long> visited = new java.util.HashSet<>();
         ChunkBlockHashMap index = new ChunkBlockHashMap();
         VanillaChunkHashMap wrapped = new VanillaChunkHashMap(index);
         for (int x : new int[]{Integer.MIN_VALUE, -1875000, -17, -16, -1, 0, 15, 16, 1874999, Integer.MAX_VALUE}) {
             int z = ~x;
+            visited.add(key(x >> 4, z >> 4));
             long key = LongHash.toLong(x, z);
             Chunk first = new EmptyChunk(null, x, z), latest = new EmptyChunk(null, x, z);
             wrapped.add(key, first);
@@ -87,7 +89,10 @@ public final class ChunkIndexTest {
                     || wrapped.getValueByKey(key) != null || wrapped.remove(key) != null)
                 throw new AssertionError("retire " + x);
         }
-        if (!index.raw().isEmpty()) throw new AssertionError("wrapper retained bucket");
+        if (index.raw().size() != (compact ? 0 : visited.size())) throw new AssertionError("wrapper capacity policy");
+        for (Chunk[][] bucket : index.raw().values())
+            for (Chunk[] row : bucket) for (Chunk c : row)
+                if (c != null) throw new AssertionError("wrapper retained a chunk");
     }
 
     private static void memory() {
@@ -167,7 +172,7 @@ public final class ChunkIndexTest {
         if (enabled && direct) slotChecks();
         replace(enabled);
         churn(enabled);
-        wrapper();
+        wrapper(enabled);
         if (args.length > 0) memory();
         System.out.println("PASS: index compact=" + enabled + ", replacements, stale removal, exposure, signed coordinates and 200000 mutations");
     }
