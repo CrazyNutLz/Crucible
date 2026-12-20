@@ -11,9 +11,10 @@ import java.util.Arrays;
 public final class TileQueries {
     public static final int FIRST = 0, RECENT = 1, TABLE = 2, EMPTY = 3, ABSENT = 4;
     public static final int BLOCK = 5, DATA = 6, TILE = 7;
-    private static final int CROSS = 8, WIDTH = 9;
+    public static final int LOCAL = 8;
+    private static final int CROSS = 9, WIDTH = 10;
     private static final String[] KEYS = {
-            "qFirst", "qRecent", "qTable", "qEmpty", "qAbsent", "qBlock", "qData", "qTile", "qCross"
+            "qFirst", "qRecent", "qTable", "qEmpty", "qAbsent", "qBlock", "qData", "qTile", "qLocal", "qCross"
     };
 
     private final long[] counts;

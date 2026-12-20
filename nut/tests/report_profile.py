@@ -55,17 +55,22 @@ BY_TYPE = QUERIES + ("qCross",)
 def verify_queries(head, types):
     need("qCross" not in head and all(k in head and int(head[k]) >= 0 for k in QUERIES),
          "incomplete query counts")
+    slots = ("qLocal",) if "qLocal" in head else ()
+    need(not slots or int(head["qLocal"]) >= 0, "invalid slot hits")
     for row in types:
-        need(all(k in row and int(row[k]) >= 0 for k in BY_TYPE) and int(row["samples"]) > 0,
+        need(("qLocal" in row) == bool(slots), "mixed query modes")
+        need(all(k in row and int(row[k]) >= 0 for k in BY_TYPE + slots) and int(row["samples"]) > 0,
              "invalid per-type query counts")
-        need(int(row["qCross"]) <= sum(int(row[k]) for k in CHUNK_CALLS), "impossible cross-chunk count")
-    for key in QUERIES:
+        need(int(row["qCross"]) <= sum(int(row[k]) for k in CHUNK_CALLS + slots), "impossible cross-chunk count")
+    for key in QUERIES + slots:
         need(sum(int(row[key]) for row in types) <= int(head[key]), ("invalid query total", key))
 
 
 def query_report(windows):
-    totals = {k: sum(int(w[0][k]) for w in windows) for k in QUERIES}
-    types = defaultdict(lambda: {k: 0 for k in ("samples", *BY_TYPE)})
+    slots = ("qLocal",) if "qLocal" in windows[0][0] else ()
+    need(all(("qLocal" in w[0]) == bool(slots) for w in windows), "mixed slot reports")
+    totals = {k: sum(int(w[0][k]) for w in windows) for k in QUERIES + slots}
+    types = defaultdict(lambda: {k: 0 for k in ("samples", *BY_TYPE, *slots)})
     for head, _, machines, _ in windows:
         verify_queries(head, machines)
         for row in machines:
@@ -75,7 +80,7 @@ def query_report(windows):
     print("Inside world ticks. Chunk index and World reads overlap.", totals)
     print("Ranked samples only. Type / meta / samples / chunk calls / other chunk coordinates / block / metadata / tile")
     def chunks(values):
-        return sum(values[key] for key in CHUNK_CALLS)
+        return sum(values[key] for key in CHUNK_CALLS + slots)
     for (name, meta), row in sorted(types.items(), key=lambda t: -chunks(t[1]))[:16]:
         print(name, meta, row["samples"], chunks(row), row["qCross"], *(row[k] for k in READS))
 

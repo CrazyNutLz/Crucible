@@ -434,6 +434,8 @@ def launch(folder, args):
         flags.append("-Dnut.directTagWrite=true")
     if args.save_energy_cells:
         flags.append("-Dnut.saveEnergyCells=true")
+    if args.chunk_slots:
+        flags.append("-Dnut.chunkSlots=true")
     if args.compact_index:
         flags.append("-Dnut.compactChunkIndex=true")
     if args.world_listeners:
@@ -964,7 +966,8 @@ if __name__ == "__main__":
     parser.add_argument("--direct-tag-write", action="store_true", help="iterate plain NBT map entries once")
     parser.add_argument("--compact-index", action="store_true", help="retire empty Thermos buckets and test replacements")
     parser.add_argument("--world-listeners", action="store_true", help="split typed world listener calls")
-    parser.add_argument("--tick-trial", choices=("control", "tileCursor", "worldListeners"),
+    parser.add_argument("--chunk-slots", action="store_true", help="trial a 4x4 coordinate-indexed chunk cache")
+    parser.add_argument("--tick-trial", choices=("control", "tileCursor", "worldListeners", "chunkSlots"),
                         help="interleave two implementations on ordinary ticks, diagnostic only")
     parser.add_argument("--trial-seed", type=int, default=1, help="opposite signs reverse assignments")
     parser.add_argument("--tile-cursor", action="store_true", help="reuse exact list bound within a single tile visit")
@@ -1008,10 +1011,12 @@ if __name__ == "__main__":
     require(not args.stage_failure or (args.stage_regions and args.dimensions and not args.cycle_worlds
             and not args.in_flight and not args.industrial_lines and args.unload_scenario in ("auto", "overlap")
             and not args.stall_ms), "staged failure needs an independent staged run with personal dimensions")
+    require(not (args.chunk_slots or args.tick_trial == "chunkSlots") or args.compact_index, "chunk slots need compact index")
     require(not args.tick_trial or args.watch_io and args.cpu_report and 100 <= args.period <= 12000
             and 0 < abs(args.trial_seed) <= 2147483647 and not args.record_ticks and not args.profile_stride
             and not (args.tick_trial == "worldListeners" and args.world_listeners)
-            and not (args.tick_trial == "tileCursor" and args.tile_cursor), "invalid tick trial")
+            and not (args.tick_trial == "tileCursor" and args.tile_cursor)
+            and not (args.tick_trial == "chunkSlots" and args.chunk_slots), "invalid tick trial")
     require(not args.record_ticks or args.cpu_report and args.watch_io, "recording needs CPU and I/O metadata")
     require(not args.worker_timings or args.cpu_report and args.workers, "worker timings need CPU report and workers")
     require(not (args.shared_checksums or args.compact_gzip_buffers) or args.shared_list_blocks,

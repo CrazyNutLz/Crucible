@@ -114,8 +114,59 @@ public final class ChunkIndexTest {
         System.out.println("3000 empty regions retained buckets=" + travel.raw().size());
     }
 
-    public static void main(String[] args) {
+    private static Object slots(ChunkBlockHashMap index) throws Exception {
+        java.lang.reflect.Field field = ChunkBlockHashMap.class.getDeclaredField("slots");
+        field.setAccessible(true);
+        return field.get(index);
+    }
+
+    private static void slotChecks() throws Exception {
+        ChunkBlockHashMap index = new ChunkBlockHashMap();
+        if (slots(index) == null) throw new AssertionError("did not enable slots");
+        Chunk a = new EmptyChunk(null, -1, 0), b = new EmptyChunk(null, 3, 0);
+        Chunk c = new EmptyChunk(null, -1, 0);
+        index.put(a);
+        index.put(b);
+        for (int i = 0; i < 128; i++) {
+            if (index.get(-1, 0) != a || index.get(3, 0) != b || index.get(7, 0) != null)
+                throw new AssertionError("collision or missing bucket");
+        }
+        index.get(-1, 0);
+        index.put(c);
+        index.remove(a);
+        if (index.get(-1, 0) != c || index.size() != 2) throw new AssertionError("stale removal");
+        index.remove(c);
+        index.remove(b);
+        if (index.get(-1, 0) != null || index.get(3, 0) != null || index.size() != 0)
+            throw new AssertionError("removed slot");
+        index.put(a);
+        index.get(-1, 0);
+        Thread read = new Thread(() -> { if (index.get(-1, 0) != a) error = true; });
+        read.start();
+        read.join();
+        if (error || slots(index) == null) throw new AssertionError("foreign read");
+        Thread write = new Thread(() -> { index.remove(a); index.put(c); });
+        write.start();
+        write.join();
+        if (slots(index) != null || index.get(-1, 0) != c) throw new AssertionError("foreign mutation");
+        ChunkBlockHashMap exposed = new ChunkBlockHashMap();
+        exposed.put(b);
+        exposed.get(3, 0);
+        exposed.raw();
+        exposed.put(c);
+        if (slots(exposed) != null || exposed.get(3, 0) != b || exposed.get(-1, 0) != c)
+            throw new AssertionError("exposed map reactivated slots");
+        System.out.println("PASS: direct chunk slots, signed collision, stale removal, foreign mutation and raw exposure");
+    }
+
+    private static volatile boolean error;
+
+    public static void main(String[] args) throws Exception {
         boolean enabled = Boolean.getBoolean("nut.compactChunkIndex");
+        boolean direct = Boolean.getBoolean("nut.chunkSlots");
+        if ((slots(new ChunkBlockHashMap()) != null) != (enabled && direct))
+            throw new AssertionError("unexpected chunk cache");
+        if (enabled && direct) slotChecks();
         replace(!enabled);
         if (enabled) {
             churn();

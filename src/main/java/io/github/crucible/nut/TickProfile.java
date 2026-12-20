@@ -142,7 +142,7 @@ public final class TickProfile {
     public static void query(int kind, int chunkX, int chunkZ) {
         if (!QUERIES || ACTIVE.owner != Thread.currentThread() || !ACTIVE.inside) return;
         boolean sampled = ACTIVE.measuring && ACTIVE.depth == 1;
-        boolean cross = sampled && kind <= TileQueries.ABSENT
+        boolean cross = sampled && (kind <= TileQueries.ABSENT || kind == TileQueries.LOCAL)
                 && (chunkX != ACTIVE.x >> 4 || chunkZ != ACTIVE.z >> 4);
         ACTIVE.active.queries.observe(kind, sampled, cross);
     }

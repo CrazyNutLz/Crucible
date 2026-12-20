@@ -102,6 +102,8 @@ with tempfile.TemporaryDirectory() as temp:
         run_test("net.minecraftforge.cauldron.IntervalTest", flags=["-Dnut.fastIntervals=" + mode], classpath=dev_cp)
         run_test("ChunkIndexTest", *(["bench"] if len(sys.argv) > 3 else []),
                  flags=["-Dnut.compactChunkIndex=" + mode], classpath=dev_cp)
+        run_test("ChunkIndexTest", flags=["-Dnut.compactChunkIndex=" + mode, "-Dnut.chunkSlots=true"],
+                 classpath=dev_cp)
     run_test("FlushTest", classpath=dev_cp + os.pathsep + str(next(libs.rglob("jopt-simple-4.5.jar"))))
     run_test("AsyncReadTest", classpath=dev_cp)
     for stream in ("false", "true"):

@@ -18,6 +18,7 @@ public final class TileQueriesTest {
         TickProfile.query(TileQueries.BLOCK, 0, 0);
         TickProfile.query(TileQueries.DATA, 0, 0);
         TickProfile.query(TileQueries.TILE, 0, 0);
+        TickProfile.query(TileQueries.LOCAL, 4, 1);
     }
 
     public static void main(String[] args) throws Exception {
@@ -58,12 +59,12 @@ public final class TileQueriesTest {
                 if (!enabled || row.contains(" at=") || row.contains(" dim=")) {
                     require(!row.contains("qFirst="));
                 } else if (row.contains(" ticks=")) {
-                    require(row.endsWith("qFirst=3 qRecent=3 qTable=3 qEmpty=3 qAbsent=3 qBlock=4 qData=3 qTile=4"));
+                    require(row.endsWith("qFirst=3 qRecent=3 qTable=3 qEmpty=3 qAbsent=3 qBlock=4 qData=3 qTile=4 qLocal=3"));
                 } else if (row.contains("type=java.lang.Object ")) {
-                    require(row.endsWith("qFirst=2 qRecent=2 qTable=2 qEmpty=2 qAbsent=2 qBlock=2 qData=2 qTile=2 qCross=6"));
+                    require(row.endsWith("qFirst=2 qRecent=2 qTable=2 qEmpty=2 qAbsent=2 qBlock=2 qData=2 qTile=2 qLocal=2 qCross=8"));
                     ++types;
                 } else {
-                    require(row.contains("type=java.lang.String ") && row.endsWith("qBlock=1 qData=0 qTile=0 qCross=0"));
+                    require(row.contains("type=java.lang.String ") && row.endsWith("qBlock=1 qData=0 qTile=0 qLocal=0 qCross=0"));
                     ++types;
                 }
             }

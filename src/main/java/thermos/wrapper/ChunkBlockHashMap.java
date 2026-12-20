@@ -4,6 +4,7 @@ import com.koloboke.collect.map.LongObjMap;
 import com.koloboke.collect.map.hash.HashLongObjMaps;
 import net.minecraft.world.chunk.Chunk;
 import io.github.crucible.nut.TickProfile;
+import io.github.crucible.nut.TickTrial;
 import io.github.crucible.nut.TileQueries;
 
 import java.util.Collection;
@@ -46,6 +47,7 @@ public class ChunkBlockHashMap {
     public LongObjMap<Chunk[][]> raw() {
         // A caller can retain a bucket. After exposing it do not replace the
         // array merely because its last occupied slot was removed.
+        if (SLOTS) slots = null;
         exposed = true;
         return this.map;
     }
@@ -136,7 +138,45 @@ public class ChunkBlockHashMap {
         return true;
     }
 
+    /** A 4x4 direct-mapped hint for spatially clustered calls. Never a source of
+     * membership: a collision or miss reads the ordinary bucket. Only its
+     * creating thread uses a hint array, detached permanently on raw exposure
+     * or a foreign mutation. No coordinate or chunk object is allocated here. */
+    private static final boolean FIXED = COMPACT && Boolean.getBoolean("nut.chunkSlots");
+    private static final boolean SLOTS = COMPACT && (FIXED || TickTrial.testing("chunkSlots"));
+    private static final class Slots {
+        final Thread owner = Thread.currentThread();
+        final Chunk[] chunks = new Chunk[16];
+    }
+    private volatile Slots slots = SLOTS ? new Slots() : null;
+
+    private static int slot(int x, int z) {
+        return (x & 3) | ((z & 3) << 2);
+    }
+
+    private void invalidate(int x, int z) {
+        Slots local = slots;
+        if (local == null) return;
+        if (Thread.currentThread() != local.owner) slots = null;
+        else local.chunks[slot(x, z)] = null;
+    }
+
     public Chunk get(int x, int z) {
+        if (SLOTS && TickTrial.enabled("chunkSlots", FIXED)) {
+            Slots local = slots;
+            if (local != null && local.owner == Thread.currentThread()) {
+                Chunk c = local.chunks[slot(x, z)];
+                if (c != null && c.xPosition == x && c.zPosition == z) {
+                    if (TickProfile.QUERIES) TickProfile.query(TileQueries.LOCAL, x, z);
+                    return c;
+                }
+                return fromTable(x, z, local);
+            }
+        }
+        return recent(x, z);
+    }
+
+    private Chunk recent(int x, int z) {
         if (last1 != null && last1.xPosition == x && last1.zPosition == z) {
             if (TickProfile.QUERIES) TickProfile.query(TileQueries.FIRST, x, z);
             return last1;
@@ -154,6 +194,10 @@ public class ChunkBlockHashMap {
             return last4;
         }
 
+        return fromTable(x, z, null);
+    }
+
+    private Chunk fromTable(int x, int z, Slots local) {
         Chunk[][] bunch = this.map.get((((long) (x >> 4)) << 32L) ^ (z >> 4));
         if (bunch == null) {
             if (TickProfile.QUERIES) TickProfile.query(TileQueries.ABSENT, x, z);
@@ -166,6 +210,10 @@ public class ChunkBlockHashMap {
         if (TickProfile.QUERIES) TickProfile.query(ref == null ? TileQueries.EMPTY : TileQueries.TABLE, x, z);
 
         if (ref != null) {
+            if (local != null) {
+                local.chunks[slot(x, z)] = ref;
+                return ref;
+            }
             last4 = last3;
             last3 = last2;
             last2 = last1;
@@ -179,6 +227,7 @@ public class ChunkBlockHashMap {
             return;
         int x = chunk.xPosition, z = chunk.zPosition;
 
+        if (SLOTS) invalidate(x, z);
         long chunkhash = (((long) (x >> 4)) << 32L) ^ (z >> 4);
 
         Chunk[][] temp_chunk_bunch = this.map.get(chunkhash);
@@ -223,6 +272,7 @@ public class ChunkBlockHashMap {
 
     public void remove(Chunk chunk) {
         int x = chunk.xPosition, z = chunk.zPosition;
+        if (SLOTS) invalidate(x, z);
         long key = ((long) (x >> 4) << 32) ^ (z >> 4);
         Chunk[][] temp_chunk_bunch = this.map.get(key);
 

@@ -19,7 +19,8 @@ public final class TickTrial {
         String feature = System.getProperty("nut.lab.trial", "");
         if (feature.isEmpty()) return null;
         int window = Integer.getInteger("nut.tickReport", 0);
-        if (!("tileCursor".equals(feature) || "worldListeners".equals(feature) || "control".equals(feature))
+        if (!("tileCursor".equals(feature) || "worldListeners".equals(feature) || "control".equals(feature)
+                || "chunkSlots".equals(feature) && Boolean.getBoolean("nut.compactChunkIndex"))
                 || window < 100 || window > 12000 || Boolean.getBoolean("nut." + feature)) {
             throw new IllegalStateException("Select one supported lab trial and leave its fixed switch off");
         }
@@ -65,6 +66,10 @@ public final class TickTrial {
         x = (x ^ (x >>> 16)) * 0x7feb352d;
         x = (x ^ (x >>> 15)) * 0x846ca68b;
         return (x < 0) ^ (position >= 40) ^ (seed < 0);
+    }
+
+    public static boolean testing(String feature) {
+        return ACTIVE != null && ACTIVE.feature.equals(feature);
     }
 
     public static boolean enabled(String feature, boolean fixed) {

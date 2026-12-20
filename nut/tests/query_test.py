@@ -21,6 +21,15 @@ class QueryTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 verify_queries({**self.head, field: "4"}, [self.row])
 
+    def test_slot_hits_and_older_windows(self):
+        head = dict(self.head, qLocal="10")
+        row = dict(self.row, qLocal="10", qCross="35")
+        verify_queries(head, [row])
+        for h, r in ((head, self.row), (self.head, row), (head, dict(row, qLocal="11")),
+                     (head, dict(row, qCross="36")), (dict(head, qLocal="-1"), row)):
+            with self.assertRaises(RuntimeError):
+                verify_queries(h, [r])
+
     def test_bad_cross(self):
         for count in ("26", "-1"):
             with self.assertRaises(RuntimeError):
