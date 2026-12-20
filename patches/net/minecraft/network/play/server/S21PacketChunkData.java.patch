@@ -9,27 +9,57 @@
  import java.util.concurrent.Semaphore;
  import java.util.zip.DataFormatException;
  import java.util.zip.Deflater;
-@@ -15,6 +17,8 @@
+@@ -15,6 +17,9 @@
  import net.minecraft.world.chunk.NibbleArray;
  import net.minecraft.world.chunk.storage.ExtendedBlockStorage;
  
 +import io.github.crucible.CrucibleModContainer;
++import io.github.crucible.nut.PacketCompression;
 +
  public class S21PacketChunkData extends Packet
  {
      private int field_149284_a;
-@@ -22,5 +26,5 @@
+@@ -22,5 +27,6 @@
      private int field_149283_c;
      private int field_149280_d;
 -    private byte[] field_149281_e;
 +    private volatile byte[] field_149281_e;
++    private PacketCompression.Ticket nutCompression;
      private byte[] field_149278_f;
      private boolean field_149279_g;
-@@ -45,13 +49,25 @@
+@@ -41,4 +47,11 @@
+         this.field_149283_c = extracted.field_150280_b;
+         this.field_149278_f = extracted.field_150282_a;
+         this.deflateGate = new Semaphore(1);
++        prepareNutCompression();
+     }
++
++    private void prepareNutCompression()
++    {
++        if (PacketCompression.SINGLES)
++            nutCompression = PacketCompression.offerSingle(field_149278_f);
++    }
+@@ -45,13 +58,41 @@
  
      private void deflate()
      {
 -        Deflater deflater = new Deflater(-1);
++        // All writers, including the ChunkAPI mixin, keep the same gate.
++        // No waiting for a worker. Changed or missing snapshots fall through.
++        if (nutCompression != null)
++        {
++            byte[] raw = field_149278_f;
++            byte[] result = nutCompression.take(raw, 4);
++            nutCompression = null;
++            if (result != null && raw == field_149278_f)
++            {
++                // Preserve both the encoded length and the original array shape.
++                byte[] padded = java.util.Arrays.copyOf(result, deflateBound(raw.length));
++                field_149285_h = result.length;
++                field_149281_e = padded; // volatile publication last
++                return;
++            }
++        }
 +        Deflater deflater = new Deflater(4); // Spigot -1 -> 4
          try
          {
@@ -53,7 +83,7 @@
              this.field_149281_e = deflated;
          }
          finally
-@@ -65,6 +81,15 @@
+@@ -65,6 +106,15 @@
          return 196864;
      }
  
@@ -69,7 +99,7 @@
      public void readPacketData(PacketBuffer p_148837_1_) throws IOException
      {
          this.field_149284_a = p_148837_1_.readInt();
-@@ -121,11 +146,17 @@
+@@ -121,11 +171,17 @@
          if (this.field_149281_e == null)
          {
              deflateGate.acquireUninterruptibly();
@@ -90,7 +120,7 @@
          }
          p_148840_1_.writeInt(this.field_149284_a);
          p_148840_1_.writeInt(this.field_149282_b);
-@@ -154,6 +185,21 @@
+@@ -154,6 +210,21 @@
  
      public static S21PacketChunkData.Extracted func_149269_a(Chunk p_149269_0_, boolean p_149269_1_, int p_149269_2_)
      {
@@ -112,7 +142,7 @@
          int j = 0;
          ExtendedBlockStorage[] aextendedblockstorage = p_149269_0_.getBlockStorageArray();
          int k = 0;
-@@ -198,8 +244,10 @@
+@@ -198,8 +269,10 @@
              if (aextendedblockstorage[l] != null && (!p_149269_1_ || !aextendedblockstorage[l].isEmpty()) && (p_149269_2_ & 1 << l) != 0)
              {
                  nibblearray = aextendedblockstorage[l].getMetadataArray();
@@ -125,7 +155,7 @@
              }
          }
  
-@@ -208,8 +256,10 @@
+@@ -208,8 +281,10 @@
              if (aextendedblockstorage[l] != null && (!p_149269_1_ || !aextendedblockstorage[l].isEmpty()) && (p_149269_2_ & 1 << l) != 0)
              {
                  nibblearray = aextendedblockstorage[l].getBlocklightArray();
@@ -138,7 +168,7 @@
              }
          }
  
-@@ -220,8 +270,10 @@
+@@ -220,8 +295,10 @@
                  if (aextendedblockstorage[l] != null && (!p_149269_1_ || !aextendedblockstorage[l].isEmpty()) && (p_149269_2_ & 1 << l) != 0)
                  {
                      nibblearray = aextendedblockstorage[l].getSkylightArray();
@@ -151,7 +181,7 @@
                  }
              }
          }
-@@ -233,8 +285,10 @@
+@@ -233,8 +310,10 @@
                  if (aextendedblockstorage[l] != null && (!p_149269_1_ || !aextendedblockstorage[l].isEmpty()) && aextendedblockstorage[l].getBlockMSBArray() != null && (p_149269_2_ & 1 << l) != 0)
                  {
                      nibblearray = aextendedblockstorage[l].getBlockMSBArray();
@@ -164,7 +194,7 @@
                  }
              }
          }
-@@ -251,6 +305,194 @@
+@@ -251,6 +330,194 @@
          return extracted;
      }
  
@@ -359,7 +389,7 @@
      public void processPacket(INetHandler p_148833_1_)
      {
          this.processPacket((INetHandlerPlayClient)p_148833_1_);
-@@ -286,6 +528,14 @@
+@@ -286,6 +553,14 @@
          return this.field_149279_g;
      }
  

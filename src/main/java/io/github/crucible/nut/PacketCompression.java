@@ -12,7 +12,7 @@ import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.zip.Deflater;
 
 /**
- * Optional speculative zlib for bulk chunk packets. Never give workers a
+ * Optional speculative zlib for bulk and single chunk packets. Never give workers a
  * packet, chunk, channel, config or mod-owned array. There is no worker wait
  * in the send path. Early writes use the original compressor immediately.
  */
@@ -24,8 +24,13 @@ public final class PacketCompression {
     private static final AtomicLong busy = new AtomicLong(), early = new AtomicLong();
     private static final AtomicLong changed = new AtomicLong(), errors = new AtomicLong();
     private static final AtomicLong skipped = new AtomicLong();
+    private static final boolean BUFFERS = ENABLED && Boolean.getBoolean("nut.packetBuffers");
+    private static final AtomicLong bufferReuse = new AtomicLong(), codecReuse = new AtomicLong();
     private static final Admission admission = ENABLED && Boolean.parseBoolean(
             System.getProperty("nut.packetBackoff", "true")) ? new Admission() : null;
+    public static final boolean SINGLES = ENABLED && Boolean.getBoolean("nut.packetSingles");
+    // Early single writes must not suppress the bulk packet trial, or vice versa.
+    private static final Admission singleAdmission = SINGLES && admission != null ? new Admission() : null;
     private static volatile boolean stopped;
 
     /**
@@ -53,6 +58,50 @@ public final class PacketCompression {
 
     private PacketCompression() {}
 
+    /** Nothing here is shared with a sender. A ticket only publishes an exact copy. */
+    private static final class Worker extends Thread {
+        private Deflater codec;
+        private int currentLevel;
+        private byte[] temp;
+
+        Worker(Runnable task, String name) {
+            super(task, name);
+        }
+
+        Deflater codec(int level) {
+            if (codec == null || currentLevel != level) {
+                release();
+                codec = new Deflater(level);
+                currentLevel = level;
+            } else {
+                codecReuse.incrementAndGet();
+            }
+            return codec;
+        }
+
+        byte[] buffer(int bound) {
+            if (temp == null || temp.length < bound) temp = new byte[bound];
+            else bufferReuse.incrementAndGet();
+            return temp;
+        }
+
+        void release() {
+            if (codec == null) return;
+            Deflater old = codec;
+            codec = null;
+            old.end();
+        }
+
+        @Override public void run() {
+            try {
+                super.run();
+            } finally {
+                temp = null;
+                release();
+            }
+        }
+    }
+
     private static final class Pool {
         // Bound in-progress input copies and published, unclaimed results
         // separately. An unsent packet retains only a ticket, never its job.
@@ -65,7 +114,8 @@ public final class PacketCompression {
         private static ThreadPoolExecutor create() {
             ThreadPoolExecutor pool = new ThreadPoolExecutor(WORKERS, WORKERS, 30, TimeUnit.SECONDS,
                     new ArrayBlockingQueue<Runnable>(LIMIT), task -> {
-                        Thread thread = new Thread(task, "Nut-Packet-" + ids.incrementAndGet());
+                        String name = "Nut-Packet-" + ids.incrementAndGet();
+                        Thread thread = BUFFERS ? new Worker(task, name) : new Thread(task, name);
                         thread.setDaemon(true);
                         thread.setPriority(Thread.NORM_PRIORITY - 1);
                         return thread;
@@ -79,7 +129,9 @@ public final class PacketCompression {
     public static final class Ticket {
         private final AtomicInteger slot = new AtomicInteger(-1);
 
-        private Ticket() {}
+        private final Admission feedback;
+
+        private Ticket(Admission feedback) { this.feedback = feedback; }
 
         public byte[] take(byte[] current, int level) {
             int index = slot.getAndSet(-2);
@@ -91,21 +143,29 @@ public final class PacketCompression {
                         changed.incrementAndGet();
                         return null;
                     }
-                    if (admission != null) admission.ready();
+                    if (feedback != null) feedback.ready();
                     hits.incrementAndGet();
                     return job.output;
                 }
             }
-            if (index == -1 && admission != null) admission.early();
+            if (index == -1 && feedback != null) feedback.early();
             early.incrementAndGet();
             return null;
         }
     }
 
+    public static Ticket offerSingle(byte[] bytes) {
+        return SINGLES && bytes != null ? offer(bytes, 4, singleAdmission) : null;
+    }
+
     public static Ticket offer(byte[] bytes, int level) {
+        return offer(bytes, level, admission);
+    }
+
+    private static Ticket offer(byte[] bytes, int level, Admission feedback) {
         if (!ENABLED || stopped || bytes.length < MIN || bytes.length > MAX || level < -1 || level > 9)
             return null;
-        if (admission != null && !admission.offer()) {
+        if (feedback != null && !feedback.offer()) {
             skipped.incrementAndGet();
             return null;
         }
@@ -115,7 +175,7 @@ public final class PacketCompression {
         }
         boolean accepted = false;
         try {
-            Job job = new Job(bytes.clone(), level);
+            Job job = new Job(bytes.clone(), level, feedback);
             Pool.executor.execute(job);
             accepted = true;
             submitted.incrementAndGet();
@@ -129,34 +189,39 @@ public final class PacketCompression {
     }
 
     private static final class Job implements Runnable {
-        final Ticket ticket = new Ticket();
+        final Ticket ticket;
         final byte[] input;
         final int level;
         byte[] output;
 
-        Job(byte[] input, int level) {
+        Job(byte[] input, int level, Admission feedback) {
+            this.ticket = new Ticket(feedback);
             this.input = input;
             this.level = level;
         }
 
         public void run() {
+            Worker worker = BUFFERS && Thread.currentThread() instanceof Worker ? (Worker) Thread.currentThread() : null;
             try {
                 if (stopped || ticket.slot.get() != -1) return;
-                Deflater deflater = new Deflater(level);
+                Deflater deflater = worker == null ? new Deflater(level) : worker.codec(level);
                 try {
                     deflater.setInput(input);
                     deflater.finish();
                     int n = input.length;
-                    byte[] temp = new byte[n + (n >> 12) + (n >> 14) + (n >> 25) + 13];
-                    int length = deflater.deflate(temp);
+                    int bound = n + (n >> 12) + (n >> 14) + (n >> 25) + 13;
+                    byte[] temp = worker == null ? new byte[bound] : worker.buffer(bound);
+                    int length = deflater.deflate(temp, 0, bound);
                     if (!deflater.finished() || deflater.getBytesRead() != n) {
+                        if (worker != null) worker.release();
                         errors.incrementAndGet();
                         return;
                     }
                     if (stopped || ticket.slot.get() != -1) return;
                     output = Arrays.copyOf(temp, length);
                 } finally {
-                    deflater.end();
+                    if (worker == null) deflater.end();
+                    else if (worker.codec != null) deflater.reset();
                 }
                 // Overwriting an unclaimed slot only invalidates that ticket.
                 // The exact ticket identity prevents ABA after index wrap.
@@ -165,6 +230,7 @@ public final class PacketCompression {
                 if (stopped || !ticket.slot.compareAndSet(-1, index))
                     Pool.results.compareAndSet(index, this, null);
             } catch (RuntimeException failure) {
+                if (worker != null) worker.release();
                 errors.incrementAndGet();
             } finally {
                 Pool.credits.release();
@@ -175,7 +241,8 @@ public final class PacketCompression {
     public static String stats() {
         return "packetWorkers=" + (ENABLED ? WORKERS : 0) + " packetSubmitted=" + submitted.get()
                 + " packetHits=" + hits.get() + " packetBusy=" + busy.get() + " packetEarly=" + early.get()
-                + " packetChanged=" + changed.get() + " packetErrors=" + errors.get() + " packetSkipped=" + skipped.get();
+                + " packetChanged=" + changed.get() + " packetErrors=" + errors.get() + " packetSkipped=" + skipped.get()
+                + " packetBufferReuse=" + bufferReuse.get() + " packetCodecReuse=" + codecReuse.get();
     }
 
     public static void close() {

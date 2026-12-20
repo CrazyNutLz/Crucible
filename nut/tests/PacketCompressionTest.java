@@ -107,6 +107,28 @@ public final class PacketCompressionTest {
         idle();
     }
 
+    private static void isolatedBuffers() throws Exception {
+        byte[][] input = new byte[16][];
+        byte[][] published = new byte[input.length][];
+        Random random = new Random(710);
+        for (int i = 0; i < input.length; i++) {
+            // Alternating compressible and incompressible data of different sizes.
+            byte[] data = input[i] = new byte[i % 3 == 0 ? 196864 : 65536 + i];
+            if (i % 2 == 0) random.nextBytes(data);
+            int level = i / 8 + 1;
+            PacketCompression.Ticket ticket = PacketCompression.offer(data, level);
+            require(ticket != null);
+            idle();
+            published[i] = ticket.take(data, level);
+        }
+        // Keep the original result arrays alive across worker reuse and level changes.
+        for (int i = 0; i < published.length; ++i) verify(input[i], i / 8 + 1, published[i]);
+        String stats = PacketCompression.stats();
+        boolean expected = Boolean.getBoolean("nut.packetBuffers");
+        require(stats.contains("packetBufferReuse=0 ") != expected);
+        require(stats.endsWith("packetCodecReuse=0") != expected);
+    }
+
     private static void backoff() {
         PacketCompression.Admission admission = new PacketCompression.Admission();
         for (int i = 0; i < 8; i++) {
@@ -128,7 +150,19 @@ public final class PacketCompressionTest {
             require(PacketCompression.offer(new byte[n], 4) == null);
         byte[] data = new byte[65536];
         for (int level : new int[]{-2, 10}) require(PacketCompression.offer(data, level) == null);
+        require(PacketCompression.offerSingle(null) == null);
+        require(PacketCompression.offerSingle(new byte[65535]) == null);
+        require(PacketCompression.offerSingle(new byte[1048577]) == null);
+        require(PacketCompression.SINGLES == (PacketCompression.ENABLED && Boolean.getBoolean("nut.packetSingles")));
+        if (PacketCompression.SINGLES) {
+            PacketCompression.Ticket ticket = PacketCompression.offerSingle(data);
+            idle();
+            verify(data, 4, ticket.take(data, 4));
+        } else {
+            require(PacketCompression.offerSingle(data) == null);
+        }
         if (PacketCompression.ENABLED) {
+            isolatedBuffers();
             sizes();
             contention();
             require(PacketCompression.stats().contains("packetChanged=4 packetErrors=0"));
@@ -140,7 +174,7 @@ public final class PacketCompressionTest {
             require(PacketCompression.offer(data, 4) == null);
         }
         PacketCompression.close();
-        require(PacketCompression.offer(data, 4) == null);
+        require(PacketCompression.offer(data, 4) == null && PacketCompression.offerSingle(data) == null);
         System.out.println("PASS: packet equality, mutation, eviction, contention, shutdown " + PacketCompression.stats());
     }
 }

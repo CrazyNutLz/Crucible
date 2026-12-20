@@ -6,13 +6,14 @@ import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.zip.Deflater;
 import java.util.zip.Inflater;
 import org.bukkit.Bukkit;
 import org.bukkit.Chunk;
 import org.bukkit.World;
 import org.bukkit.plugin.java.JavaPlugin;
 
-/** Encode two genuine GTNH bulk packets in memory. Never open a socket or send to a player. */
+/** Encode genuine GTNH chunk packets in memory. Never open a socket or send to a player. */
 final class PacketProbe implements Runnable {
     private static Class<?> type(String name) throws Exception {
         return Class.forName(name, true, Bukkit.getServer().getClass().getClassLoader());
@@ -64,7 +65,8 @@ final class PacketProbe implements Runnable {
     private byte[] write(Object value) throws Exception {
         Object b = unpooled.getMethod("buffer").invoke(null);
         try {
-            encode.invoke(value, buffer.getConstructor(byteBuf).newInstance(b));
+            Method writer = packet.isInstance(value) ? encode : value.getClass().getMethod("func_148840_b", buffer);
+            writer.invoke(value, buffer.getConstructor(byteBuf).newInstance(b));
             byte[] result = new byte[(Integer) byteBuf.getMethod("readableBytes").invoke(b)];
             byteBuf.getMethod("readBytes", byte[].class).invoke(b, (Object) result);
             return result;
@@ -112,6 +114,86 @@ final class PacketProbe implements Runnable {
         return length;
     }
 
+    private final class Singles implements Runnable {
+        private final Class<?> single = type("net.minecraft.network.play.server.S21PacketChunkData");
+        private final Object normal, edited;
+        private final byte[] raw, changedRaw;
+        private final int mask;
+
+        private Field member(String name) throws Exception {
+            Field f = single.getDeclaredField(name);
+            f.setAccessible(true);
+            return f;
+        }
+
+        Singles() throws Exception {
+            World world = Bukkit.getWorld("PERSONAL_DIM_1100");
+            check(world != null && world.isChunkLoaded(0, 0), "need a loaded industrial chunk");
+            Chunk bukkit = world.getChunkAt(0, 0);
+            Object chunk = bukkit.getClass().getMethod("getHandle").invoke(bukkit);
+            Class<?> type = type("net.minecraft.world.chunk.Chunk");
+            normal = single.getConstructor(type, boolean.class, int.class).newInstance(chunk, true, 65535);
+            edited = single.getConstructor(type, boolean.class, int.class).newInstance(chunk, true, 65535);
+            mask = member("field_149283_c").getInt(normal) & 65535;
+            Field input = member("field_149278_f");
+            raw = ((byte[]) input.get(normal)).clone();
+            check(mask != 0 && raw.length >= 65536 && raw.length <= 1048576, "single capture bytes " + raw.length);
+            changedRaw = ((byte[]) input.get(edited)).clone();
+            check(Arrays.equals(raw, changedRaw), "different single captures before edit");
+            changedRaw[changedRaw.length / 2] ^= 11;
+            input.set(edited, changedRaw.clone());
+        }
+
+        private int verify(Object pkt, byte[] snapshot) throws Exception {
+            byte[] frame = write(pkt);
+            check(Arrays.equals(frame, write(pkt)), "different single frame on second send");
+            ByteBuffer data = ByteBuffer.wrap(frame);
+            check(data.getInt() == 0 && data.getInt() == 0 && data.get() == 1
+                    && (data.getShort() & 65535) == mask && data.getInt() == snapshot.length,
+                    "invalid ChunkAPI single header");
+            int length = data.getInt();
+            check(length > 0 && length == data.remaining(), "invalid single length");
+            byte[] packed = new byte[length];
+            data.get(packed);
+            int n = snapshot.length;
+            byte[] exact = new byte[n + (n >> 12) + (n >> 14) + (n >> 25) + 13];
+            Deflater serial = new Deflater(4);
+            try {
+                serial.setInput(snapshot);
+                serial.finish();
+                check(serial.deflate(exact) == length && serial.finished()
+                        && Arrays.equals(packed, Arrays.copyOf(exact, length))
+                        && Arrays.equals(exact, (byte[]) member("field_149281_e").get(pkt)),
+                        "single packet differs from level 4");
+            } finally {
+                serial.end();
+            }
+            Inflater client = new Inflater();
+            try {
+                client.setInput(packed);
+                byte[] unpacked = new byte[n + 1];
+                check(client.inflate(unpacked) == n && client.finished() && client.getRemaining() == 0
+                        && Arrays.equals(snapshot, Arrays.copyOf(unpacked, n)), "broken single zlib stream");
+            } finally {
+                client.end();
+            }
+            return length;
+        }
+
+        @Override public void run() {
+            try {
+                check(Bukkit.isPrimaryThread(), "async single packet verification");
+                int first = verify(normal, raw), second = verify(edited, changedRaw);
+                Object stats = type("io.github.crucible.nut.PacketCompression").getMethod("stats").invoke(null);
+                plugin.getLogger().info("NutProbe single mask=" + mask + " bytes=" + raw.length
+                        + " original=" + first + " edited=" + second + " " + stats);
+            } catch (Throwable t) {
+                plugin.getLogger().severe("NutProbe FAILED single packet " + t);
+                t.printStackTrace();
+            }
+        }
+    }
+
     @Override public void run() {
         try {
             check(Bukkit.isPrimaryThread(), "async packet verification");
@@ -119,6 +201,8 @@ final class PacketProbe implements Runnable {
             Object stats = type("io.github.crucible.nut.PacketCompression").getMethod("stats").invoke(null);
             plugin.getLogger().info("NutProbe packet chunks=" + chunks.size() + " bytes=" + input.length
                     + " original=" + first + " edited=" + second + " " + stats);
+            if (Boolean.getBoolean("nut.lab.singleProbe"))
+                Bukkit.getScheduler().runTaskLater(plugin, new Singles(), 10L);
         } catch (Throwable t) {
             plugin.getLogger().severe("NutProbe FAILED bulk packet " + t);
             t.printStackTrace();

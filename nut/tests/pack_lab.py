@@ -402,6 +402,12 @@ def launch(folder, args):
         flags.append("-Dnut.lab.buildIndustry=" + str(args.build_industry).lower())
     if args.packet_workers is not None:
         flags.extend(["-Dnut.lab.packetProbe=true", "-Dnut.packetWorkers=" + str(args.packet_workers)])
+        if args.packet_singles or args.packet_single_probe:
+            flags.append("-Dnut.lab.singleProbe=true")
+        if args.packet_singles:
+            flags.append("-Dnut.packetSingles=true")
+        if args.packet_buffers:
+            flags.append("-Dnut.packetBuffers=true")
     if args.listener_stride:
         flags.append("-Dnut.listenerStride=" + str(args.listener_stride))
     if args.profile_parallel:
@@ -609,6 +615,15 @@ def launch(folder, args):
         for key in ("packetHits", "packetChanged"):
             require(int(packet[key]) == int(bool(args.packet_workers)), (key, packet))
         print("verified in-memory ChunkAPI bulk packet", packet)
+        if args.packet_single_probe or args.packet_singles:
+            single, = [dict(re.findall(r"(\w+)=(\d+)", line)) for line in result.splitlines()
+                       if "NutProbe single mask=" in line]
+            require(int(single["packetWorkers"]) == args.packet_workers and single["packetErrors"] == "0"
+                    and 0 < int(single["mask"]) <= 65535 and 65536 <= int(single["bytes"]) <= 1048576
+                    and int(single["original"]) > 0 and int(single["edited"]) > 0, single)
+            for key in ("packetHits", "packetChanged"):
+                require(int(single[key]) == int(packet[key]) + int(args.packet_singles), (key, single))
+            print("verified in-memory ChunkAPI single packet", single)
     if args.profile_stride:
         report_profile.verify(result, args.period, args.profile_stride, args.dimensions, args.machines, args.rounds,
                               args.profile_phases, args.profile_tile_checks, args.profile_queries)
@@ -989,6 +1004,9 @@ if __name__ == "__main__":
     parser.add_argument("--ae-items", type=int, default=16384, help="first network's stone count, subsequent grids decrease by one")
     parser.add_argument("--seed-ae", action="store_true", help="add new ME grids to a stopped fixture without them")
     parser.add_argument("--industrial-lines", type=int, default=0, help="real steam, cable, hopper and blast lines per world")
+    parser.add_argument("--packet-single-probe", action="store_true", help="also check a real S21 on an industrial chunk")
+    parser.add_argument("--packet-singles", action="store_true", help="enable S21 worker snapshots and the S21 check")
+    parser.add_argument("--packet-buffers", action="store_true", help="reuse worker-local packet deflaters and buffers")
     parser.add_argument("--packet-workers", type=int, choices=(0, 1, 2), help="in-memory GTNH bulk packet test")
     parser.add_argument("--listener-stride", type=int, default=0, help="sample admitted FML world tick handlers")
     parser.add_argument("--profile-parallel", action="store_true", help="replay time costs with per-tick barriers")
@@ -1044,6 +1062,11 @@ if __name__ == "__main__":
             "deadline pacing needs both an active scheduler and an unload budget")
     require(not args.listener_stride or (args.profile_phases and 1 <= args.listener_stride <= 65536
             and not (args.listener_stride & (args.listener_stride - 1))), "invalid listener sampling")
+    require(not (args.packet_buffers or args.packet_singles) or args.packet_workers,
+            "packet buffer reuse and single snapshots need at least one packet worker")
+    require(not (args.packet_single_probe or args.packet_singles)
+            or args.packet_workers is not None and args.industrial_lines and args.base and args.period >= 100,
+            "S21 probe needs packet workers (0 for reference), an industrial base and at least 100 ticks")
     require(not args.profile_parallel or args.profile_phases, "scheduling replay needs per-phase costs")
     require(not args.profile_phases or args.profile_stride, "phase reporting needs an active profiler")
     require(not args.profile_server_events or args.profile_phases, "server events require phase timing")

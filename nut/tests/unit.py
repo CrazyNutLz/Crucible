@@ -52,6 +52,9 @@ with tempfile.TemporaryDirectory() as temp:
     run_test("io.github.crucible.nut.CompressionActivityTest")
     for workers in (0, 1, 2, 3):
         run_test("io.github.crucible.nut.PacketCompressionTest", flags=["-Dnut.packetWorkers=" + str(workers)])
+    for workers in (0, 1, 2):
+        run_test("io.github.crucible.nut.PacketCompressionTest",
+                 flags=["-Dnut.packetWorkers=" + str(workers), "-Dnut.packetSingles=true", "-Dnut.packetBuffers=true"])
     run_test("EmptyWorldUnloadsTest")
     run_test("ChunkMapTest", flags=["-Dnut.sparseChunks=false"])
     run_test("ChunkMapTest", *(["bench"] if len(sys.argv) > 3 else []))
@@ -88,6 +91,10 @@ with tempfile.TemporaryDirectory() as temp:
                  flags=["-Dnut.profileTicks=100", "-Dnut.profilePhases=true", "-Dnut.listenerStride=" + str(stride)])
     for workers in (0, 2):
         run_test("io.github.crucible.nut.BulkPacketTest", flags=["-Dnut.packetWorkers=" + str(workers)], classpath=dev_cp)
+    for workers, buffers in ((1, "false"), (2, "true")):
+        run_test("io.github.crucible.nut.BulkPacketTest", classpath=dev_cp,
+                 flags=["-Dnut.packetWorkers=" + str(workers), "-Dnut.packetSingles=true",
+                        "-Dnut.packetBuffers=" + buffers])
     run_test("ChunkRangeTest", *(["bench"] if len(sys.argv) > 3 else []), classpath=dev_cp)
     run_test("ChunkRangeTest", flags=["-Dnut.compactChunkIndex=true"], classpath=dev_cp)
     region_cp = dev_cp + os.pathsep + str(next(libs.rglob("jopt-simple-4.5.jar")))

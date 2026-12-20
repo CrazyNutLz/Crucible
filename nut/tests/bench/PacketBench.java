@@ -3,6 +3,7 @@ package io.github.crucible.nut;
 import java.lang.management.ManagementFactory;
 import java.util.Arrays;
 import java.util.Locale;
+import java.lang.management.ThreadInfo;
 import java.util.Random;
 import java.util.zip.Deflater;
 
@@ -44,6 +45,27 @@ public final class PacketBench {
         return hits;
     }
 
+    private static long[] workers(com.sun.management.ThreadMXBean memory) {
+        long[] ids = memory.getAllThreadIds();
+        ThreadInfo[] info = memory.getThreadInfo(ids);
+        int n = 0;
+        for (int i = 0; i < ids.length; ++i) {
+            if (info[i] != null && info[i].getThreadName().startsWith("Nut-Packet-")) ids[n++] = ids[i];
+        }
+        if (n != Integer.getInteger("nut.packetWorkers", 0)) throw new AssertionError("workers not warmed up");
+        return Arrays.copyOf(ids, n);
+    }
+
+    private static long allocated(com.sun.management.ThreadMXBean memory, long[] ids) {
+        long total = 0;
+        for (long id : ids) {
+            long bytes = memory.getThreadAllocatedBytes(id);
+            if (bytes < 0) throw new AssertionError("worker allocation unavailable");
+            total += bytes;
+        }
+        return total;
+    }
+
     public static void main(String[] args) {
         if (!PacketCompression.ENABLED) throw new IllegalStateException("enable packet workers");
         Random r = new Random(710);
@@ -62,9 +84,13 @@ public final class PacketBench {
             long[][] times = new long[4][7], alloc = new long[4][7], hits = new long[4][7];
             com.sun.management.ThreadMXBean memory = (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();
             long tid = Thread.currentThread().getId();
+            long[][] workerAlloc = new long[4][7];
+            long[] readers = null;
             for (int pass = -3; pass < 7; pass++) {
+                if (pass == 0) readers = workers(memory);
                 for (int i = 0; i < modes.length; i++) {
                     int m = (pass + i) & 3;
+                    long baseline = pass >= 0 ? allocated(memory, readers) : 0;
                     long before = memory.getThreadAllocatedBytes(tid);
                     long start = System.nanoTime();
                     int ready = run(codec, modes[m]);
@@ -79,14 +105,16 @@ public final class PacketBench {
                         if (System.nanoTime() - deadline >= 0) throw new AssertionError("pending workers");
                         Thread.yield();
                     }
+                    if (pass >= 0) workerAlloc[m][pass] = allocated(memory, readers) - baseline;
                 }
             }
             for (int m = 0; m < modes.length; m++) {
                 Arrays.sort(times[m]);
                 Arrays.sort(alloc[m]);
                 Arrays.sort(hits[m]);
-                System.out.printf(Locale.ROOT, "width=%d packets=%d elapsedMs=%.3f producerMiB=%.2f ready=%d bytes=%d%n",
-                        modes[m], COUNT, times[m][3] / 1e6, alloc[m][3] / 1048576.0, hits[m][3], sink);
+                Arrays.sort(workerAlloc[m]);
+                System.out.printf(Locale.ROOT, "width=%d packets=%d elapsedMs=%.3f producerMiB=%.2f workerMiB=%.2f ready=%d bytes=%d%n",
+                        modes[m], COUNT, times[m][3] / 1e6, alloc[m][3] / 1048576.0, workerAlloc[m][3] / 1048576.0, hits[m][3], sink);
             }
             System.out.println(PacketCompression.stats());
         } finally {
