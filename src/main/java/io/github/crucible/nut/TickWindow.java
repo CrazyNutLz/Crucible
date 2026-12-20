@@ -8,6 +8,7 @@ import org.apache.logging.log4j.LogManager;
 public final class TickWindow {
     private final long[] ordinary;
     private final TickSeries series;
+    private final TickPacing pacing;
     private int count;
     private int saves;
     private long total, ordinaryTotal, saveTotal, peak;
@@ -20,6 +21,7 @@ public final class TickWindow {
     private TickWindow(int ticks) {
         ordinary = new long[ticks];
         series = Boolean.getBoolean("nut.lab.tickSeries") ? new TickSeries(ticks) : null;
+        pacing = series != null && Boolean.getBoolean("nut.lab.tickPacing") ? new TickPacing(ticks) : null;
     }
 
     public void record(long start, boolean autosave) {
@@ -27,6 +29,7 @@ public final class TickWindow {
         long elapsed = end - start;
         if (TickProfile.PEAKS) TickProfile.ACTIVE.timedTick(end, elapsed, autosave);
         if (series != null) series.add(elapsed, autosave);
+        if (pacing != null) pacing.add(start);
         total += elapsed;
         peak = Math.max(elapsed, peak);
         if (autosave) {
@@ -38,6 +41,7 @@ public final class TickWindow {
         }
         TickTrial.record(elapsed, autosave, count + saves == ordinary.length);
         if (count + saves < ordinary.length) return;
+        if (pacing != null) pacing.drain(end, LogManager.getLogger("NutPacing")::info);
         Arrays.sort(ordinary, 0, count);
         LogManager.getLogger("NutTick").info(String.format(Locale.ROOT,
                 "[NutTick] ticks=%d meanMs=%.4f peakMs=%.4f ordinary=%d ordinaryMs=%.4f "

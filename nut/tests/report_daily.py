@@ -53,6 +53,25 @@ def collect(folder, skip, until=None):
             "exclude detailed diagnostic runs")
     shape = tuple((int(t["ticks"]), int(t["ordinary"]), int(s["worlds"])) for _, t, s in records)
     spans, sample = daily(interval(records, skip, until))
+    if "-Dnut.lab.tickSeries=true" in key[2]:
+        import report_series
+        series = report_series.read(folder)
+        groups = report_series.partition(series, skip, until)
+        n, mean, mid, upper, tail, extreme, peak, over = report_series.summary(groups["ordinary"])
+        require(n == spans[1] and over == sample["over50"] and abs(peak - sample["worstNormalMs"]) < .000051
+                and abs(mean - sample["ordinaryMs"]) < .000051, "ordered samples disagree with window totals")
+        sample.update(pooledP50=mid, pooledP95=upper, pooledP99=tail, pooledP999=extreme,
+                      otherOrdinaryMs=report_series.summary(groups["other_ordinary"])[1])
+        if groups["after_save"]:
+            sample["firstAfterSaveMs"] = report_series.summary(groups["after_save"])[1]
+        if "-Dnut.lab.tickPacing=true" in key[2]:
+            import report_pacing
+            text = (folder / "console.txt").read_text("utf8", errors="replace")
+            timing = report_pacing.verify(text, series)
+            gaps = report_pacing.groups(timing, report_pacing.span(timing, skip, until))["all"]
+            summary = report_series.summary(gaps)
+            sample.update(startRate=1e3 / summary[1], gapP99Ms=summary[4], worstGapMs=summary[6],
+                          gapsOver100=sum(g > 100_000_000 for g in gaps))
     probe = probe_entries(folder / "plugins/InventoryProbe.jar")
     sample["firstSaveMs"] = float(records[0][1]["saveTickMs"])
     for name in ("mainMiB", "fileMiB", "gcCount", "gcMs", "drainMs"):
@@ -72,6 +91,8 @@ def compare(left, right, skip, until=None):
     print("Pairs", len(left), "windows", skip + 1, "through", until or len(key[1]), "ticks per measured process", key[2][0],
           "ordinary", key[2][1])
     print("Per-run ordinary and inclusive means are tick weighted. window_ rows are medians of window results.")
+    if "pooledP99" in groups[0][0][2]:
+        print("Pooled percentiles use all selected ordinary ticks in each run, including firstAfterSave.")
     print("Allocation, GC, firstSave and drain cover the full run. Worst times use maxima. Others use run medians.")
     for name in groups[0][0][2]:
         raw = [[entry[2][name] for entry in group] for group in groups]

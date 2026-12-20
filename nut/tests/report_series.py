@@ -11,7 +11,7 @@ import zlib
 from report_cadence import check, windows
 
 
-ROW = re.compile(r"\[NutSeries\] window=(\d+) offset=(\d+) crc32=(\d+) ns=([A-Za-z0-9+/=]+)")
+FIELDS = r" window=(\d+) offset=(\d+) crc32=(\d+) ns=([A-Za-z0-9+/=]+)"
 
 
 def quantile(ordered, permille):
@@ -35,16 +35,16 @@ def validate_tick(raw, row):
     return ns[:-1] + (save,)
 
 
-def verify(text, period, rounds):
+def frames(text, period, rounds, name):
     check(100 <= period <= 12000 and rounds > 0, "invalid dimensions")
     text = text.split("CONSOLE: Forcing save")[0]
-    rows, detail = windows(text)
-    check(detail and len(rows) == rounds, "incomplete checkpoint sequence")
+    label = "[" + name + "]"
+    pattern = re.compile(re.escape(label) + FIELDS)
     series, buf, digest = [], bytearray(), None
     for line in text.splitlines():
-        if "[NutSeries]" not in line:
+        if label not in line:
             continue
-        m = ROW.fullmatch(line[line.rindex("[NutSeries]"):].rstrip())
+        m = pattern.fullmatch(line[line.rindex(label):].rstrip())
         check(m is not None, "malformed tick series")
         window, offset, crc = map(int, m.groups()[:3])
         check(window == len(series) + 1 <= rounds and offset * 8 == len(buf), "out of order series")
@@ -55,11 +55,18 @@ def verify(text, period, rounds):
         buf.extend(data)
         if len(buf) == 8 * period:
             check(zlib.crc32(buf) == digest, "bad series checksum")
-            series.append(validate_tick(buf, rows[window - 1][1]))
+            series.append(bytes(buf))
             buf.clear()
             digest = None
     check(not buf and len(series) == rounds, "truncated tick series")
     return series
+
+
+def verify(text, period, rounds):
+    rows, detail = windows(text)
+    check(detail and len(rows) == rounds, "incomplete checkpoint sequence")
+    raw = frames(text, period, rounds, "NutSeries")
+    return [validate_tick(data, row[1]) for data, row in zip(raw, rows)]
 
 
 def check_trial(series, rows, seed):

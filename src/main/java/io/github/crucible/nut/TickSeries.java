@@ -25,6 +25,10 @@ final class TickSeries {
     }
 
     void drain(Consumer<String> logger) {
+        drain("NutSeries", logger);
+    }
+
+    void drain(String name, Consumer<String> logger) {
         if (values.hasRemaining()) throw new IllegalStateException("Partial tick series");
         ++window;
         CRC32 crc = new CRC32();
@@ -34,7 +38,7 @@ final class TickSeries {
             int index = values.position() / Long.BYTES;
             byte[] data = new byte[Math.min(CHUNK, values.remaining())];
             values.get(data);
-            logger.accept("[NutSeries] window=" + window + " offset=" + index + " crc32=" + crc.getValue()
+            logger.accept("[" + name + "] window=" + window + " offset=" + index + " crc32=" + crc.getValue()
                     + " ns=" + Base64.getEncoder().encodeToString(data));
         }
         values.clear();
