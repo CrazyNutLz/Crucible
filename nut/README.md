@@ -68,6 +68,12 @@ python -B nut/tests/report_hotspots.py $lab "$lab/ordinary.jfr" --skip 2 --metho
 - 使用 `python -B nut/tests/profile_view.py $labA $labB --name comparisons` 可在本地比较通过检查的诊断样本。需要显示合成坐标时另加 `--include-coordinates`。查看器只读取已停止的实验，校验每个核心的摘要和采样边界。名称不可与已有报告重复。查看器中受探针影响的耗时只能用于定位。
 - 用 `python -B nut/tests/compare_industry.py $labA $labB` 对照相同工业布局。按区块记录的时钟检查高炉和漏斗，ME 存储在同一自动保存检查点比较，并另外核验停服状态。
 
+### 单区块和批量区块包
+
+- 开发开关 `nut.packetWorkers=1` 或 `2` 为原 S26 批量包提供后台 zlib。默认 0。单区块 S21 需要额外启用 `nut.packetSingles=true`。两种负载共享有界容量，各有自己的退避。编码时不等待工作线程，按原级别核对输入并在需要时串行编码。
+- 仅在有压缩线程时，`nut.packetBuffers=true` 尝试复用线程内的临时输出数组和同一压缩级别的 Deflater。默认为关。数组不作为发布结果返回。工作线程闲置超时或关闭时释放。
+- 隔离服从具有足够非空区段的工业线取样，比较 `--packet-workers 0 --packet-single-probe` 和 `--packet-workers 1 --packet-singles --packet-buffers`。插件分别编码原始和刻意调整的第二份内存包，校验原包形状、重复编码、解压和回退。这个探针没有客户端连接，不测真实网络吞吐。
+
 ## 1.2 隔离开发
 
 `nut/core-1.2` 的试验功能都保留独立开关。批量保存逐世界核验 FML 数据，后台线程只处理已封存的字节。诊断工作线程只处理采样计数、类名与坐标。GT 机器、世界更新、事件、重载决策和文件提交均保留原执行者和顺序。坐标属于本机诊断信息，勿上传原始控制台输出和存档。
