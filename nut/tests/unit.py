@@ -32,6 +32,7 @@ with tempfile.TemporaryDirectory() as temp:
     run_test("HashedViewTest")
     for mode in ("false", "true"):
         run_test("nut.tests.TileCursorTest", flags=["-Dnut.tileCursor=" + mode])
+        run_test("nut.tests.TileCursorTest", flags=["-Dnut.tileCursor=" + mode, "-Dnut.tileLookahead=true"])
     run_test("io.github.crucible.nut.SharedChecksumTest")
     run_test("io.github.crucible.nut.TickProfileTest")
     run_test("io.github.crucible.nut.TickWindowTest")

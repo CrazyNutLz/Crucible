@@ -20,7 +20,9 @@ public final class TickTrial {
         if (feature.isEmpty()) return null;
         int window = Integer.getInteger("nut.tickReport", 0);
         if (!("tileCursor".equals(feature) || "worldListeners".equals(feature) || "control".equals(feature)
+                || "tileLookahead".equals(feature)
                 || "chunkSlots".equals(feature) && Boolean.getBoolean("nut.compactChunkIndex"))
+                || "tileCursor".equals(feature) && Boolean.getBoolean("nut.tileLookahead")
                 || window < 100 || window > 12000 || Boolean.getBoolean("nut." + feature)) {
             throw new IllegalStateException("Select one supported lab trial and leave its fixed switch off");
         }

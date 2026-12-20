@@ -67,6 +67,11 @@ public final class TileCursorTest {
     private boolean mutate(TileEntity tile) {
         if (trace.size() > 2000) throw new AssertionError("loop did not terminate");
         trace.add(tile == null ? -1 : tile.id);
+        if (tile != null && tile.id < 0) {
+            if (tile.id == -31) loadedTileEntityList.set(2, new TileEntity(-34));
+            if (tile.id == -32) loadedTileEntityList.remove(2);
+            return false;
+        }
         if (tile == null || tile.id % 17 == 0) return true;
         switch (actions.nextInt(13)) {
             case 0: loadedTileEntityList.add(new TileEntity(++generated)); break;
@@ -109,8 +114,38 @@ public final class TileCursorTest {
         return trace;
     }
 
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    private static void replacedBeforeVisit(int action, boolean malformed) {
+        TileCursorTest sample = new TileCursorTest(4);
+        sample.tileTickPosition = 0;
+        List list = sample.loadedTileEntityList;
+        list.clear();
+        list.add(new TileEntity(-30));
+        list.add(new TileEntity(action));
+        list.add(malformed ? new Object() : new TileEntity(-33));
+        boolean failed = false;
+        try {
+            sample.actual();
+        } catch (ClassCastException ex) {
+            failed = true;
+        }
+        List<Integer> expected = new ArrayList<>();
+        Collections.addAll(expected, -30, action);
+        if (action == -31) expected.add(-34);
+        if (failed != (action == -35) || !expected.equals(sample.trace))
+            throw new AssertionError("speculative visit or stale type hint: " + sample.trace);
+    }
+
     public static void main(String[] args) {
-        boolean enabled = Boolean.getBoolean("nut.tileCursor");
+        boolean preview = Boolean.getBoolean("nut.tileLookahead");
+        boolean enabled = Boolean.getBoolean("nut.tileCursor") || preview;
+        if (TickLimiter.tileLookahead() != preview) throw new AssertionError("lookahead selection");
+        if (TickLimiter.peekTile(new ArrayList<>(), 0, 3) != null)
+            throw new AssertionError("disappearing position");
+        replacedBeforeVisit(-31, true);
+        replacedBeforeVisit(-31, false);
+        replacedBeforeVisit(-32, true);
+        replacedBeforeVisit(-35, true);
         TickLimiter limiter = new TickLimiter(1);
         TileCursorTest sample = new TileCursorTest(3);
         if (TickLimiter.simpleTileList(new ArrayList<>(), limiter) != enabled
@@ -127,6 +162,6 @@ public final class TileCursorTest {
                 if (!old.result().equals(current.result())) throw new AssertionError("seed " + i);
             }
         }
-        System.out.println("PASS: tile cursor " + enabled + " 10000 layouts x 4 rounds");
+        System.out.println("PASS: tile cursor " + Boolean.getBoolean("nut.tileCursor") + " lookahead " + preview + " 10000 layouts x 4 rounds");
     }
 }
