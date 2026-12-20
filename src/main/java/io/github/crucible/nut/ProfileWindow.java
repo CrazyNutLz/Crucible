@@ -10,6 +10,7 @@ final class ProfileWindow {
     private final int listenerStride;
     private final long[] tileChecks;
     final TileQueries queries;
+    final WorldLinks links;
     final ServerEvents server;
     final TickPeaks peaks;
     long listenerCalls, listenerSamples, listenerNanos;
@@ -38,6 +39,7 @@ final class ProfileWindow {
                 && cadence >= 100 && cadence <= 12000 && cadence == Integer.getInteger("nut.profileTicks", 0)
                 ? new TickPeaks() : null;
         queries = Boolean.getBoolean("nut.profileQueries") ? new TileQueries(machines) : null;
+        links = estimate && queries != null && Boolean.getBoolean("nut.profileLinks") ? new WorldLinks() : null;
         tileChecks = checks ? new long[TileChecks.SIZE] : null;
         this.listenerStride = listenerStride;
         listeners = listenerStride == 0 ? null : new Samples(1024);
@@ -131,6 +133,7 @@ final class ProfileWindow {
         }
         types.publish(tag, sink, limit, false, queries);
         locations.publish(tag, sink, limit, true, null);
+        if (links != null) links.publish(sink, number, worlds);
         if (server != null) server.publish(sink, number, limit);
         if (peaks != null) peaks.publish(sink, number, lastTick - tickCount);
         if (listeners != null) for (int i : listeners.top(limit)) {
@@ -146,6 +149,7 @@ final class ProfileWindow {
         totalWorldNs = totalTileNs = 0;
         if (tileChecks != null) Arrays.fill(tileChecks, 0L);
         if (queries != null) queries.clear();
+        if (links != null) links.clear();
         if (server != null) server.clear();
         if (peaks != null) peaks.clear();
         detailed = false;

@@ -40,6 +40,12 @@ with tempfile.TemporaryDirectory() as temp:
                  flags=["-Dnut.tickReport=" + str(period), "-Dnut.profileTicks=100", "-Dnut.profilePeaks=true",
                         "-Dnut.profilePhases=true", "-Dnut.profileServerEvents=true"])
     run_test("io.github.crucible.nut.TickTrialTest")
+    for links, parallel, queries in (("true", "true", "true"), ("false", "true", "true"),
+                                     ("true", "false", "true"), ("true", "true", "false")):
+        enabled = "false" not in (links, parallel, queries)
+        run_test("io.github.crucible.nut.WorldLinksTest", str(enabled).lower(),
+                 flags=["-Dnut.profileTicks=100", "-Dnut.profilePhases=true", "-Dnut.profileParallel=" + parallel,
+                        "-Dnut.profileQueries=" + queries, "-Dnut.profileLinks=" + links])
     run_test("io.github.crucible.nut.EnergyCellSaveTest")
     for mode in ("false", "true"):
         run_test("io.github.crucible.nut.TileQueriesTest", flags=["-Dnut.profileTicks=100",

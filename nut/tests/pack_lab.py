@@ -428,6 +428,8 @@ def launch(folder, args):
         flags.append("-Dnut.listenerStride=" + str(args.listener_stride))
     if args.profile_parallel:
         flags.append("-Dnut.profileParallel=true")
+    if args.profile_links:
+        flags.append("-Dnut.profileLinks=true")
     if args.profile_server_events:
         flags.append("-Dnut.profileServerEvents=true")
     if args.profile_peaks:
@@ -660,6 +662,14 @@ def launch(folder, args):
         if args.profile_parallel:
             replay = report_parallel.analyze(result, expected=args.rounds)
             print("verified scheduling replay", len(replay), "windows", sum(r["ticks"] for r in replay), "ticks")
+        if args.profile_links:
+            import report_links
+            groups = report_links.verify(result, args.rounds)
+            record["linkConsoleDigest"] = sha(output)
+            (folder / "writer-run.json").write_text(json.dumps(record, indent=2), encoding="utf8")
+            print("verified directional read windows", len(groups))
+        else:
+            require("[NutLink] window=" not in result, "unexpected link records")
     else:
         require("[NutProfile] window=" not in result, "profiler should be disabled")
     verify_end(folder, sample)
@@ -1031,6 +1041,7 @@ if __name__ == "__main__":
     parser.add_argument("--profile-parallel", action="store_true", help="replay time costs with per-tick barriers")
     parser.add_argument("--profile-peaks", action="store_true", help="keep four ordinary peaks and a save per window for local GC analysis")
     parser.add_argument("--profile-server-events", action="store_true", help="time server START/END and all outer ASM callbacks")
+    parser.add_argument("--profile-links", action="store_true", help="count direct inter-world calls for offline grouping")
     parser.add_argument("--profile-queries", action="store_true", help="count world reads and per-machine chunk lookups")
     parser.add_argument("--profile-tile-checks", action="store_true", help="count and sample tile eligibility tests")
     parser.add_argument("--profile-phases", action="store_true", help="time Forge, world, entities and tracker per dimension")
@@ -1087,6 +1098,8 @@ if __name__ == "__main__":
     require(not (args.packet_single_probe or args.packet_singles)
             or args.packet_workers is not None and args.industrial_lines and args.base and args.period >= 100,
             "S21 probe needs packet workers (0 for reference), an industrial base and at least 100 ticks")
+    require(not args.profile_links or args.profile_queries and args.profile_parallel,
+            "world links need query counts and scheduling replay")
     require(not args.profile_parallel or args.profile_phases, "scheduling replay needs per-phase costs")
     require(not args.profile_phases or args.profile_stride, "phase reporting needs an active profiler")
     require(not args.profile_server_events or args.profile_phases, "server events require phase timing")

@@ -41,6 +41,15 @@ python -B nut/tests/report_hotspots.py $lab "$lab/ordinary.jfr" --skip 2 --metho
 
 机器明细仅覆盖抽中的更新及其内部调用，并且只合并进入各窗口耗时榜的类型。跨区块指被查的区块坐标与当前样本机器的区块坐标不同，不能由此推出目标维度或是否加载了新区块。非主线程和被中断的样本不归到任何机器。
 
+### 跨维度调用和可并行范围
+
+在 `--profile-stride 32 --profile-phases --profile-queries --profile-parallel` 的基础上追加 `--profile-links`。只记录原世界循环里主线程已经发起的 DimensionManager 查询、方块、元数据和方块实体三类读取。没有为诊断再查一次世界。保留访问方向、四个计数和所有维度每窗累计耗时。每窗最多 256 对有向关系，超出时只累计溢出次数，未知目标另计。核心开关为 `-Dnut.profileLinks=true`，默认关闭。
+
+对已停服并校验通过的隔离样本运行 `python -B nut/tests/report_links.py $lab --skip 2`。程序核对核心和控制台摘要、逐维成本与原有合计、查询计数和有向关系。加 `--show-ids` 可在本机查看最常用的维度对。记录不全时不给出按依赖分组的数值。
+
+- 每条观察到的关系把两端归为同一组，假定整个观察区间内同组世界必须串行。先看三类直接读取，再计入维度查询。无线能源试验另外比较同一对设备、以及全部共享账本的维度归入同一组的约束。按窗口取最大组的累计耗时与原逐刻四线程下界二者的较大值。世界、世界 Tick、方块实体是三种独立假设，不能相加。
+- 一次查询未必意味着写入，查询的目标维度也可能未加载。不同世界还能通过 MOD 静态对象、全服事件、Bukkit 回调以及未覆盖的接口共享状态。不能按此结果把世界放到工作线程。报告不会改变实际的派发、线程、事件或机器更新次序。
+
 ### 慢刻与 GC
 
 按慢刻查原因时，在阶段计时、CPU 计数和写入者观察上追加 `--profile-server-events --profile-peaks`。可再加 `--listener-stride 64` 采样世界事件。对应的核心开关为 `-Dnut.profilePeaks=true`，只在 `nut.profilePhases` 已开启、`nut.profileTicks` 与 `nut.tickReport` 周期相等时启用。每窗最多留四个普通峰值和一个保存峰值。使用 `python -B nut/tests/report_peaks.py $lab --skip 2` 在本机读取已停服的合格实验，校验核心、控制台、GC 记录和普通刻峰值。可选 `--include-coordinates`。原始控制台含位置与绝对时间，禁止上传。

@@ -18,6 +18,7 @@ public final class TickProfile {
     public static final boolean PEAKS = ACTIVE != null && ACTIVE.active.peaks != null;
     public static final boolean SERVER_EVENTS = ACTIVE != null && ACTIVE.active.server != null;
     public static final boolean QUERIES = ACTIVE != null && ACTIVE.active.queries != null;
+    public static final boolean LINKS = ACTIVE != null && ACTIVE.active.links != null;
     private static final boolean CHECKS = ACTIVE != null && ACTIVE.checks != null;
     private static final boolean PHASES = ACTIVE != null && Boolean.getBoolean("nut.profilePhases");
 
@@ -225,6 +226,22 @@ public final class TickProfile {
     public static boolean tileTimeAvailable(boolean available) {
         if (!available && inspecting()) ACTIVE.checks.limited();
         return available;
+    }
+
+    /** Only the server thread may inspect a target while recording a world. */
+    public static boolean trackingWorld() {
+        return LINKS && ACTIVE.owner == Thread.currentThread() && ACTIVE.inside;
+    }
+
+    public static void dimensionLookup(int target) {
+        if (trackingWorld()) ACTIVE.active.links.observe(ACTIVE.dimension, target, WorldLinks.LOOKUP, true);
+    }
+
+    public static void worldRead(int kind, int target, boolean known) {
+        if (!trackingWorld()) return;
+        int field = kind == TileQueries.BLOCK ? WorldLinks.BLOCK
+                : kind == TileQueries.DATA ? WorldLinks.DATA : WorldLinks.TILE;
+        ACTIVE.active.links.observe(ACTIVE.dimension, target, field, known);
     }
 
     /** World reads are counted independently of any chunk lookups they trigger. */

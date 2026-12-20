@@ -267,7 +267,7 @@
          if (!mcServer.isSinglePlayer())
          {
              world.getWorldInfo().setGameType(mcServer.getGameType());
-@@ -253,6 +400,79 @@
+@@ -253,6 +400,80 @@
          mcServer.func_147139_a(mcServer.func_147135_j());
      }
  
@@ -346,8 +346,9 @@
 +
      public static WorldServer getWorld(int id)
      {
++        if (io.github.crucible.nut.TickProfile.LINKS) io.github.crucible.nut.TickProfile.dimensionLookup(id);
          return worlds.get(id);
-@@ -266,7 +486,7 @@
+@@ -266,7 +487,7 @@
      public static boolean shouldLoadSpawn(int dim)
      {
          int id = getProviderType(dim);
@@ -356,7 +357,7 @@
      }
  
      static
-@@ -306,7 +526,28 @@
+@@ -306,7 +527,28 @@
      }
  
 +    private static final boolean nutJoinForge = Boolean.getBoolean("nut.joinForgeUnloads");
@@ -386,7 +387,7 @@
      }
  
      /*
-@@ -315,26 +556,10 @@
+@@ -315,26 +557,10 @@
      public static void unloadWorlds(Hashtable<Integer, long[]> worldTickTimes) {
          for (int id : unloadQueue) {
              WorldServer w = worlds.get(id);
@@ -416,7 +417,7 @@
          }
          unloadQueue.clear();
 +        nutEmpty.tick();
-@@ -425,4 +650,45 @@
+@@ -425,4 +651,45 @@
              return null;
          }
      }
