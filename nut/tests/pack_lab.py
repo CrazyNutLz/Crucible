@@ -211,7 +211,7 @@ def setup(args):
                     "-d", folder, ROOT / "nut/tests/InventoryProbe.java", ROOT / "nut/tests/MachineProbe.java",
                     ROOT / "nut/tests/UnloadProbe.java", ROOT / "nut/tests/CycleProbe.java",
                     ROOT / "nut/tests/IndustrialProbe.java", ROOT / "nut/tests/PacketProbe.java",
-                    ROOT / "nut/tests/AeProbe.java"], check=True)
+                    ROOT / "nut/tests/AeProbe.java", ROOT / "nut/tests/MoveProbe.java"], check=True)
     with zipfile.ZipFile(folder / "plugins/InventoryProbe.jar", "w") as archive:
         archive.writestr("plugin.yml", "name: InventoryProbe\nversion: '1'\nmain: nut.test.InventoryProbe\n"
                          + ("commands:\n  nutnext:\n    description: Run isolated second batch\n" if args.in_flight else "")
@@ -485,6 +485,10 @@ def launch(folder, args):
         flags.append("-Dnut.saveEnergyCells=true")
     if args.chunk_slots:
         flags.append("-Dnut.chunkSlots=true")
+    if args.hopper_owners:
+        flags.append("-Dnut.hopperOwners=true")
+    if args.watch_moves:
+        flags.append("-Dnut.lab.watchMoves=true")
     if args.small_entity_queries:
         flags.append("-Dnut.smallEntityQueries=true")
     if args.compact_index:
@@ -976,6 +980,11 @@ def launch(folder, args):
                                for n in range(args.rounds + 1)], "incomplete chunk ticket observations")
             print("verified active industrial chunks", args.dimensions * 3, "checkpoints", len(checks))
         industrial_check.verify(result, folder, args)
+        if args.watch_moves:
+            import move_check
+            moves = move_check.verify(result, args.dimensions * args.industrial_lines, args.industrial_batch,
+                                      args.rounds, args.hopper_owners)
+            print("verified chest transfer events", moves)
     if args.ae_lines:
         ae_check.verify(result, folder, args)
     print("events", probes, "level.dat", len(files), "MOD hashes unchanged")
@@ -1067,10 +1076,12 @@ if __name__ == "__main__":
     parser.add_argument("--compact-index", action="store_true", help="retire empty Thermos buckets and test replacements")
     parser.add_argument("--world-listeners", action="store_true", help="split typed world listener calls")
     parser.add_argument("--chunk-slots", action="store_true", help="trial a 4x4 coordinate-indexed chunk cache")
+    parser.add_argument("--watch-moves", action="store_true", help="audit hopper move events in a stocked fixture")
+    parser.add_argument("--hopper-owners", action="store_true", help="use the just-resolved owner of an exact chest")
     parser.add_argument("--small-entity-queries", action="store_true", help="defer one-block hopper result arrays")
     parser.add_argument("--trial-allocations", action="store_true", help="ordinary tick allocation counters by trial arm")
     parser.add_argument("--tick-trial", choices=("control", "worldListeners", "chunkSlots",
-                                                "smallEntityQueries"),
+                                                "smallEntityQueries", "hopperOwners"),
                         help="interleave two implementations on ordinary ticks, diagnostic only")
     parser.add_argument("--trial-seed", type=int, default=1, help="opposite signs reverse assignments")
     parser.add_argument("--save-energy-cells", action="store_true", help="include loaded finite AE2 energy cells in full saves")
@@ -1128,6 +1139,7 @@ if __name__ == "__main__":
     require(not args.tick_trial or args.watch_io and args.cpu_report and 100 <= args.period <= 12000
             and 0 < abs(args.trial_seed) <= 2147483647 and not args.record_ticks and not args.profile_stride
             and not (args.tick_trial == "worldListeners" and args.world_listeners)
+            and not (args.tick_trial == "hopperOwners" and args.hopper_owners)
             and not (args.tick_trial == "smallEntityQueries" and args.small_entity_queries)
             and not (args.tick_trial == "chunkSlots" and args.chunk_slots), "invalid tick trial")
     require(not args.record_ticks or args.cpu_report and args.watch_io, "recording needs CPU and I/O metadata")
@@ -1189,6 +1201,8 @@ if __name__ == "__main__":
     require(not args.wireless_links or (args.industrial_lines and args.dimensions % 2 == 0
             and 1 <= args.wireless_links <= 25 and (not args.build_industry or duration >= 6200)),
             "wireless probe needs even industrial dimensions and time for unmodified GT transfer cycles")
+    require(not args.watch_moves or args.supply_chests and args.build_industry and not args.tick_trial
+            and args.industrial_batch <= 64, "move audit needs fresh stocked lines and no interleaved trial")
     require(not args.supply_chests or args.industrial_lines and args.ticket_industry and args.cpu_report
             and args.watch_io and industrial_layout.valid_stock(args.industrial_batch, duration, args.period,
                                                                 args.build_industry),

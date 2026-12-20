@@ -1,0 +1,104 @@
+package nut.test;
+
+import org.bukkit.Bukkit;
+import org.bukkit.Material;
+import org.bukkit.block.Block;
+import org.bukkit.block.Chest;
+import org.bukkit.block.Hopper;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
+import org.bukkit.event.Listener;
+import org.bukkit.event.inventory.InventoryMoveItemEvent;
+import org.bukkit.inventory.Inventory;
+import org.bukkit.inventory.ItemStack;
+
+/** Read-only, test-only observer of chest transfers in the stocked fixture. */
+public final class MoveProbe implements Listener {
+    private final int worlds, lines, batch;
+    private final int[] pulls, pushes;
+    private int read, written, invalid;
+    private String reason = "none";
+
+    MoveProbe(int worlds, int lines) {
+        this.worlds = worlds;
+        this.lines = lines;
+        this.batch = Integer.getInteger("nut.lab.industrialBatch", 4);
+        pulls = new int[lines * worlds];
+        pushes = new int[lines * worlds];
+    }
+
+    private static void need(boolean ok, String field) {
+        if (!ok) throw new IllegalStateException(field);
+    }
+
+    private int line(Block hopper, boolean pull) {
+        for (int j = 0; j < lines; j++) {
+            int x = j % 3 == 0 ? 1 : j % 3 == 1 ? 15 - (j / 3 % 3) : -3;
+            int y = 105 + 6 * (j / 15);
+            int z = (j % 3 == 2 ? 2 : 1) + 3 * ((j / 3) % 5);
+            if (hopper.getX() == x + 3 && hopper.getY() == y + (pull ? 1 : -1) && hopper.getZ() == z) return j;
+        }
+        return -1;
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void observe(InventoryMoveItemEvent event) {
+        try {
+            need(Bukkit.isPrimaryThread(), "thread");
+            Inventory initiator = event.getInitiator();
+            if (initiator == null) return;
+            Object holder = initiator.getHolder();
+            if (!(holder instanceof Hopper)) return;
+            Block hopper = ((Hopper) holder).getBlock();
+            String name = hopper.getWorld().getName();
+            if (!name.startsWith("PERSONAL_DIM_")) return;
+            int dim = Integer.parseInt(name.substring("PERSONAL_DIM_".length())) - 1100;
+            if (dim < 0 || dim >= worlds) return;
+            boolean pull = event.getDestination() == initiator;
+            int j = line(hopper, pull);
+            if (j < 0) return; // the other end faces a furnace
+            need(!event.isCancelled() && pull != (event.getSource() == initiator), "direction");
+            Inventory chest = pull ? event.getSource() : event.getDestination();
+            need(chest != null && chest.getSize() == 27, "size");
+            Object candidate = chest.getHolder();
+            need(candidate instanceof Chest, "holder");
+            Chest owner = (Chest) candidate;
+            Block b = owner.getBlock();
+            need(b.getWorld() == hopper.getWorld() && b.getX() == hopper.getX() && b.getZ() == hopper.getZ()
+                    && b.getY() == hopper.getY() + (pull ? 1 : -1), "position");
+            Object handle = chest.getClass().getMethod("getInventory").invoke(chest);
+            Inventory block = owner.getBlockInventory();
+            need(handle != null && block.getClass().getMethod("getInventory").invoke(block) == handle, "backing");
+            ItemStack item = event.getItem(), copy = event.getItem();
+            need(item != copy && item.equals(copy) && item.getType() == (pull ? Material.COBBLESTONE : Material.STONE)
+                    && item.getDurability() == 0 && item.getAmount() == 1, "item");
+            int index = dim * lines + j;
+            if (pull) {
+                ++read;
+                ++pulls[index];
+            } else {
+                ++written;
+                ++pushes[index];
+            }
+        } catch (Exception | LinkageError failure) {
+            if (++invalid == 1) reason = failure instanceof IllegalStateException
+                    ? failure.getMessage() : failure.getClass().getName();
+        }
+    }
+
+    String report(int round) throws Exception {
+        int complete = 0;
+        for (int i = 0; i < pulls.length; i++) if (pulls[i] == batch && pushes[i] == batch) ++complete;
+        String stats;
+        try {
+            stats = (String) Class.forName(Bukkit.getServer().getClass().getPackage().getName()
+                    + ".block.HopperOwners", true, Bukkit.getServer().getClass().getClassLoader())
+                    .getMethod("stats").invoke(null);
+        } catch (ClassNotFoundException previousCore) {
+            if (Boolean.getBoolean("nut.hopperOwners")) throw previousCore;
+            stats = "chestOwners=0";
+        }
+        return "NutProbe moves round=" + round + " read=" + read + " written=" + written
+                + " complete=" + complete + " invalid=" + invalid + " firstError=" + reason + " " + stats;
+    }
+}

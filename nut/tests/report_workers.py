@@ -14,7 +14,7 @@ SWITCHES = ("bulkRegionHeaders", "reuseChunkBytes", "carryRegistry", "directRegi
             "directTagWrite", "sharedListBlocks", "packUnloadLists", "sharedChecksums", "compactGzipBuffers",
             "streamSaveLists", "stageRegionWrites", "compareEmptyTickets", "coalesceGzipWrites",
             "guardRegionCache", "tileCursor", "tileLookahead", "worldListeners", "saveEnergyCells", "chunkSlots",
-            "smallEntityQueries")
+            "smallEntityQueries", "hopperOwners")
 
 
 def switch(settings, key):

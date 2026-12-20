@@ -48,6 +48,7 @@ public final class InventoryProbe extends JavaPlugin implements Listener, Runnab
     private MachineProbe gt;
     private final int industrialLines = Integer.getInteger("nut.lab.industrialLines", 0);
     private IndustrialProbe industry;
+    private MoveProbe moves;
     private final int aeLines = Integer.getInteger("nut.lab.aeLines", 0);
     private AeProbe ae;
     private UnloadProbe unloadProbe;
@@ -115,6 +116,10 @@ public final class InventoryProbe extends JavaPlugin implements Listener, Runnab
             throw new IllegalStateException(e);
         }
         Bukkit.getPluginManager().registerEvents(this, this);
+        if (Boolean.getBoolean("nut.lab.watchMoves")) {
+            moves = new MoveProbe(worlds, industrialLines);
+            Bukkit.getPluginManager().registerEvents(moves, this);
+        }
         int delay = Integer.getInteger("nut.lab.stallMs", 0);
         String scenario = System.getProperty("nut.lab.unloadScenario");
         if (delay > 0 || "overlap".equals(scenario) || "read".equals(scenario)
@@ -461,6 +466,7 @@ public final class InventoryProbe extends JavaPlugin implements Listener, Runnab
                 }
                 if (tickets) getLogger().info("NutProbe " + industry.verifyAdmission(round));
                 getLogger().info("NutProbe " + industry.check(build, round, round == expectedRounds));
+                if (moves != null) getLogger().info(moves.report(round));
                 int links = Integer.getInteger("nut.lab.wirelessLinks", 0);
                 if (links > 0) getLogger().info("NutProbe " + industry.wireless(links, build, round, round == expectedRounds));
                 if (build) {

@@ -75,7 +75,7 @@
              return false;
          }
          else
-@@ -285,18 +334,70 @@
+@@ -285,18 +334,72 @@
                      if (this.getStackInSlot(j) != null)
                      {
                          ItemStack itemstack = this.getStackInSlot(j).copy();
@@ -94,8 +94,10 @@
 +                        {
 +                            // Cauldron start - support mod inventories, with no owners
 +                            try {
-+                                if (iinventory.getOwner() != null) {
-+                                    destinationInventory = iinventory.getOwner().getInventory();
++                                org.bukkit.inventory.InventoryHolder first = iinventory.getOwner();
++                                if (first != null) {
++                                    destinationInventory = (org.bukkit.craftbukkit.v1_7_R4.block.HopperOwners.useFirst(iinventory, first)
++                                            ? first : iinventory.getOwner()).getInventory();
 +                                } else {
 +                                    // TODO: create a mod inventory for passing to the event, instead of null
 +                                    destinationInventory = null;
@@ -151,7 +153,7 @@
                  return false;
              }
          }
-@@ -427,11 +528,71 @@
+@@ -427,11 +530,73 @@
          if (itemstack != null && func_145890_b(p_145892_1_, itemstack, p_145892_2_, p_145892_3_))
          {
              ItemStack itemstack1 = itemstack.copy();
@@ -170,9 +172,11 @@
 +                // Cauldron start - support mod inventories, with no owners
 +                try
 +                {
-+                    if (p_145892_1_.getOwner() != null)
++                    org.bukkit.inventory.InventoryHolder first = p_145892_1_.getOwner();
++                    if (first != null)
 +                    {
-+                        sourceInventory = p_145892_1_.getOwner().getInventory();
++                        sourceInventory = (org.bukkit.craftbukkit.v1_7_R4.block.HopperOwners.useFirst(p_145892_1_, first)
++                                ? first : p_145892_1_.getOwner()).getInventory();
 +                    } 
 +                    else
 +                    {
@@ -225,7 +229,7 @@
                  return true;
              }
  
-@@ -451,6 +612,20 @@
+@@ -451,6 +616,20 @@
          }
          else
          {

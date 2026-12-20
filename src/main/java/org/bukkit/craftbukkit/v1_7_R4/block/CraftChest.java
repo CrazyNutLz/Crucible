@@ -24,6 +24,11 @@ public class CraftChest extends CraftBlockState implements Chest {
         return new CraftInventory(chest);
     }
 
+    boolean wraps(net.minecraft.inventory.IInventory source) {
+        return chest == source && world.getClass() == CraftWorld.class && world.getHandle() == chest.worldObj
+                && getX() == chest.xCoord && getY() == chest.yCoord && getZ() == chest.zCoord;
+    }
+
     public Inventory getInventory() {
         int x = getX();
         int y = getY();

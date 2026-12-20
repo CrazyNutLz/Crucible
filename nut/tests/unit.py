@@ -106,6 +106,10 @@ final class WorldQueryFixture {
                     "-cp", listener_cp, "-d", temp, queries, *sorted((root / "nut/tests/dev").glob("*Test.java"))],
                    cwd=temp, check=True)
     run_test("HookShapeTest", str(dev), str(jar), classpath=listener_cp)
+    hopper_cp = dev_cp + os.pathsep + str(next(libs.rglob("fastutil-*.jar")))
+    for mode in ("false", "true"):
+        run_test("HopperOwnersTest", classpath=hopper_cp,
+                 flags=["-Dnut.hopperOwners=" + mode, "-Dnut.lab.watchMoves=true"])
     for mode in ("false", "true"):
         run_test("nut.tests.EntityQueryListsTest", classpath=dev_cp, flags=["-Dnut.smallEntityQueries=" + mode])
     for mode in ("false", "true"):
