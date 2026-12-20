@@ -2,7 +2,7 @@ from contextlib import redirect_stdout
 import io
 import unittest
 
-from report_trial import arm, verify
+from report_trial import arm, combine, effects, verify
 
 
 class TrialTest(unittest.TestCase):
@@ -21,6 +21,24 @@ class TrialTest(unittest.TestCase):
                           " p95Ms=1 p99Ms=1 saves=1 saveTickMs=1 ordinaryPeakMs=1 over50=0 over100=0"
                           " over1000=0 excessMs=0\n")
             self.text += f"NutProbe round={window} events=20 unique=20\n"
+
+    def test_pairing(self):
+        def row(n, seed, original, changed, feature="smallEntityQueries"):
+            times = dict(aCount=n, bCount=5 - n, aNs=n * original * 1000000, bNs=(5 - n) * changed * 1000000,
+                         aBytes=n * original * 80, bBytes=(5 - n) * changed * 40)
+            return dict(window=1, lastTick=6, seed=seed, feature=feature, **times)
+        a = ("key1", [row(3, 5, 2, 1)])
+        b = ("key1", [row(2, -5, 1, 2)])
+        control = ("key1", [row(3, 5, 1, 1, "control")])
+        self.assertEqual(combine([a, b]), combine([a, b, control]))
+        self.assertEqual(effects(combine([a, b]), "Ns"), ([5, 5], 1.6, 1.6, [0.0]))
+        self.assertEqual(effects(combine([a, b]), "Bytes"), ([5, 5], 128, 64, [-64]))
+        for bad in ([a], [a, a], [a, control], [a, ("key2", b[1])],
+                    [a, ("key1", [row(3, -5, 1, 1)])], [a, ("key1", [row(2, -4, 1, 1)])],
+                    [a, ("key1", [row(2, -5, 1, 1, "tileCursor")])],
+                    [a, b, a], [a, b, ("key1", [row(2, 7, 1, 1, "control")])]):
+            with self.assertRaises(ValueError):
+                combine(bad)
 
     def test_complement(self):
         for i in range(1600):
