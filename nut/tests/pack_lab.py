@@ -21,6 +21,7 @@ import wireless_check
 import report_profile
 import report_parallel
 import industrial_check
+import industrial_layout
 import ae_check
 
 PACK_HASH = "0ab3de26e4d0de80a2df286916570d9af31c3394cb1f44aee8b9aa1f2ead9831"
@@ -87,6 +88,8 @@ def setup(args):
     if args.industrial_lines:
         (folder / ".industrial").write_text(str(args.industrial_lines))
         (folder / ".industrial-batch").write_text(str(args.industrial_batch))
+        if args.large_industry:
+            (folder / ".large-industry").touch()
         if args.span_industry:
             (folder / ".span-industry").touch()
         if args.ticket_industry:
@@ -168,6 +171,8 @@ def setup(args):
                 "different industrial chunk layout")
         require((previous / ".ticket-industry").is_file() == (args.ticket_industry and not args.seed_industry),
                 "different industrial activation policy")
+        require((previous / ".large-industry").is_file() == (args.large_industry and not args.seed_industry),
+                "different industrial scale")
         wireless = previous / ".wireless-links"
         require((int(wireless.read_text()) if wireless.is_file() else 0) == (0 if args.seed_industry else args.wireless_links),
                 "different wireless layout")
@@ -1003,6 +1008,7 @@ if __name__ == "__main__":
     parser.add_argument("--ae-lines", type=int, default=0, help="independent ME drive/port networks per world")
     parser.add_argument("--ae-items", type=int, default=16384, help="first network's stone count, subsequent grids decrease by one")
     parser.add_argument("--seed-ae", action="store_true", help="add new ME grids to a stopped fixture without them")
+    parser.add_argument("--large-industry", action="store_true", help="explicit 1025..1920 powered lines on a compact seed")
     parser.add_argument("--industrial-lines", type=int, default=0, help="real steam, cable, hopper and blast lines per world")
     parser.add_argument("--packet-single-probe", action="store_true", help="also check a real S21 on an industrial chunk")
     parser.add_argument("--packet-singles", action="store_true", help="enable S21 worker snapshots and the S21 check")
@@ -1130,6 +1136,8 @@ if __name__ == "__main__":
     require(0 <= args.dimensions <= 256 and args.rounds >= 3 and args.period >= 60, "invalid scenario")
     require(args.dimensions <= 32 or args.compact, "use --compact above 32 synthetic dimensions")
     require(0 <= args.machines <= 2048 and args.machines * args.dimensions <= 8192, "invalid GT load")
+    require(not args.large_industry or args.industrial_lines and args.span_industry and args.base
+            and args.cpu_report and args.watch_io, "large line test requires a base, signed chunks and resource observations")
     require(not args.ticket_industry or args.span_industry and args.base and args.period >= 100,
             "industrial tickets need a base, signed chunk layout and time for anchor setup")
     require(not args.span_industry or args.industrial_lines >= 3, "spanning requires at least three lines")
@@ -1156,8 +1164,8 @@ if __name__ == "__main__":
     if args.industrial_lines:
         require(not args.build_industry or duration >= 128 * args.industrial_batch + 300,
                 "allow time for all furnace operations, transport and startup")
-        require(args.compact and 1 <= args.dimensions <= 32 and 1 <= args.industrial_lines <= 120
-                and args.industrial_lines * args.dimensions <= 1024 and (1000 <= duration <= 6500
+        require(args.compact and industrial_layout.valid_size(args.dimensions, args.industrial_lines, args.large_industry)
+                and (1000 <= duration <= 6500
                 or 7400 <= duration <= 18000)
                 and not (args.sustain or args.in_flight or args.cycle_worlds or args.machines)
                 and args.unload_scenario in ("auto", "overlap"), "invalid industrial lab conditions")

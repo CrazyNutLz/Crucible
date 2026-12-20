@@ -19,7 +19,7 @@ from wireless_check import validate_map, verify_tiles
 def metadata(folder):
     dims = int((folder / ".isolated").read_text())
     lines = int((folder / ".industrial").read_text())
-    if not (1 <= dims <= 32 and 1 <= lines <= 120 and dims * lines <= 1024
+    if not (industrial_layout.valid_size(dims, lines, (folder / ".large-industry").is_file())
             and (folder / ".passed").read_text() == str(dims)):
         raise ValueError("Both inputs must be completed industrial labs")
     batch_file = folder / ".industrial-batch"

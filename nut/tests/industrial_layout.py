@@ -2,6 +2,15 @@
 from region_check import NBT, chunks
 
 
+def valid_size(dimensions, lines, large):
+    if not (1 <= dimensions <= 32 and 1 <= lines <= 120):
+        return False
+    count = dimensions * lines
+    if large:
+        return dimensions <= 16 and 1024 < count <= 1920
+    return count <= 1024
+
+
 def line(j, span):
     lane = j % 3
     x = (1, 15 - j // 3 % 3, -3)[lane] if span else 1 + 5 * lane

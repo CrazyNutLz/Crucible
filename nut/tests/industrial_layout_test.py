@@ -7,6 +7,17 @@ from verify_blocks import fixture
 
 
 class IndustrialLayoutTest(unittest.TestCase):
+    def test_guard_large_layout(self):
+        for dims, lines in ((16, 64), (32, 32), (1, 120), (8, 119)):
+            self.assertTrue(industrial_layout.valid_size(dims, lines, False))
+            self.assertFalse(industrial_layout.valid_size(dims, lines, True))
+        for dims, lines in ((16, 65), (16, 120), (10, 112)):
+            self.assertFalse(industrial_layout.valid_size(dims, lines, False))
+            self.assertTrue(industrial_layout.valid_size(dims, lines, True))
+        for dims, lines in ((0, 120), (1, 121), (16, 0), (17, 120), (17, 65), (33, 1)):
+            for mode in (False, True):
+                self.assertFalse(industrial_layout.valid_size(dims, lines, mode))
+
     def test_positions(self):
         for span in (False, True):
             rows = list(fixture(0, lines=120, links=25, active=True, span=span))
