@@ -13,7 +13,9 @@ from report_profile import need, parse
 LIMIT = 4
 TOTALS = "updates worldNs tileNs forgeNs tickNs entityNs trackerNs preNs postNs".split()
 METRICS = TOTALS + "worldPeakNs samplePeakNs handlerPeakNs startLagNs endLagNs ns".split()
-LABELS = {"kind", "handler", "scope", "phase", "tileType"}
+PARTS = "schedulerNs queueNs chunkIoNs networkNs".split()
+MAIN = PARTS + ["syncTasks", "syncTaskNs"]
+LABELS = {"kind", "handler", "scope", "phase", "tileType", "taskType"}
 REQUIRED = set(METRICS) | {"kind", "window", "rank", "tick", "startMs", "endMs", "dim"}
 TILE = {"tileType", "meta", "tileDim", "x", "y", "z"}
 CALL = {"handler", "scope", "phase"}
@@ -26,6 +28,16 @@ def entry(line):
     need(len(raw) == len(tokens) and REQUIRED <= raw.keys(), "duplicate or missing peak fields")
     row = {k: v if k in LABELS else int(v) for k, v in raw.items()}
     keys = REQUIRED.copy()
+    extra = 0
+    if "schedulerNs" in row:
+        keys.update(MAIN)
+        keys.add("taskPeakNs")
+        need(keys <= row.keys() and all(row[k] >= 0 for k in MAIN)
+             and 0 <= row["taskPeakNs"] <= row["syncTaskNs"] <= row["schedulerNs"]
+             and row["syncTaskNs"] <= row["taskPeakNs"] * row["syncTasks"], "bad scheduler breakdown")
+        if row["taskPeakNs"]:
+            keys.add("taskType")
+        extra = sum(row[k] for k in PARTS)
     if row["samplePeakNs"]:
         keys |= TILE
     if row["handlerPeakNs"]:
@@ -44,7 +56,7 @@ def entry(line):
          and row["worldPeakNs"] <= row["worldNs"]
          and row["samplePeakNs"] <= row["tileNs"] <= row["entityNs"]
          and sum(row[k] for k in ("forgeNs", "tickNs", "entityNs", "trackerNs")) <= row["worldNs"]
-         and row["worldNs"] + row["preNs"] + row["postNs"] <= row["ns"], "peak times do not nest")
+         and row["worldNs"] + row["preNs"] + row["postNs"] + extra <= row["ns"], "peak times do not nest")
     return row
 
 
@@ -58,6 +70,7 @@ def verify(text, period, rounds):
             row = entry(line)
             peaks[row["window"]].append(row)
     need(set(peaks) == set(range(1, rounds + 1)), "unexpected peak window")
+    detailed_main = "schedulerNs" in profiles[0][0]
     for (number, tick, _), (head, *_) in zip(cadence, profiles):
         rows = peaks[number]
         end = number * period
@@ -74,7 +87,13 @@ def verify(text, period, rounds):
         for bound in (50, 100, 1000):
             count = sum(r["ns"] > bound * 1000000 for r in rows[:-1])
             need(count == min(LIMIT, int(tick["over" + str(bound)])), "wrong tail counts")
-        for key in TOTALS:
+        need(all(("schedulerNs" in r) == detailed_main for r in rows)
+             and all((k in head) == detailed_main for k in MAIN), "mixed scheduler reporting")
+        if detailed_main:
+            need(int(head["syncTaskNs"]) <= int(head["schedulerNs"]), "task totals exceed scheduler")
+            timed = sum(int(head[k]) for k in PARTS + ["preNs", "postNs", "worldNs"])
+            need(timed <= (float(tick["meanMs"]) * 1e6 + 51) * period, "server totals exceed tick window")
+        for key in TOTALS + (MAIN if detailed_main else []):
             need(sum(r[key] for r in rows) <= int(head[key]), "peak sum exceeds " + key)
     return peaks
 
@@ -132,7 +151,9 @@ def report(folder, skip, coordinates=False):
     need(0 <= skip < len(cadence), "no windows to report")
     peaks = verify(text, int(cadence[0][1]["ticks"]), len(cadence))
     print("Ordinary peaks and scheduled saves, ms. GC overlap is approximate. Times include children.")
-    print("window tick kind ms gc_est world tile pre post busiest_world sample_ms/type callback_ms/method")
+    with_main = "schedulerNs" in peaks[1][0]
+    suffix = " scheduler queue chunkIO network sync_ms/count task_ms/type" if with_main else ""
+    print("window tick kind ms gc_est world tile pre post busiest_world sample_ms/type callback_ms/method" + suffix)
     for window in range(skip + 1, len(cadence) + 1):
         for row in peaks[window]:
             overlap = estimate(row, events)
@@ -143,10 +164,15 @@ def report(folder, skip, coordinates=False):
                 if coordinates:
                     tile += "@" + ",".join(str(row[k]) for k in ("tileDim", "x", "y", "z"))
             callback = (".".join(row[k] for k in ("scope", "phase", "handler")) if "handler" in row else "-")
+            tasks = []
+            if with_main:
+                tasks = [f"{row[k] / 1e6:.3f}" for k in PARTS]
+                tasks += [f"{row['syncTaskNs'] / 1e6:.3f}/{row['syncTasks']}",
+                          f"{row['taskPeakNs'] / 1e6:.3f}/{row.get('taskType', '-')}"]
             print(window, row["tick"], row["kind"], f"{row['ns'] / 1e6:.3f}",
                   "?" if overlap is None else f"{overlap:.1f}", *values,
                   f"{row['worldPeakNs'] / 1e6:.3f}/{row['dim']}",
-                  f"{row['samplePeakNs'] / 1e6:.3f}/{tile}", f"{row['handlerPeakNs'] / 1e6:.3f}/{callback}")
+                  f"{row['samplePeakNs'] / 1e6:.3f}/{tile}", f"{row['handlerPeakNs'] / 1e6:.3f}/{callback}", *tasks)
 
 
 if __name__ == "__main__":

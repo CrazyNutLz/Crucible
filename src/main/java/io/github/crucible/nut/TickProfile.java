@@ -74,11 +74,45 @@ public final class TickProfile {
         });
     }
 
+    public static final int SCHEDULER = TickPeaks.SCHEDULER, QUEUE = TickPeaks.QUEUE;
+    public static final int CHUNK_IO = TickPeaks.CHUNK_IO, NETWORK = TickPeaks.NETWORK;
+    private int mainKind, mainDepth;
+    private boolean runningTask;
+    private long mainStart;
+
+    public void beginMain(int kind) {
+        if (owner != Thread.currentThread() || active.peaks == null || mainDepth++ != 0) return;
+        mainKind = kind;
+        mainStart = System.nanoTime();
+    }
+
+    public void endMain() {
+        if (owner != Thread.currentThread() || mainDepth == 0 || --mainDepth != 0) return;
+        active.peaks.part(mainKind, System.nanoTime() - mainStart);
+    }
+
+    // Only the synchronous dispatch inside the main scheduler is eligible.
+    public long beginTask() {
+        if (owner != Thread.currentThread() || mainDepth != 1 || mainKind != SCHEDULER || runningTask) return 0;
+        runningTask = true;
+        long start = System.nanoTime();
+        return start == 0 ? 1 : start;
+    }
+
+    public void endTask(long started, String name) {
+        if (started == 0 || owner != Thread.currentThread() || !runningTask) return;
+        long elapsed = System.nanoTime() - started;
+        runningTask = false;
+        active.peaks.task(name, elapsed);
+    }
+
     public void beginTick(long started) {
         if (owner == null) owner = Thread.currentThread();
         if (owner != Thread.currentThread() || active.peaks == null) return;
         long ms = System.currentTimeMillis();
         active.peaks.begin(ms, System.nanoTime() - started);
+        mainDepth = 0;
+        runningTask = false;
     }
 
     void timedTick(long end, long elapsed, boolean autosave) {

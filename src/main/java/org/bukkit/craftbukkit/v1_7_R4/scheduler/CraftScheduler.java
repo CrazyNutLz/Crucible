@@ -355,7 +355,13 @@ public class CraftScheduler implements BukkitScheduler {
             }
             if (task.isSync()) {
                 try {
-                    task.run();
+                    long nutTask = io.github.crucible.nut.TickProfile.PEAKS ? io.github.crucible.nut.TickProfile.ACTIVE.beginTask() : 0;
+                    try {
+                        task.run();
+                    } finally {
+                        if (nutTask != 0)
+                            io.github.crucible.nut.TickProfile.ACTIVE.endTask(nutTask, CraftTask.nutTaskType(task));
+                    }
                 } catch (final Throwable throwable) {
                     task.getOwner().getLogger().log(
                             Level.WARNING,

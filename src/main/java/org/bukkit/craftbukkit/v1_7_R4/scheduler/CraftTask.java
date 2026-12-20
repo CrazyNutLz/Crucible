@@ -100,6 +100,11 @@ public class CraftTask implements BukkitTask, Runnable { // Spigot
         this.next = next;
     }
 
+    // Do not call plugin-supplied names, toString or overridden accessors.
+    static String nutTaskType(CraftTask wrapper) {
+        return (wrapper.task == null ? wrapper : wrapper.task).getClass().getName();
+    }
+
     public Class<? extends Runnable> getTaskClass() {
         return task.getClass();
     }

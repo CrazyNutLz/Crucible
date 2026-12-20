@@ -23,6 +23,18 @@ public final class TickPeaksTest {
         });
         for (int tick = 1; tick <= 100; tick++) {
             profile.beginTick(System.nanoTime());
+            require(profile.beginTask() == 0);
+            profile.beginMain(TickProfile.SCHEDULER);
+            long task = profile.beginTask();
+            require((task != 0) == expected && profile.beginTask() == 0);
+            profile.beginMain(TickProfile.QUEUE);
+            require(profile.beginTask() == 0);
+            profile.endMain();
+            profile.endTask(task, "example.Run");
+            profile.endMain();
+            profile.beginMain(TickProfile.NETWORK);
+            require(profile.beginTask() == 0);
+            profile.endMain();
             profile.beginWorld(3);
             profile.beginTiles();
             profile.beforeTile(new Object(), 1, 2, 3);
@@ -53,6 +65,8 @@ public final class TickPeaksTest {
             int tick = i == 4 ? 100 : 99 - i;
             require(Integer.parseInt(value(row, "tick")) == tick);
             require(Long.parseLong(value(row, "ns")) == 1000000L * tick);
+            require(value(row, "syncTasks").equals("1"));
+            require(Long.parseLong(value(row, "syncTaskNs")) <= Long.parseLong(value(row, "schedulerNs")));
             require(value(row, "updates").equals("1") && value(row, "dim").equals("3"));
             require(value(row, "scope").equals("server") && value(row, "handler").equals("example.Test.end"));
         }
@@ -71,6 +85,10 @@ public final class TickPeaksTest {
         table.publish(out::add, 1, 0);
         require(out.isEmpty());
         table.begin(12000, 501);
+        table.part(TickPeaks.SCHEDULER, 200);
+        table.part(TickPeaks.QUEUE, 100);
+        table.task("first.Task", 42);
+        table.task("second.Task", 111);
         table.world(15, 7000, 980, 22, new long[]{1, 2, 3000, 4});
         table.world(-9, 8000, 2500, 1, new long[]{7, 8, 4000, 9});
         table.tile("example.Tile", 154, 15, -3, 55, 101, 900);
@@ -88,8 +106,10 @@ public final class TickPeaksTest {
         require(s.contains("tick=512 ns=21000 startMs=12000 endMs=12001 startLagNs=501 endLagNs=406"));
         require(s.contains("preNs=1600 postNs=1650 worldNs=15000 forgeNs=8 tickNs=10 entityNs=7000 trackerNs=13"));
         require(s.contains("tileNs=3480 updates=23 worldPeakNs=8000 dim=-9 samplePeakNs=900"));
+        require(s.contains("schedulerNs=200 queueNs=100 chunkIoNs=0 networkNs=0 syncTasks=2 syncTaskNs=153"));
+        require(s.endsWith("taskPeakNs=111 taskType=second.Task"));
         require(s.contains("tileType=example.Tile meta=154 tileDim=15 x=-3 y=55 z=101"));
-        require(s.endsWith("handlerPeakNs=800 handler=event.server scope=server phase=START"));
+        require(s.contains("handlerPeakNs=800 handler=event.server scope=server phase=START "));
         Random r = new Random(710);
         for (int w = 1; w <= 150; w++) {
             table.clear();
@@ -123,11 +143,12 @@ public final class TickPeaksTest {
         }
         out.clear();
         table.clear();
+        require(table.totals().endsWith("syncTasks=0 syncTaskNs=0"));
         table.begin(1, 2);
         table.listener("world.callback", false, true, -3, 124);
         table.finish(1, 126, true, 2, 1);
         table.publish(out::add, 6, 10);
-        require(out.size() == 1 && out.get(0).endsWith("handler=world.callback scope=world phase=END handlerDim=-3"));
+        require(out.size() == 1 && out.get(0).contains("handler=world.callback scope=world phase=END handlerDim=-3 "));
         System.out.println("PASS: bounded tick peaks, stable tie order, save isolation, callback scope and clearing");
     }
 }

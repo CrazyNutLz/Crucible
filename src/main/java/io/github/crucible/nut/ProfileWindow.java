@@ -121,7 +121,7 @@ final class ProfileWindow {
                 + " overflowTypes=" + types.missed + " overflowPositions=" + locations.missed
                 + " worldNs=" + totalWorldNs + " tileNs=" + totalTileNs + detail(phases, 0) + estimates() + listenerStats()
                 + TileChecks.stats(tileChecks, 0) + (queries == null ? "" : queries.stats(-1))
-                + (server == null ? "" : server.totals()));
+                + (server == null ? "" : server.totals()) + (peaks == null ? "" : peaks.totals()));
         for (int i : worlds.top(limit)) {
             if (i < 0) break;
             sink.accept(tag + " dim=" + worlds.ids[i] + " calls=" + worlds.count[i]

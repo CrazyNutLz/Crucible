@@ -12,13 +12,28 @@ final class TickPeaks {
     private final Entry[] top = new Entry[LIMIT + 1];
     private Entry current = new Entry();
     private boolean open;
+    static final int SCHEDULER = 0, QUEUE = 1, CHUNK_IO = 2, NETWORK = 3;
+    private final long[] totals = new long[4];
+    private long tasks, taskTime;
+
+    private static String phases(long[] parts, long count, long elapsed) {
+        return " schedulerNs=" + parts[SCHEDULER] + " queueNs=" + parts[QUEUE]
+                + " chunkIoNs=" + parts[CHUNK_IO] + " networkNs=" + parts[NETWORK]
+                + " syncTasks=" + count + " syncTaskNs=" + elapsed;
+    }
+
+    String totals() {
+        return phases(totals, tasks, taskTime);
+    }
 
     private static final class Entry {
         int position, dimension, tileDimension, meta, x, y, z, handlerDimension;
         long startMs, endMs, startLag, endLag, nanos;
         long pre, post, worlds, tiles, updates, forge, worldTicks, entities, trackers;
         long largestWorld, largestTile, largestHandler;
-        String type, handler;
+        final long[] parts = new long[4];
+        long tasks, taskTime, largestTask;
+        String type, handler, task;
         boolean server, end;
 
         void clear() {
@@ -27,7 +42,9 @@ final class TickPeaks {
             startMs = endMs = startLag = endLag = nanos = 0;
             pre = post = worlds = tiles = updates = forge = worldTicks = entities = trackers = 0;
             largestWorld = largestTile = largestHandler = 0;
-            type = handler = null;
+            java.util.Arrays.fill(parts, 0);
+            tasks = taskTime = largestTask = 0;
+            type = handler = task = null;
             server = end = false;
         }
 
@@ -45,7 +62,8 @@ final class TickPeaks {
                     + " worldNs=" + worlds + " forgeNs=" + forge + " tickNs=" + worldTicks
                     + " entityNs=" + entities + " trackerNs=" + trackers + " tileNs=" + tiles + " updates=" + updates
                     + " worldPeakNs=" + largestWorld + " dim=" + dimension + " samplePeakNs=" + largestTile + tile
-                    + " handlerPeakNs=" + largestHandler + callback);
+                    + " handlerPeakNs=" + largestHandler + callback + phases(parts, tasks, taskTime)
+                    + " taskPeakNs=" + largestTask + (task == null ? "" : " taskType=" + task));
         }
     }
 
@@ -56,6 +74,8 @@ final class TickPeaks {
 
     void clear() {
         for (Entry entry : top) entry.clear();
+        java.util.Arrays.fill(totals, 0);
+        tasks = taskTime = 0;
         current.clear();
         open = false;
     }
@@ -95,6 +115,24 @@ final class TickPeaks {
         current.x = x;
         current.y = y;
         current.z = z;
+    }
+
+    void part(int kind, long nanos) {
+        if (!open) return;
+        current.parts[kind] += nanos;
+        totals[kind] += nanos;
+    }
+
+    void task(String type, long nanos) {
+        if (!open) return;
+        tasks++;
+        taskTime += nanos;
+        current.tasks++;
+        current.taskTime += nanos;
+        if (nanos > current.largestTask) {
+            current.largestTask = nanos;
+            current.task = type;
+        }
     }
 
     void dispatch(boolean end, long nanos) {

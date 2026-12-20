@@ -32,6 +32,20 @@ NutProbe round=1 events=2 unique=2
             with self.subTest(old=old), self.assertRaises((ValueError, RuntimeError)):
                 verify(self.text.replace(old, new, 1), 100, 1)
 
+    def test_main_accounting(self):
+        head = "schedulerNs=50000 queueNs=10000 chunkIoNs=15000 networkNs=20000 syncTasks=50 syncTaskNs=40000"
+        peak = ("schedulerNs=5000 queueNs=1000 chunkIoNs=1500 networkNs=2000 "
+                "syncTasks=2 syncTaskNs=4000 taskPeakNs=3000 taskType=example.Run")
+        text = self.text.replace("window=1 ticks=100", "window=1 " + head + " ticks=100")
+        text = text.replace("scope=server", peak + " scope=server")
+        self.assertEqual(verify(text, 100, 1)[1][0]["taskType"], "example.Run")
+        for old, new in (("syncTasks=2 ", "syncTasks=1 "), ("syncTaskNs=4000 ", "syncTaskNs=6000 "),
+                         ("taskType=example.Run", ""), ("networkNs=2000 ", "networkNs=30000 "),
+                         ("schedulerNs=5000 ", "schedulerNs=10 "), ("syncTasks=50", "syncTasks=3"),
+                         ("taskPeakNs=3000", "taskPeakNs=5000"), (peak, ""), (head, "")):
+            with self.subTest(old=old), self.assertRaises((ValueError, RuntimeError)):
+                verify(text.replace(old, new, 1), 100, 1)
+
     def test_gc(self):
         wall = "2026-01-02T03:04:05.555+0800"
         end = round(datetime.strptime(wall, "%Y-%m-%dT%H:%M:%S.%f%z").timestamp() * 1000)
