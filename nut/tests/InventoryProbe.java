@@ -48,6 +48,8 @@ public final class InventoryProbe extends JavaPlugin implements Listener, Runnab
     private MachineProbe gt;
     private final int industrialLines = Integer.getInteger("nut.lab.industrialLines", 0);
     private IndustrialProbe industry;
+    private final int aeLines = Integer.getInteger("nut.lab.aeLines", 0);
+    private AeProbe ae;
     private UnloadProbe unloadProbe;
     private CycleProbe cycle;
     private boolean second;
@@ -385,6 +387,15 @@ public final class InventoryProbe extends JavaPlugin implements Listener, Runnab
         if (rounds + 1 == expectedRounds && (event.getWorld().getName().equals("World")
                 || event.getWorld().getName().startsWith("PERSONAL_DIM_"))) {
             checkpoint.append(" ").append(event.getWorld().getName()).append("=").append(event.getWorld().getFullTime());
+            if (ae != null) {
+                try {
+                    String row = ae.saved(event.getWorld());
+                    if (row != null) getLogger().info(row);
+                } catch (Exception e) {
+                    getLogger().severe("NutProbe FAILED checking ME save " + e);
+                    e.printStackTrace();
+                }
+            }
         }
         if (++count == 1) Bukkit.getScheduler().runTask(this, this);
     }
@@ -447,6 +458,21 @@ public final class InventoryProbe extends JavaPlugin implements Listener, Runnab
                         Bukkit.getScheduler().runTaskLater(this, feed, 12L);
                     else Bukkit.getScheduler().runTaskTimer(this, feed, 12L, 600L);
                 }
+            }
+            if (aeLines > 0 && (!ready || names.contains(Bukkit.getWorlds().get(0).getName()))) {
+                if (ae == null) ae = new AeProbe(worlds, aeLines, Integer.getInteger("nut.lab.aeItems", 0));
+                int round = ready ? rounds + 1 : 0;
+                boolean build = !ready && Boolean.getBoolean("nut.lab.buildAe");
+                getLogger().info("NutProbe " + ae.check(build, round, round == expectedRounds));
+                if (build) Bukkit.getScheduler().runTaskLater(this, () -> {
+                    try {
+                        ae.supply();
+                        getLogger().info("NutProbe ae supplied=" + worlds * aeLines);
+                    } catch (Exception e) {
+                        getLogger().severe("NutProbe FAILED supplying ME cells " + e);
+                        e.printStackTrace();
+                    }
+                }, 12L);
             }
             if (machines > 0 && (!ready || names.contains(Bukkit.getWorlds().get(0).getName()))) {
                 if (gt == null) gt = new MachineProbe(machines, worlds);

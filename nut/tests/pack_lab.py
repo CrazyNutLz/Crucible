@@ -20,6 +20,7 @@ import wireless_check
 import report_profile
 import report_parallel
 import industrial_check
+import ae_check
 
 PACK_HASH = "0ab3de26e4d0de80a2df286916570d9af31c3394cb1f44aee8b9aa1f2ead9831"
 BUILD = ROOT / "build"
@@ -87,6 +88,9 @@ def setup(args):
         (folder / ".industrial-batch").write_text(str(args.industrial_batch))
         if args.wireless_links:
             (folder / ".wireless-links").write_text(str(args.wireless_links))
+    if args.ae_lines:
+        (folder / ".ae-lines").write_text(str(args.ae_lines))
+        (folder / ".ae-items").write_text(str(args.ae_items))
     (folder / ".products").write_text(str(args.products))
     if args.in_flight:
         (folder / ".inflight").touch()
@@ -135,6 +139,11 @@ def setup(args):
         previous = args.base.resolve(strict=True)
         require(previous.parent == BUILD and previous.name.startswith("nut-pack-")
                 and (previous / ".passed").read_text() == str(args.dimensions), "Not a completed test run")
+        ae_layout = previous / ".ae-lines"
+        need_ae = args.ae_lines if not args.build_ae else 0
+        require((int(ae_layout.read_text()) if ae_layout.is_file() else 0) == need_ae
+                and (not need_ae or int((previous / ".ae-items").read_text()) == args.ae_items),
+                "different AE workload")
         industrial = previous / ".industrial"
         require((int(industrial.read_text()) if industrial.is_file() else 0) == (0 if args.seed_industry else args.industrial_lines),
                 "different industrial workload")
@@ -168,7 +177,8 @@ def setup(args):
     subprocess.run(["javac", "-proc:none", "--release", "8", "-Xlint:-options", "-cp", args.jar,
                     "-d", folder, ROOT / "nut/tests/InventoryProbe.java", ROOT / "nut/tests/MachineProbe.java",
                     ROOT / "nut/tests/UnloadProbe.java", ROOT / "nut/tests/CycleProbe.java",
-                    ROOT / "nut/tests/IndustrialProbe.java", ROOT / "nut/tests/PacketProbe.java"], check=True)
+                    ROOT / "nut/tests/IndustrialProbe.java", ROOT / "nut/tests/PacketProbe.java",
+                    ROOT / "nut/tests/AeProbe.java"], check=True)
     with zipfile.ZipFile(folder / "plugins/InventoryProbe.jar", "w") as archive:
         archive.writestr("plugin.yml", "name: InventoryProbe\nversion: '1'\nmain: nut.test.InventoryProbe\n"
                          + ("commands:\n  nutnext:\n    description: Run isolated second batch\n" if args.in_flight else "")
@@ -353,6 +363,9 @@ def launch(folder, args):
              "-Dnut.notifyIO=" + str(not args.poll_io).lower(),
              "-Dnut.lab.compact=" + str(args.compact).lower(),
              "-Dnut.packItemData=" + str(args.pack_items).lower()]
+    if args.ae_lines:
+        flags.extend(["-Dnut.lab.aeLines=" + str(args.ae_lines), "-Dnut.lab.aeItems=" + str(args.ae_items),
+                      "-Dnut.lab.buildAe=" + str(args.build_ae).lower()])
     if args.industrial_lines:
         flags.append("-Dnut.lab.industrialLines=" + str(args.industrial_lines))
         flags.append("-Dnut.lab.industrialBatch=" + str(args.industrial_batch))
@@ -413,6 +426,8 @@ def launch(folder, args):
         flags.append("-Dnut.reserveTileTags=true")
     if args.direct_tag_write:
         flags.append("-Dnut.directTagWrite=true")
+    if args.save_energy_cells:
+        flags.append("-Dnut.saveEnergyCells=true")
     if args.compact_index:
         flags.append("-Dnut.compactChunkIndex=true")
     if args.world_listeners:
@@ -489,6 +504,8 @@ def launch(folder, args):
                 # Inspect the automatic output separately. The later stop uses the
                 # original per-world FML path and could otherwise hide a regression.
                 saved = snapshot(folder, sample, args)
+                if args.ae_lines:
+                    ae_check.capture(folder, args.dimensions)
                 if args.wireless_links:
                     pairs = args.wireless_links * args.dimensions // 2
                     size = wireless_check.validate_map(folder / "World", pairs)
@@ -863,6 +880,8 @@ def launch(folder, args):
     region_check.verify(folder)
     if args.industrial_lines:
         industrial_check.verify(result, folder, args)
+    if args.ae_lines:
+        ae_check.verify(result, folder, args)
     print("events", probes, "level.dat", len(files), "MOD hashes unchanged")
     for k in ("worldPassMs", "chunksMs", "levelMs", "fmlMs", "chunkProviderMs", "otherWorldMs", "configMs"):
         if k in rows[0]:
@@ -907,6 +926,9 @@ if __name__ == "__main__":
     parser.add_argument("--seed-industry", action="store_true", help="build new lines on a passed marker-only base")
     parser.add_argument("--industrial-batch", type=int, default=4, help="items per line, metered steam every 600 ticks")
     parser.add_argument("--wireless-links", type=int, default=0, help="independent wireless links per pair of industrial dimensions")
+    parser.add_argument("--ae-lines", type=int, default=0, help="independent ME drive/port networks per world")
+    parser.add_argument("--ae-items", type=int, default=16384, help="first network's stone count, subsequent grids decrease by one")
+    parser.add_argument("--seed-ae", action="store_true", help="add new ME grids to a stopped fixture without them")
     parser.add_argument("--industrial-lines", type=int, default=0, help="real steam, cable, hopper and blast lines per world")
     parser.add_argument("--packet-workers", type=int, choices=(0, 1, 2), help="in-memory GTNH bulk packet test")
     parser.add_argument("--listener-stride", type=int, default=0, help="sample admitted FML world tick handlers")
@@ -939,6 +961,7 @@ if __name__ == "__main__":
                         help="interleave two implementations on ordinary ticks, diagnostic only")
     parser.add_argument("--trial-seed", type=int, default=1, help="opposite signs reverse assignments")
     parser.add_argument("--tile-cursor", action="store_true", help="reuse exact list bound within a single tile visit")
+    parser.add_argument("--save-energy-cells", action="store_true", help="include loaded finite AE2 energy cells in full saves")
     parser.add_argument("--fast-intervals", action="store_true", help="avoid division by one without skipping clock reads")
     parser.add_argument("--single-ticket", action="store_true", help="one weak-map lookup per persistent ticket query")
     parser.add_argument("--carry-registry", action="store_true", help="check first-world revalidation across silent saves")
@@ -1018,6 +1041,16 @@ if __name__ == "__main__":
     require(not args.seed_industry or args.industrial_lines and args.base, "seed industry needs a marker-only base")
     args.build_industry = bool(args.industrial_lines and (args.seed_industry or not args.base))
     duration = args.period * args.rounds
+    require(not args.seed_ae or args.ae_lines and args.base, "seed AE requires an empty ME layout in a base")
+    args.build_ae = bool(args.ae_lines and (args.seed_ae or not args.base))
+    require(args.ae_items == 16384 or args.ae_lines, "AE items require networks")
+    if args.ae_lines:
+        require(args.compact and 1 <= args.dimensions <= 32 and 1 <= args.ae_lines <= 84
+                and args.ae_lines * args.dimensions <= 512 and 1024 <= args.ae_items <= 1300000
+                and 100 <= args.period and duration <= 18000
+                and (not args.build_ae or duration >= args.ae_items // 256 + 200)
+                and not (args.sustain or args.in_flight or args.cycle_worlds or args.machines)
+                and args.unload_scenario in ("auto", "overlap"), "invalid ME lab conditions")
     args.partial_blast = args.build_industry and duration <= 6500
     require(not args.wireless_links or (args.industrial_lines and args.dimensions % 2 == 0
             and 1 <= args.wireless_links <= 25 and (not args.build_industry or duration >= 6200)),

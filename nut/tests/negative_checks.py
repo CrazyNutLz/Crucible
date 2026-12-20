@@ -123,11 +123,61 @@ def check_industrial(source):
             raise AssertionError(f"Undetected industrial edit at {pos} to {key}")
 
 
+def check_ae(source):
+    """Corrupt only new in-memory decodes, never the region on disk."""
+    import ae_check
+
+    lines = int((source / ".ae-lines").read_text())
+    batch = int((source / ".ae-items").read_text())
+    dims = int((source / ".passed").read_text())
+    ids = ae_check.registry(source / "World")
+    log = (source / "console.txt").read_text("utf8", errors="replace")
+    clock, values = ae_check.states(log, dims, lines)[0]
+    saved = source / "autosave"
+    before = region_check.NBT(level_check.unpack(saved / "PERSONAL_DIM_1100.dat")).root()[b"Data"][b"Time"]
+    world = source / "World"
+    final = ae_check.snapshot(world, 0)
+    after = region_check.NBT(level_check.unpack(world / "PERSONAL_DIM_1100/level.dat")).root()[b"Data"][b"Time"]
+
+    def verify(tag):
+        ae_check.check_snapshot(tag, final, ids, 0, lines, batch, clock, values, before, after)
+
+    verify(ae_check.snapshot(saved, 0))
+    edits = (
+        ("stale ME clock", 0, (b"LastUpdate",), clock - 1),
+        ("ME charge rollback", 1, (b"internalCurrentPower",), values[0] + 1),
+        ("empty ME cell", 1, (b"internalCurrentPower",), 0.0),
+        ("wrong ME item count", 2, (b"inv", b"item0", b"tag", b"#0", b"Cnt"), batch - 1),
+        ("wrong ME capacity count", 2, (b"inv", b"item0", b"tag", b"ic"), batch + 1),
+        ("wrong ME item", 2, (b"inv", b"item0", b"tag", b"#0", b"id"), 4),
+        ("duplicate ME input", 3, (b"inv", b"item0"), {b"id": ids[3], b"Count": 1}),
+        ("missing return cell", 3, (b"inv", b"item6"), {}),
+        ("stale ME port mirror", 3, (b"cells",), {}),
+        ("pending ME transfer", 3, (b"moveQueue",), b"\x01" + bytes(23)),
+    )
+    for name, x, path, value in edits:
+        tag = ae_check.snapshot(saved, 0)
+        data = tag
+        if x:
+            data, = (t for t in tag[b"TileEntities"] if (t[b"x"], t[b"y"], t[b"z"]) == (x, 180, 1))
+        for key in path[:-1]:
+            data = data[key]
+        data[path[-1]] = value
+        try:
+            verify(tag)
+        except RuntimeError:
+            print("PASS rejected", name)
+        else:
+            raise AssertionError("Corruption accepted: " + name)
+
+
 def check(source):
     build = Path(__file__).resolve().parents[2] / "build"
     if source.parent != build or not source.name.startswith("nut-pack-") or not (source / ".passed").is_file():
         raise ValueError("Use a completed, stopped pack lab")
     check_extended()
+    if (source / ".ae-lines").is_file():
+        check_ae(source)
     if (source / ".industrial").is_file():
         check_industrial(source)
     world = source / "World"
