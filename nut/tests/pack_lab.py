@@ -366,6 +366,8 @@ def launch(folder, args):
         flags.append("-Dnut.listenerStride=" + str(args.listener_stride))
     if args.profile_parallel:
         flags.append("-Dnut.profileParallel=true")
+    if args.profile_queries:
+        flags.append("-Dnut.profileQueries=true")
     if args.profile_tile_checks:
         flags.append("-Dnut.profileTileChecks=true")
     if args.profile_phases:
@@ -554,7 +556,7 @@ def launch(folder, args):
         print("verified in-memory ChunkAPI bulk packet", packet)
     if args.profile_stride:
         report_profile.verify(result, args.period, args.profile_stride, args.dimensions, args.machines, args.rounds,
-                              args.profile_phases, args.profile_tile_checks)
+                              args.profile_phases, args.profile_tile_checks, args.profile_queries)
         if args.listener_stride:
             report_profile.verify_listeners(result, args.listener_stride, args.rounds)
         if args.profile_parallel:
@@ -909,6 +911,7 @@ if __name__ == "__main__":
     parser.add_argument("--packet-workers", type=int, choices=(0, 1, 2), help="in-memory GTNH bulk packet test")
     parser.add_argument("--listener-stride", type=int, default=0, help="sample admitted FML world tick handlers")
     parser.add_argument("--profile-parallel", action="store_true", help="replay time costs with per-tick barriers")
+    parser.add_argument("--profile-queries", action="store_true", help="count world reads and per-machine chunk lookups")
     parser.add_argument("--profile-tile-checks", action="store_true", help="count and sample tile eligibility tests")
     parser.add_argument("--profile-phases", action="store_true", help="time Forge, world, entities and tracker per dimension")
     parser.add_argument("--profile-stride", type=int, default=0, help="sample one tile per power-of-two group")
@@ -957,6 +960,7 @@ if __name__ == "__main__":
             and not (args.listener_stride & (args.listener_stride - 1))), "invalid listener sampling")
     require(not args.profile_parallel or args.profile_phases, "scheduling replay needs per-phase costs")
     require(not args.profile_phases or args.profile_stride, "phase reporting needs an active profiler")
+    require(not args.profile_queries or args.profile_stride, "query counts need an active profiler")
     require(not args.profile_tile_checks or args.profile_stride, "tile checks need an active profiler")
     require(not args.profile_stride or (1 <= args.profile_stride <= 65536
             and not (args.profile_stride & (args.profile_stride - 1)) and 100 <= args.period <= 12000),

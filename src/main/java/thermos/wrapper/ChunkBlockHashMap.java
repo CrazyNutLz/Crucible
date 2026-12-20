@@ -3,6 +3,8 @@ package thermos.wrapper;
 import com.koloboke.collect.map.LongObjMap;
 import com.koloboke.collect.map.hash.HashLongObjMaps;
 import net.minecraft.world.chunk.Chunk;
+import io.github.crucible.nut.TickProfile;
+import io.github.crucible.nut.TileQueries;
 
 import java.util.Collection;
 
@@ -136,24 +138,32 @@ public class ChunkBlockHashMap {
 
     public Chunk get(int x, int z) {
         if (last1 != null && last1.xPosition == x && last1.zPosition == z) {
+            if (TickProfile.QUERIES) TickProfile.query(TileQueries.FIRST, x, z);
             return last1;
         }
         if (last2 != null && last2.xPosition == x && last2.zPosition == z) {
+            if (TickProfile.QUERIES) TickProfile.query(TileQueries.RECENT, x, z);
             return last2;
         }
         if (last3 != null && last3.xPosition == x && last3.zPosition == z) {
+            if (TickProfile.QUERIES) TickProfile.query(TileQueries.RECENT, x, z);
             return last3;
         }
         if (last4 != null && last4.xPosition == x && last4.zPosition == z) {
+            if (TickProfile.QUERIES) TickProfile.query(TileQueries.RECENT, x, z);
             return last4;
         }
 
         Chunk[][] bunch = this.map.get((((long) (x >> 4)) << 32L) ^ (z >> 4));
-        if (bunch == null) return null;
+        if (bunch == null) {
+            if (TickProfile.QUERIES) TickProfile.query(TileQueries.ABSENT, x, z);
+            return null;
+        }
 
-        x %= 16;
-        z %= 16;
-        Chunk ref = bunch[(x + (x >> 31)) ^ (x >> 31)][(z + (z >> 31)) ^ (z >> 31)];
+        int u = x % 16;
+        int v = z % 16;
+        Chunk ref = bunch[(u + (u >> 31)) ^ (u >> 31)][(v + (v >> 31)) ^ (v >> 31)];
+        if (TickProfile.QUERIES) TickProfile.query(ref == null ? TileQueries.EMPTY : TileQueries.TABLE, x, z);
 
         if (ref != null) {
             last4 = last3;

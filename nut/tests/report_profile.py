@@ -46,12 +46,49 @@ def verify_decisions(head, dims):
         need(sum(int(d[key]) for d in dims) <= int(head[key]), ("invalid tile total", key))
 
 
-def verify(text, period, stride, dimensions, machines, rounds, phases=False, checks=False):
+CHUNK_CALLS = ("qFirst", "qRecent", "qTable", "qEmpty", "qAbsent")
+READS = ("qBlock", "qData", "qTile")
+QUERIES = CHUNK_CALLS + READS
+BY_TYPE = QUERIES + ("qCross",)
+
+
+def verify_queries(head, types):
+    need("qCross" not in head and all(k in head and int(head[k]) >= 0 for k in QUERIES),
+         "incomplete query counts")
+    for row in types:
+        need(all(k in row and int(row[k]) >= 0 for k in BY_TYPE) and int(row["samples"]) > 0,
+             "invalid per-type query counts")
+        need(int(row["qCross"]) <= sum(int(row[k]) for k in CHUNK_CALLS), "impossible cross-chunk count")
+    for key in QUERIES:
+        need(sum(int(row[key]) for row in types) <= int(head[key]), ("invalid query total", key))
+
+
+def query_report(windows):
+    totals = {k: sum(int(w[0][k]) for w in windows) for k in QUERIES}
+    types = defaultdict(lambda: {k: 0 for k in ("samples", *BY_TYPE)})
+    for head, _, machines, _ in windows:
+        verify_queries(head, machines)
+        for row in machines:
+            values = types[row["type"], row["meta"]]
+            for k in values:
+                values[k] += int(row[k])
+    print("Inside world ticks. Chunk index and World reads overlap.", totals)
+    print("Ranked samples only. Type / meta / samples / chunk calls / other chunk coordinates / block / metadata / tile")
+    def chunks(values):
+        return sum(values[key] for key in CHUNK_CALLS)
+    for (name, meta), row in sorted(types.items(), key=lambda t: -chunks(t[1]))[:16]:
+        print(name, meta, row["samples"], chunks(row), row["qCross"], *(row[k] for k in READS))
+
+
+def verify(text, period, stride, dimensions, machines, rounds, phases=False, checks=False, queries=False):
     windows = parse(text)
     need(len(windows) >= rounds - 1, "too few completed windows")
     found, positions, timed = False, set(), 0
     cumulative = checked = 0
     for i, (head, dims, types, coords) in enumerate(windows):
+        need(("qFirst" in head) == queries, "unexpected lookup mode")
+        if queries:
+            verify_queries(head, types)
         need(("teVisited" in head) == checks, "unexpected tile check mode")
         if checks:
             verify_decisions(head, dims)
@@ -143,6 +180,8 @@ def report(folder, skip=0):
     for key in ("updates", "samples", "sampledNs", "incomplete", "overflowWorlds", "overflowTypes", "overflowPositions"):
         print(key, sum(int(w[0][key]) for w in windows))
     print("dropped windows through last report", windows[-1][0]["droppedWindows"])
+    if any("qFirst" in w[0] for w in windows):
+        query_report(windows)
     if all("teVisited" in w[0] for w in windows):
         for head, dims, *_ in windows:
             verify_decisions(head, dims)

@@ -15,6 +15,7 @@ import org.apache.logging.log4j.LogManager;
 public final class TickProfile {
     public static final int FORGE = 0, WORLD = 1, ENTITIES = 2, TRACKER = 3;
     public static final TickProfile ACTIVE = create();
+    public static final boolean QUERIES = ACTIVE != null && ACTIVE.active.queries != null;
     private static final boolean CHECKS = ACTIVE != null && ACTIVE.checks != null;
     private static final boolean PHASES = ACTIVE != null && Boolean.getBoolean("nut.profilePhases");
 
@@ -137,6 +138,15 @@ public final class TickProfile {
         return available;
     }
 
+    /** World reads are counted independently of any chunk lookups they trigger. */
+    public static void query(int kind, int chunkX, int chunkZ) {
+        if (!QUERIES || ACTIVE.owner != Thread.currentThread() || !ACTIVE.inside) return;
+        boolean sampled = ACTIVE.measuring && ACTIVE.depth == 1;
+        boolean cross = sampled && kind <= TileQueries.ABSENT
+                && (chunkX != ACTIVE.x >> 4 || chunkZ != ACTIVE.z >> 4);
+        ACTIVE.active.queries.observe(kind, sampled, cross);
+    }
+
     public void beginTiles() {
         if (owner == Thread.currentThread() && inside && depth++ == 0) tileStart = System.nanoTime();
     }
@@ -163,6 +173,7 @@ public final class TickProfile {
         x = blockX;
         y = blockY;
         z = blockZ;
+        if (active.queries != null) active.queries.begin();
         measuring = true;
         sampleStart = System.nanoTime();
     }

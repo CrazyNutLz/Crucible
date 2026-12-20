@@ -9,6 +9,7 @@ final class ProfileWindow {
     final Samples types, locations, listeners;
     private final int listenerStride;
     private final long[] tileChecks;
+    final TileQueries queries;
     long listenerCalls, listenerSamples, listenerNanos;
     long calls, updates, samples, sampledNs, incomplete, totalWorldNs, totalTileNs;
     private final long[] phases = new long[4];
@@ -29,6 +30,7 @@ final class ProfileWindow {
     }
 
     ProfileWindow(int dimensions, int machines, int coordinates, boolean estimate, int listenerStride, boolean checks) {
+        queries = Boolean.getBoolean("nut.profileQueries") ? new TileQueries(machines) : null;
         tileChecks = checks ? new long[TileChecks.SIZE] : null;
         this.listenerStride = listenerStride;
         listeners = listenerStride == 0 ? null : new Samples(1024);
@@ -84,7 +86,8 @@ final class ProfileWindow {
     void sample(String name, int meta, int dim, int x, int y, int z, long time) {
         samples++;
         sampledNs += time;
-        types.record(name, meta, 0, 0, 0, 0, time);
+        int type = types.record(name, meta, 0, 0, 0, 0, time);
+        if (queries != null) queries.commit(type);
         locations.record(name, meta, dim, x, y, z, time);
     }
 
@@ -108,7 +111,7 @@ final class ProfileWindow {
                 + " droppedWindows=" + discarded + " overflowWorlds=" + worlds.missed
                 + " overflowTypes=" + types.missed + " overflowPositions=" + locations.missed
                 + " worldNs=" + totalWorldNs + " tileNs=" + totalTileNs + detail(phases, 0) + estimates() + listenerStats()
-                + TileChecks.stats(tileChecks, 0));
+                + TileChecks.stats(tileChecks, 0) + (queries == null ? "" : queries.stats(-1)));
         for (int i : worlds.top(limit)) {
             if (i < 0) break;
             sink.accept(tag + " dim=" + worlds.ids[i] + " calls=" + worlds.count[i]
@@ -116,8 +119,8 @@ final class ProfileWindow {
                     + " tileNs=" + worlds.tileTime[i] + " updates=" + worlds.updates[i] + detail(worlds.phases, 4 * i)
                     + TileChecks.stats(worlds.checks, i));
         }
-        types.publish(tag, sink, limit, false);
-        locations.publish(tag, sink, limit, true);
+        types.publish(tag, sink, limit, false, queries);
+        locations.publish(tag, sink, limit, true, null);
         if (listeners != null) for (int i : listeners.top(limit)) {
             if (i < 0) break;
             sink.accept("[NutListener] window=" + number + " phase=" + (listeners.metas[i] == 1 ? "END" : "START")
@@ -130,6 +133,7 @@ final class ProfileWindow {
         calls = updates = samples = sampledNs = incomplete = 0;
         totalWorldNs = totalTileNs = 0;
         if (tileChecks != null) Arrays.fill(tileChecks, 0L);
+        if (queries != null) queries.clear();
         detailed = false;
         Arrays.fill(phases, 0);
         if (all != null) {
@@ -251,7 +255,7 @@ final class ProfileWindow {
             zs = new int[capacity];
         }
 
-        void record(String name, int meta, int dim, int x, int y, int z, long nanos) {
+        int record(String name, int meta, int dim, int x, int y, int z, long nanos) {
             int h = ((name.hashCode() * 31 + meta) * 31 + dim) * 31 + y;
             int p = slot((h * 19349663 ^ x * 73856093) ^ z * 83492791);
             int i;
@@ -260,7 +264,7 @@ final class ProfileWindow {
                 p = (p + 1) & (index.length - 1);
             if (i < 0) {
                 i = insert(p);
-                if (i < 0) return;
+                if (i < 0) return -1;
                 names[i] = name;
                 metas[i] = meta;
                 dims[i] = dim;
@@ -269,14 +273,15 @@ final class ProfileWindow {
                 zs[i] = z;
             }
             add(i, nanos);
+            return i;
         }
 
-        void publish(String tag, Consumer<String> sink, int limit, boolean positions) {
+        void publish(String tag, Consumer<String> sink, int limit, boolean positions, TileQueries queries) {
             for (int i : top(limit)) {
                 if (i < 0) break;
                 sink.accept(tag + (positions ? " at=" + dims[i] + "," + xs[i] + "," + ys[i] + "," + zs[i] : "")
                         + " type=" + names[i] + " meta=" + metas[i] + " samples=" + count[i]
-                        + " sampledNs=" + total[i] + " peakNs=" + peak[i]);
+                        + " sampledNs=" + total[i] + " peakNs=" + peak[i] + (queries == null ? "" : queries.stats(i)));
             }
         }
     }
