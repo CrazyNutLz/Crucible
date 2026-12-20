@@ -33,7 +33,7 @@ python -B nut/tests/report_hotspots.py $lab "$lab/ordinary.jfr" --skip 2 --metho
 
 比较时按文件名和未压缩内容校验探针 JAR，忽略 ZIP 时间戳和条目顺序。可用 `--skip 2 --until 12` 选取第 3 至 12 个窗口。整轮负载、产物、窗口数量与时钟仍须对齐。此选项只截取刻统计，分配量、GC、首次保存和末次排空仍按整个进程报告。
 
-要在同一进程内排查微小差异，可在相同的隔离服命令中加入 `--tick-trial worldListeners --trial-seed 71`，或选择 `tileCursor`、`tileLookahead` 及不改变实现的 `control`。保留 `--cpu-report --watch-io`，关闭固定的同名开关、细粒度剖析与录制。每 80 刻中某一偏移和其后第 40 刻分属两侧，反向组用负种子复测。自动保存按原计划执行，仅统计时排除保存刻。
+要在同一进程内排查微小差异，可在相同的隔离服命令中加入 `--tick-trial worldListeners --trial-seed 71`，或选择 `chunkSlots`、`smallEntityQueries` 及不改变实现的 `control`。保留 `--cpu-report --watch-io`，关闭固定的同名开关、细粒度剖析与录制。每 80 刻中某一偏移和其后第 40 刻分属两侧，反向组用负种子复测。自动保存按原计划执行，仅统计时排除保存刻。
 
 `python -B nut/tests/report_trial.py $lab --skip 2` 会验证两侧的样本数、总用时和峰值。A 为关闭侧，B 为实验侧。独立进程中所有新开关默认关闭。请按[1.3 验证记录](1.3验证记录.md)区分有无收益的路径。
 
@@ -70,7 +70,7 @@ python -B nut/tests/report_hotspots.py $lab "$lab/ordinary.jfr" --skip 2 --metho
 - `--small-entity-queries` 对应 `-Dnut.smallEntityQueries=true`。只改变恰好一格的两类搜索所返回的 ArrayList 的初始容量。无排除实体的背包筛选使用原来 30 个引用的预留值作为对照，掉落物类和存活筛选为 40。开启后这两类在首次添加结果时才分配内部数组。没有复用或合并结果。密集结果可能出现额外的扩容。默认关闭。
 - `--tick-trial smallEntityQueries --trial-seed 6131 --trial-allocations` 可对照上述两种路径。分配计数也可用于其他隔离交错试验，要求本机已提供线程分配计数器。统计每个普通刻的主线程累计分配增量，保存刻、刻间等待和后台线程不计入。模式有测量开销。使用 `python -B nut/tests/report_trial.py $lab --skip 2` 核对和汇总。用反号种子反转分组，并以 `control` 复查空对照，再单独测固定参数。
 - 对来自同一核心、同一合格种子和同一探针的两次交错试验，使用 `python -B nut/tests/report_trial.py $positive $negative $control --paired --skip 2` 配对。第三个空对照可省略。程序按相同窗口合并种子相反、分组互补的普通刻，给出按刻数加权的两组均值和每窗差值的中位数。带分配计数时另列字节。进程内交错结果不能替代独立启动的固定开关对照。
-- `--tile-lookahead` 对应 `-Dnut.tileLookahead=true`。仅在精确的 ArrayList 或 HashedArrayList 及原版 TickLimiter 上提前检查后两个位置的元素类型。当前元素始终从实时列表重读，只有引用相同才使用类型提示。不会预先调用机器、改变次序或跨刻保留对象。独立开关默认关闭。用 `--tick-trial tileLookahead` 可对照原路径，额外加 `--tile-cursor` 则两侧均复用单次访问的列表长度。
+- 方块实体列表实验 `tileLookahead` 和 `tileCursor` 已退出当前核心。旧实验可在 `acc2a68` 的代码和工具中复现。原有记录仍可以用 `report_trial.py` 复查。
 - `--compact-index --chunk-slots` 使用 4×4 坐标槽，独立默认关闭。若有其他线程修改索引或调用方取得内部映射，该索引永久退回常规路径。启用进程内交错诊断时用 `--compact-index --tick-trial chunkSlots --trial-seed 123` 并关闭固定开关。
 - `--profile-stride 32 --profile-phases --profile-server-events` 记录整服刻开头和结尾，在两段各自的真实派发期间计时所有最外层 ASM 监听器。它与 `--listener-stride 64` 启用的世界刻抽样分开。二者可以同时使用。只有维度循环内的 World 和区块查询会计入 `--profile-queries`。
 - 使用 `python -B nut/tests/profile_view.py $labA $labB --name comparisons` 可在本地比较通过检查的诊断样本。需要显示合成坐标时另加 `--include-coordinates`。查看器只读取已停止的实验，校验每个核心的摘要和采样边界。名称不可与已有报告重复。查看器中受探针影响的耗时只能用于定位。

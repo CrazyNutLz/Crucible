@@ -493,10 +493,6 @@ def launch(folder, args):
         flags.extend(["-Dnut.lab.trial=" + args.tick_trial, "-Dnut.lab.trialSeed=" + str(args.trial_seed)])
         if args.trial_allocations:
             flags.append("-Dnut.lab.trialAllocations=true")
-    if args.tile_cursor:
-        flags.append("-Dnut.tileCursor=true")
-    if args.tile_lookahead:
-        flags.append("-Dnut.tileLookahead=true")
     if args.fast_intervals:
         flags.append("-Dnut.fastIntervals=true")
     if args.single_ticket:
@@ -1062,12 +1058,10 @@ if __name__ == "__main__":
     parser.add_argument("--chunk-slots", action="store_true", help="trial a 4x4 coordinate-indexed chunk cache")
     parser.add_argument("--small-entity-queries", action="store_true", help="defer one-block hopper result arrays")
     parser.add_argument("--trial-allocations", action="store_true", help="ordinary tick allocation counters by trial arm")
-    parser.add_argument("--tick-trial", choices=("control", "tileCursor", "tileLookahead", "worldListeners", "chunkSlots",
+    parser.add_argument("--tick-trial", choices=("control", "worldListeners", "chunkSlots",
                                                 "smallEntityQueries"),
                         help="interleave two implementations on ordinary ticks, diagnostic only")
     parser.add_argument("--trial-seed", type=int, default=1, help="opposite signs reverse assignments")
-    parser.add_argument("--tile-lookahead", action="store_true", help="speculate only the type of the tile two positions ahead")
-    parser.add_argument("--tile-cursor", action="store_true", help="reuse exact list bound within a single tile visit")
     parser.add_argument("--save-energy-cells", action="store_true", help="include loaded finite AE2 energy cells in full saves")
     parser.add_argument("--fast-intervals", action="store_true", help="avoid division by one without skipping clock reads")
     parser.add_argument("--single-ticket", action="store_true", help="one weak-map lookup per persistent ticket query")
@@ -1121,8 +1115,6 @@ if __name__ == "__main__":
     require(not args.tick_trial or args.watch_io and args.cpu_report and 100 <= args.period <= 12000
             and 0 < abs(args.trial_seed) <= 2147483647 and not args.record_ticks and not args.profile_stride
             and not (args.tick_trial == "worldListeners" and args.world_listeners)
-            and not (args.tick_trial == "tileCursor" and (args.tile_cursor or args.tile_lookahead))
-            and not (args.tick_trial == "tileLookahead" and args.tile_lookahead)
             and not (args.tick_trial == "smallEntityQueries" and args.small_entity_queries)
             and not (args.tick_trial == "chunkSlots" and args.chunk_slots), "invalid tick trial")
     require(not args.record_ticks or args.cpu_report and args.watch_io, "recording needs CPU and I/O metadata")

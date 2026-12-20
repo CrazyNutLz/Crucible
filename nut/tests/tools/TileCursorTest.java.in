@@ -137,23 +137,10 @@ public final class TileCursorTest {
     }
 
     public static void main(String[] args) {
-        boolean preview = Boolean.getBoolean("nut.tileLookahead");
-        boolean enabled = Boolean.getBoolean("nut.tileCursor") || preview;
-        if (TickLimiter.tileLookahead() != preview) throw new AssertionError("lookahead selection");
-        if (TickLimiter.peekTile(new ArrayList<>(), 0, 3) != null)
-            throw new AssertionError("disappearing position");
         replacedBeforeVisit(-31, true);
         replacedBeforeVisit(-31, false);
         replacedBeforeVisit(-32, true);
         replacedBeforeVisit(-35, true);
-        TickLimiter limiter = new TickLimiter(1);
-        TileCursorTest sample = new TileCursorTest(3);
-        if (TickLimiter.simpleTileList(new ArrayList<>(), limiter) != enabled
-                || TickLimiter.simpleTileList(new HashedArrayList<>(), limiter) != enabled
-                || TickLimiter.simpleTileList(sample.loadedTileEntityList, limiter)
-                || TickLimiter.simpleTileList(new ArrayList<>(), sample.tileLimiter)
-                || TickLimiter.simpleTileList(new HashedArrayList<Object>() {}, limiter))
-            throw new AssertionError("wrong list/limiter selection");
         for (int i = 0; i < 10000; ++i) {
             TileCursorTest old = new TileCursorTest(i), current = new TileCursorTest(i);
             for (int round = 0; round < 4; ++round) {
@@ -162,6 +149,6 @@ public final class TileCursorTest {
                 if (!old.result().equals(current.result())) throw new AssertionError("seed " + i);
             }
         }
-        System.out.println("PASS: tile cursor " + Boolean.getBoolean("nut.tileCursor") + " lookahead " + preview + " 10000 layouts x 4 rounds");
+        System.out.println("PASS: live tile list changes, limiter callbacks and errors in 10000 layouts x 4 rounds");
     }
 }
