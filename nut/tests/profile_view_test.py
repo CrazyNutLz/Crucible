@@ -28,6 +28,13 @@ class ViewTest(unittest.TestCase):
         for version in ("1.4.0", "1.3", "1.3.0-test", "1.1.1"):
             self.assertIsNone(CORE.fullmatch(f"Crucible-1.7.10-nut-{version}-dev-123abcd-server.jar"))
 
+    def test_server_handler(self):
+        row = dict(calls="8", totalNs="920", peakNs="225", method="grid.Scheduler.tick", phase="END")
+        out = ranked(row, "server")
+        self.assertEqual((out["count"], out["total"], out["type"]), (8, 920, "grid.Scheduler.tick"))
+        with self.assertRaises(RuntimeError):
+            ranked(dict(row, phase="WORLD"), "server")
+
     def test_queries(self):
         values = {k: "3" for k in QUERIES}
         row = dict(samples="4", sampledNs="1000", peakNs="320", meta="261",

@@ -9,7 +9,8 @@ import re
 from archive_lab import BUILD
 from report_cadence import windows
 from report_parallel import analyze
-from report_profile import CHECKS, PHASES, QUERIES, listeners, need, parse, verify, verify_listeners
+from report_profile import (CHECKS, PHASES, QUERIES, SERVER, listeners, need, parse, server_rows, verify,
+                            verify_listeners, verify_server)
 
 CORE = re.compile(r"Crucible-1\.7\.10-nut-1\.[23]\.0-dev-([0-9a-f]{7,12})-server\.jar")
 HEADER = ("ticks", "updates", "samples", "sampledNs", "worldNs", "tileNs", "worlds", *PHASES)
@@ -35,14 +36,15 @@ def lookups(row, sampled=False):
 
 
 def ranked(row, kind):
-    total = number(row["worldNs" if kind == "dim" else "sampledNs"])
-    n = number(row["calls" if kind == "dim" else "samples"])
+    timing = {"dim": "worldNs", "server": "totalNs"}.get(kind, "sampledNs")
+    total = number(row[timing])
+    n = number(row["calls" if kind in ("dim", "server") else "samples"])
     peak = number(row["peakNs"])
     need(n and peak <= total <= peak * n, "invalid ranked total")
     result = dict(total=total, peak=peak, count=n)
     if kind == "dim":
         result.update(dim=number(row["dim"], True), updates=number(row["updates"]), tile=number(row["tileNs"]))
-    elif kind == "event":
+    elif kind in ("event", "server"):
         need(row["phase"] in ("START", "END"), "unknown event phase")
         result.update(type=symbol(row["method"]), phase=row["phase"])
     else:
@@ -88,6 +90,7 @@ def read(folder, positions=False):
     events = "listenerCalls" in head
     parallel = "tileReplay4Ns" in head
     need(stride > 0 and period > 0 and "forgeNs" in head, "enable --profile-phases with --profile-stride")
+    server = "serverHandlers" in head
     queries = "qFirst" in head
     flags = run["flags"]
     span = "-Dnut.lab.spanIndustry=true" in flags
@@ -98,6 +101,10 @@ def read(folder, positions=False):
          == [f for f in flags if f.startswith("-Dnut.lab.aeLines=")], "changed ME grid count")
     verify(text, period, stride, dims, machines, len(frames), True, checks, queries)
     methods = listeners(text)
+    need(server == ("-Dnut.profileServerEvents=true" in flags), "missing or unexpected server event profile")
+    if server:
+        verify_server(text, len(frames))
+        handlers = server_rows(text)
     if events:
         verify_listeners(text, int(head["listenerStride"]), len(frames))
     if parallel:
@@ -109,6 +116,8 @@ def read(folder, positions=False):
         item = {key: number(h[key]) for key in (*HEADER, *(CHECKS if checks else ()), *(CALLS if events else ()))}
         item.update(mean=float(tick["meanMs"]), normal=float(tick["ordinaryMs"]),
                     save=float(tick["saveTickMs"]), worldsSaved=number(save["worlds"]))
+        if server:
+            item.update({k: number(h[k]) for k in SERVER})
         if queries:
             item["queries"] = lookups(h)
         if parallel:
@@ -118,6 +127,8 @@ def read(folder, positions=False):
             groups["pos"] = by_coord
         if events:
             groups["event"] = methods[numbered]
+        if server:
+            groups["server"] = handlers[numbered]
         item["groups"] = {key: [ranked(r, key) for r in group] for key, group in groups.items()}
         rows.append(item)
     return dict(revision=matched[1], dims=dims, stride=stride, machines=machines, lines=lines,

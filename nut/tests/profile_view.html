@@ -147,7 +147,7 @@ footer{padding:14px 2px}
 "use strict";
 const $=id=>document.getElementById(id);
 const data=JSON.parse($("sample").textContent);
-const kinds={machine:"机器与方块实体",query:"区块查询",dim:"维度",pos:"坐标",event:"Forge 监听器"};
+const kinds={machine:"机器与方块实体",query:"区块查询",dim:"维度",pos:"坐标",event:"世界刻监听器",server:"整服刻监听器"};
 const number=n=>n.toLocaleString("zh-CN");
 const ms=n=>(n/1e6).toFixed(3);
 const short=s=>s.split(".").slice(-1)[0];
@@ -221,7 +221,7 @@ function refresh(){
     ["方块实体",sum("tileNs"),"teal"],
     ["其余实体",sum("entityNs")-sum("tileNs"),"blue"],
     ["世界更新",sum("tickNs"),"gold"],
-    ["Forge",sum("forgeNs"),"purple"],
+    ["Forge 世界刻",sum("forgeNs"),"purple"],
     ["追踪器",sum("trackerNs"),"rose"]
   ];
   values.push(["其他",sum("worldNs")-values.reduce((n,r)=>n+r[1],0),"rest"]);
@@ -248,7 +248,7 @@ function refresh(){
 }
 function describe(row){
   if(kind==="dim")return ["维度 "+row.dim,number(row.updates)+" 次更新 · 方块实体 "+ms(row.tile)+" ms"];
-  if(kind==="event")return [row.phase+" · "+row.type.split(".").slice(-2).join("."),row.type];
+  if(kind==="event"||kind==="server")return [row.phase+" · "+row.type.split(".").slice(-2).join("."),row.type];
   let code=short(row.type);
   if(row.type.startsWith("gregtech.api.metatileentity.") && row.meta>=0){
     code=(metaNames[row.meta]||code)+" · GT "+row.meta;
@@ -329,9 +329,14 @@ function rank(){
   const ceiling=rows.length?rows[0][sort]:0;
   for(const button of $("kinds").children)button.setAttribute("aria-pressed",String(button.value===kind));
   const n=rows.reduce((v,row)=>v+row.count,0);
-  const noun=kind==="dim"?"调用":"样本";
+  const noun=kind==="dim"||kind==="server"?"调用":"样本";
   $("rankInfo").textContent=number(rows.length)+" 个上榜条目，共 "+number(n)+" 次"+noun+"。每行只累计进入耗时排名的窗口。"
     +(query?"跨区块表示目标与当前机器的区块坐标不同，次数已计入总数。":"");
+  if(kind==="server"){
+    const sum=k=>frames.reduce((n,f)=>n+f[k],0),ticks=sum("ticks");
+    $("rankInfo").textContent="整服事件每刻 START "+ms(sum("preNs")/ticks)+" ms，END "+ms(sum("postNs")/ticks)
+      +" ms。共计时 "+number(sum("serverHandlers"))+" 次外层 ASM 回调。表中仅合并各窗入榜项，耗时含嵌套调用，不计入维度循环。";
+  }
   $("head").replaceChildren();$("body").replaceChildren();
   $("results").classList.toggle("lookup",query);
   const heading=element("tr",$("head"));

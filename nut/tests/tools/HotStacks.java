@@ -84,14 +84,17 @@ public final class HotStacks {
     static String phase(List<String> stack) {
         // Match the SRG names used by the running 1.7.10 server, not just MCP.
         boolean probe = false, handler = false, gt = false, cable = false, power = false, worldHandler = false;
-        boolean ae = false, tileLoop = false, hopper = false, world = false, tick = false;
+        boolean ae = false, tileLoop = false, hopper = false, world = false, tick = false, serverHandler = false;
         for (String m : stack) {
             if (m.equals(SERVER + "func_71267_a") || m.equals(SERVER + "saveAllWorlds")
                     || m.equals(FML + "handleWorldDataSave") || m.equals("net.minecraft.world.WorldServer.func_73044_a")
                     || m.startsWith("io.github.crucible.nut.EmptyWorldUnloads.")) return "save_or_unload";
             probe |= m.startsWith("nut.test.") || m.startsWith("io.github.crucible.nut.TickProfile.")
-                    || m.startsWith("io.github.crucible.nut.ProfileWindow");
+                    || m.startsWith("io.github.crucible.nut.ProfileWindow")
+                    || m.startsWith("io.github.crucible.nut.ServerEvents.")
+                    || m.startsWith("io.github.crucible.nut.TileQueries.");
             handler |= m.equals(BUS + "EventBus.post");
+            serverHandler |= m.equals(FML + "onPreServerTick") || m.equals(FML + "onPostServerTick");
             worldHandler |= m.equals(FML + "onPreWorldTick") || m.equals(FML + "onPostWorldTick");
             gt |= m.startsWith("gregtech.");
             cable |= m.endsWith(".MTECable.transferElectricity");
@@ -106,7 +109,9 @@ public final class HotStacks {
         if (!tick) return "outside_tick_or_truncated";
         if (cable) return "cable";
         if (power) return "energy_emission_other";
-        if (handler) return worldHandler ? "world_event" : "other_event";
+        if (handler && worldHandler) return "world_event";
+        if (handler && serverHandler) return ae ? "server_event_ae" : "server_event_other";
+        if (handler) return "other_event";
         if (ae) return "ae_other";
         if (gt) return "gt_other";
         if (hopper) return "hopper_other";
