@@ -54,7 +54,10 @@ def metadata(folder):
     me = (int(networks.read_text()), int((folder / ".ae-items").read_text())) if networks.is_file() else (0, 0)
     if me != (0, 0) and not (1 <= me[0] <= 84 and me[0] * dims <= 512 and 1024 <= me[1] <= 1300000):
         raise ValueError("Invalid ME layout")
-    me += ((folder / ".ae-standard").is_file(),)
+    import ae_check
+    me += ((folder / ".ae-standard").is_file(), ae_check.ports(folder))
+    if me[3] == 4 and (not me[0] or me[0] * dims > 128 or me[1] > 300000 or me[2]):
+        raise ValueError("Invalid shared ME layout")
     if me[2] and not me[0]:
         raise ValueError("Missing ME networks")
     return (dims, lines, links, state, radio, (folder / "World/uid.dat").read_bytes(),
@@ -64,7 +67,7 @@ def metadata(folder):
 def check_tiles(tiles, dim, meta):
     _, lines, links, state, radio, _, unique, span, me = meta
     # Marker chest, admin anchor, blast controller, seven tiles per LV line and wireless endpoints.
-    if len(tiles) != 3 + lines * 7 + links + 3 * me[0]:
+    if len(tiles) != 3 + lines * 7 + links + (2 + me[3]) * me[0]:
         raise ValueError(f"Unexpected tile count in {dim}")
     check_chunk(tiles, lines, state, span)
     check_chest(tiles, dim - 1099, unique)
@@ -128,7 +131,7 @@ def me_context(folder, layout):
 
 def me_checkpoint(folder, dim, final, layout, before, after, checkpoints):
     """Compare ME tiles at the common checkpoint, before shutdown ticks can consume more power."""
-    lines, batch, _ = layout
+    lines, batch, _, count = layout
     if not lines:
         return {}
     import ae_check
@@ -138,9 +141,9 @@ def me_checkpoint(folder, dim, final, layout, before, after, checkpoints):
     clock, values = readings[d]
     path = folder / "autosave" / f"PERSONAL_DIM_{dim}/region/r.0.0.mca"
     auto, = (t for x, z, t in chunks(path, MachineTags) if x == z == 0)
-    ae_check.check_snapshot(auto, final, ids, d, lines, batch, clock, values, before, after)
+    ae_check.check_snapshot(auto, final, ids, d, lines, batch, clock, values, before, after, count)
     index = {(t[b"x"], t[b"y"], t[b"z"]): t for t in auto[b"TileEntities"]}
-    return {pos: index[pos].encoded for pos in ae_check.locations(lines)}
+    return {pos: index[pos].encoded for pos in ae_check.locations(lines, count)}
 
 
 def records(folder, dim, meta, anchors, items, checkpoints):
@@ -209,7 +212,7 @@ def compare(left, right):
                 changes[label] += 1
     if meta[8][0]:
         print("ME bytes counted at the final automatic checkpoint, including exact recorded power",
-              meta[8][0] * meta[0] * 3)
+              meta[8][0] * meta[0] * (2 + meta[8][3]))
     print("Validated industrial tiles", count, "byte-identical", same, "identical bytes", size,
           "positioned sha256", exact.hexdigest(), "runtime differences", dict(changes))
 

@@ -138,6 +138,8 @@ def check_ae(source):
     ids = ae_check.registry(source / "World", (source / ".ae-standard").is_file())
     log = (source / "console.txt").read_text("utf8", errors="replace")
     clock, values = ae_check.states(log, dims, lines, ids.capacity)[0]
+    count = ae_check.ports(source)
+    slots = ae_check.network(0, count)
     saved = source / "autosave"
     before = region_check.NBT(level_check.unpack(saved / "PERSONAL_DIM_1100.dat")).root()[b"Data"][b"Time"]
     world = source / "World"
@@ -145,7 +147,7 @@ def check_ae(source):
     after = region_check.NBT(level_check.unpack(world / "PERSONAL_DIM_1100/level.dat")).root()[b"Data"][b"Time"]
 
     def verify(tag):
-        ae_check.check_snapshot(tag, final, ids, 0, lines, batch, clock, values, before, after)
+        ae_check.check_snapshot(tag, final, ids, 0, lines, batch, clock, values, before, after, count)
 
     verify(ae_check.snapshot(saved, 0))
     edits = (
@@ -154,19 +156,26 @@ def check_ae(source):
         ("wrong ME cell type", 1, (b"id",), b"BlockCreativeEnergyCell"),
         ("overcharged ME cell", 1, (b"internalCurrentPower",), ids.capacity + 0.5),
         ("empty ME cell", 1, (b"internalCurrentPower",), 0.0),
-        ("wrong ME item count", 2, (b"inv", b"item0", b"tag", b"#0", b"Cnt"), batch - 1),
+        ("wrong ME item count", 2, (b"inv", b"item0", b"tag", b"#0", b"Cnt"), batch + 1),
         ("wrong ME capacity count", 2, (b"inv", b"item0", b"tag", b"ic"), batch + 1),
-        ("wrong ME item", 2, (b"inv", b"item0", b"tag", b"#0", b"id"), 4),
+        ("wrong ME item", 2, (b"inv", b"item0", b"tag", b"#0", b"id"), 99),
         ("duplicate ME input", 3, (b"inv", b"item0"), {b"id": ids.item, b"Count": 1}),
         ("missing return cell", 3, (b"inv", b"item6"), {}),
         ("stale ME port mirror", 3, (b"cells",), {}),
         ("pending ME transfer", 3, (b"moveQueue",), b"\x01" + bytes(23)),
     )
-    for name, x, path, value in edits:
+    if count == 4:
+        edits += (
+            ("wrong fourth ME amount", 2, (b"inv", b"item0", b"tag", b"@3"), batch + 4),
+            ("missing north return", 4, (b"inv", b"item6"), {}),
+            ("pending south input", 5, (b"inv", b"item0"), {b"id": ids.item, b"Count": 1}),
+            ("stale top port", 6, (b"cells",), {}),
+        )
+    for name, index, path, value in edits:
         tag = ae_check.snapshot(saved, 0)
         data = tag
-        if x:
-            data, = (t for t in tag[b"TileEntities"] if (t[b"x"], t[b"y"], t[b"z"]) == (x, 180, 1))
+        if index:
+            data, = (t for t in tag[b"TileEntities"] if (t[b"x"], t[b"y"], t[b"z"]) == slots[index - 1])
         for key in path[:-1]:
             data = data[key]
         data[path[-1]] = value

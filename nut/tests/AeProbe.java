@@ -25,6 +25,8 @@ final class AeProbe {
     }
 
     private static final boolean STANDARD = Boolean.getBoolean("nut.lab.aeStandard");
+    private static final int PORTS = Integer.getInteger("nut.lab.aePorts", 1);
+    private static final Material[] INPUTS = {Material.STONE, Material.COBBLESTONE, Material.DIRT, Material.GLASS};
     private static final String API = "appeng.api.";
     private static final String STORAGE = API + "storage.";
     private static final String DEFS = API + "definitions.";
@@ -51,7 +53,9 @@ final class AeProbe {
     private final Method list = aeInv.getMethod("getAvailableItems", type(STORAGE + "data.IItemList"));
     private final Method capacity = aeStack.getMethod("getStackSize");
     private final Method cellAt = type("appeng.tile.storage.TileDrive").getMethod("getCellInvBySlot", int.class);
-    private final Object powerBlock, driveBlock, portBlock, cellItem, storage, registry, stone;
+    private final Object powerBlock, driveBlock, portBlock, cellItem, storage, registry;
+    private final Object[] samples = new Object[PORTS];
+    private final Object[] kinds = new Object[PORTS];
     private final int worlds, lines, batch;
     private final long[] delivered;
     private final double[] remaining;
@@ -65,10 +69,12 @@ final class AeProbe {
     AeProbe(int worlds, int lines, int batch) throws Exception {
         require(Bukkit.isPrimaryThread() && worlds >= 1 && worlds <= 32 && lines >= 1 && lines <= 84
                 && worlds * lines <= 512 && batch >= 1024 && batch <= 1300000, "AE fixture limits");
+        require(PORTS == 1 || PORTS == 4 && !STANDARD && batch <= 300000 && worlds * lines <= 128,
+                "shared drive limits");
         this.worlds = worlds;
         this.lines = lines;
         this.batch = batch;
-        delivered = new long[worlds * lines];
+        delivered = new long[worlds * lines * PORTS];
         remaining = new double[worlds * lines];
         observed = new boolean[worlds];
         Object api = type(API + "AEApi").getMethod("instance").invoke(null);
@@ -83,35 +89,49 @@ final class AeProbe {
         storage = app.getMethod("storage").invoke(api);
         registry = type(API + "features.IRegistryContainer").getMethod("cell").invoke(app.getMethod("registries").invoke(api));
         Class<?> craft = type(Bukkit.getServer().getClass().getPackage().getName() + ".inventory.CraftItemStack");
-        stone = craft.getMethod("asNMSCopy", ItemStack.class).invoke(null, new ItemStack(Material.STONE, 1));
+        for (int p = 0; p < PORTS; p++) {
+            samples[p] = craft.getMethod("asNMSCopy", ItemStack.class).invoke(null, new ItemStack(INPUTS[p], 1));
+            kinds[p] = get(samples[p], "func_77973_b");
+            require(kinds[p] != null, "missing ME item " + p);
+        }
     }
 
-    private Object newCell(int size) throws Exception {
+    private Object newCell(int size, int kind) throws Exception {
         Object value = type(DEFS + "IItemDefinition").getMethod("maybeStack", int.class).invoke(cellItem, 1);
         Object result = box.getMethod("get").invoke(value);
         if (size > 0) {
             Object target = cell.invoke(registry, result, null, items);
-            Object input = helper.getMethod("createItemStack", stack).invoke(storage, stone);
+            Object input = helper.getMethod("createItemStack", stack).invoke(storage, samples[kind]);
             aeStack.getMethod("setStackSize", long.class).invoke(input, (long) size);
             Object left = aeInv.getMethod("injectItems", aeStack, action, actor)
                     .invoke(target, input, modulate, actor.getConstructor().newInstance());
-            require(left == null && count(cell.invoke(registry, result, null, items)) == size, "AE initial cell contents");
+            require(left == null && single(cell.invoke(registry, result, null, items), kind) == size, "AE initial cell contents");
         }
         return result;
     }
 
-    private long count(Object handler) throws Exception {
+    private long[] counts(Object handler) throws Exception {
         require(handler != null, "missing AE storage handler");
         Object view = list.invoke(handler, helper.getMethod("createItemList").invoke(storage));
-        long quantity = 0;
+        long[] quantity = new long[PORTS];
         for (Object entry : (Iterable<?>) view) {
             Object content = type(STORAGE + "data.IAEItemStack").getMethod("getItemStack").invoke(entry);
-            require(quantity == 0 && get(content, "func_77973_b") == get(stone, "func_77973_b")
-                    && (Integer) get(content, "func_77960_j") == 0, "unexpected AE item");
-            quantity = (Long) capacity.invoke(entry);
-            require(quantity > 0, "empty AE item");
+            Object item = get(content, "func_77973_b");
+            int p = 0;
+            while (p < PORTS && item != kinds[p]) p++;
+            require(p < PORTS && quantity[p] == 0 && (Integer) get(content, "func_77960_j") == 0
+                    && !(Boolean) get(content, "func_77942_o"), "unexpected AE item");
+            quantity[p] = (Long) capacity.invoke(entry);
+            require(quantity[p] > 0, "empty AE item");
         }
         return quantity;
+    }
+
+    private long single(Object handler, int port) throws Exception {
+        long[] amounts = counts(handler);
+        for (int p = 0; p < PORTS; p++)
+            require(p == port || amounts[p] == 0, "foreign ME input " + port);
+        return amounts[port];
     }
 
     private Object at(Object handle, int x, int y, int z, Object what, boolean create) throws Exception {
@@ -129,8 +149,15 @@ final class AeProbe {
     }
 
     private static int x(int line) { return 1 + 5 * (line % 3); }
-    private static int y(int line) { return 180 + 3 * (line / 21); }
-    private static int z(int line) { return 1 + 2 * (line / 3 % 7); }
+    private static int y(int line) { return 180 + 3 * (line / (PORTS == 1 ? 21 : 12)); }
+    private static int z(int line) { return PORTS == 1 ? 1 + 2 * (line / 3 % 7) : 2 + 4 * (line / 3 % 4); }
+
+    // One finite energy cell west of one drive. Independent I/O ports on
+    // the east, north, south and upper faces must join that same live grid.
+    private Object port(Object handle, int j, int p, boolean create) throws Exception {
+        return at(handle, x(j) + (p == 0 ? 2 : 1), y(j) + (p == 3 ? 1 : 0),
+                z(j) + (p == 1 ? -1 : p == 2 ? 1 : 0), portBlock, create);
+    }
 
     // Nodes are only ready after block placement returns to the main loop.
     void supply() throws Exception {
@@ -141,15 +168,18 @@ final class AeProbe {
                 int i = d * lines + j;
                 Object power = at(handle, x(j), y(j), z(j), powerBlock, false);
                 Object drive = at(handle, x(j) + 1, y(j), z(j), driveBlock, false);
-                Object port = at(handle, x(j) + 2, y(j), z(j), portBlock, false);
                 require(remaining[i] == 0 && (Double) get(power, "getAECurrentPower") == 0
-                        && slot.invoke(drive, 0) == null && slot.invoke(port, 0) == null, "repeated ME supply");
+                        && slot.invoke(drive, 0) == null, "repeated ME supply");
                 remaining[i] = (Double) get(power, "getAEMaxPower");
                 double spill = (Double) power.getClass().getMethod("injectAEPower", double.class, action)
                         .invoke(power, remaining[i], modulate);
                 require(remaining[i] > 0 && spill == 0, "ME power spill");
-                set.invoke(drive, 0, newCell(0));
-                set.invoke(port, 0, newCell(batch - i));
+                set.invoke(drive, 0, newCell(0, 0));
+                for (int p = 0; p < PORTS; ++p) {
+                    Object port = port(handle, j, p, false);
+                    require(slot.invoke(port, 0) == null && slot.invoke(port, 6) == null, "non-empty ME port");
+                    set.invoke(port, 0, newCell(batch - (i * PORTS + p), p));
+                }
             }
         }
     }
@@ -180,6 +210,7 @@ final class AeProbe {
         require(Bukkit.isPrimaryThread() && (!create || round == 0), "invalid ME check");
         IdentityHashMap<Object, Boolean> grids = new IdentityHashMap<Object, Boolean>();
         long total = 0;
+        long[] totals = new long[PORTS];
         double charge = 0;
         int done = 0;
         for (int d = 0; d < worlds; d++) {
@@ -196,48 +227,51 @@ final class AeProbe {
                             "unexpected ME power cell " + i + " " + power.getClass().getName() + " capacity=" + capacity);
                 }
                 Object drive = at(handle, x(j) + 1, y(j), z(j), driveBlock, create);
-                Object port = at(handle, x(j) + 2, y(j), z(j), portBlock, create);
-                if (round == 0) {
-                    if (!create) {
-                        Object dest = slot.invoke(drive, 0), empty = slot.invoke(port, 6);
-                        require(dest != null && empty != null && slot.invoke(port, 0) == null, "ME restart slots " + i);
-                        long moved = count(cell.invoke(registry, dest, null, items));
-                        require(moved == batch - i && count(cell.invoke(registry, empty, null, items)) == 0,
-                                "ME restart item mismatch " + i);
-                        delivered[i] = moved;
-                        remaining[i] = (Double) get(power, "getAECurrentPower");
-                        require(remaining[i] > 0, "ME restart cell has no power");
-                        total += moved;
-                        charge += remaining[i];
-                        done++;
-                    }
+                if (create) {
+                    for (int p = 0; p < PORTS; ++p) port(handle, j, p, true);
                     continue;
                 }
-                Object proxy = get(drive, "getProxy");
-                Object grid = get(proxy, "getGrid");
-                Object other = get(port, "getProxy");
-                require(grid != null && grids.put(grid, Boolean.TRUE) == null
-                        && grid == get(other, "getGrid") && grid == get(get(power, "getProxy"), "getGrid")
-                        && (Boolean) get(proxy, "isActive") && (Boolean) get(other, "isActive"),
-                        "ME grid not independent and active " + i);
+
+                Object grid = null;
+                if (round > 0) {
+                    Object proxy = get(drive, "getProxy");
+                    grid = get(proxy, "getGrid");
+                    require(grid != null && grids.put(grid, Boolean.TRUE) == null
+                            && grid == get(get(power, "getProxy"), "getGrid") && (Boolean) get(proxy, "isActive"),
+                            "ME drive not independent and active " + i);
+                }
                 double ae = (Double) get(power, "getAECurrentPower");
                 require(ae > 0 && ae <= (Double) get(power, "getAEMaxPower")
                         && (remaining[i] == 0 || ae < remaining[i]), "unexpected ME power " + i + " " + ae);
                 remaining[i] = ae;
                 charge += ae;
-                Object input = slot.invoke(port, 0), output = slot.invoke(port, 6);
-                require((input == null) != (output == null) && slot.invoke(drive, 0) != null, "ME cell slots " + i);
-                long moved = count(cellAt.invoke(drive, 0));
-                long left = count(cell.invoke(registry, input == null ? output : input, null, items));
-                require(moved >= delivered[i] && moved + left == batch - i && (output == null || left == 0),
-                        "ME item balance " + i + " " + moved + "+" + left);
-                delivered[i] = moved;
-                total += moved;
-                if (output != null) done++;
-                require(!last || output != null, "unfinished ME transfer " + i + " moved=" + moved);
+                Object dest = slot.invoke(drive, 0);
+                require(dest != null, "missing ME storage cell " + i);
+                long[] stored = counts(round == 0 ? cell.invoke(registry, dest, null, items) : cellAt.invoke(drive, 0));
+                for (int p = 0; p < PORTS; ++p) {
+                    int lane = i * PORTS + p;
+                    Object port = port(handle, j, p, false);
+                    if (round > 0) {
+                        Object proxy = get(port, "getProxy");
+                        require(grid == get(proxy, "getGrid") && (Boolean) get(proxy, "isActive"),
+                                "ME port not on drive grid " + lane);
+                    }
+                    Object input = slot.invoke(port, 0), output = slot.invoke(port, 6);
+                    require((input == null) != (output == null), "ME cell slots " + lane);
+                    long moved = stored[p];
+                    long left = single(cell.invoke(registry, input == null ? output : input, null, items), p);
+                    require(moved >= delivered[lane] && moved + left == batch - lane && (output == null || left == 0),
+                            "ME item balance " + lane + " " + moved + "+" + left);
+                    delivered[lane] = moved;
+                    total += moved;
+                    totals[p] += moved;
+                    if (output != null) done++;
+                    require(round != 0 && !last || output != null, "unfinished ME transfer " + lane + " moved=" + moved);
+                }
             }
         }
         return "ae round=" + round + " grids=" + grids.size() + " delivered=" + total + " finished=" + done
-                + " charge=" + charge;
+                + " charge=" + charge + (PORTS == 1 ? "" : " ports=" + PORTS + " items=" + totals[0] + ","
+                + totals[1] + "," + totals[2] + "," + totals[3]);
     }
 }

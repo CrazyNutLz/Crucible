@@ -99,6 +99,8 @@ def setup(args):
     if args.ae_lines:
         (folder / ".ae-lines").write_text(str(args.ae_lines))
         (folder / ".ae-items").write_text(str(args.ae_items))
+        if args.ae_ports != 1:
+            (folder / ".ae-ports").write_text(str(args.ae_ports))
         if args.ae_standard:
             (folder / ".ae-standard").touch()
     (folder / ".products").write_text(str(args.products))
@@ -162,6 +164,7 @@ def setup(args):
         need_ae = args.ae_lines if not args.build_ae else 0
         require((int(ae_layout.read_text()) if ae_layout.is_file() else 0) == need_ae
                 and (previous / ".ae-standard").is_file() == bool(need_ae and args.ae_standard)
+                and ae_check.ports(previous) == (args.ae_ports if need_ae else 1)
                 and (not need_ae or int((previous / ".ae-items").read_text()) == args.ae_items),
                 "different AE workload")
         industrial = previous / ".industrial"
@@ -394,6 +397,8 @@ def launch(folder, args):
                       "-Dnut.lab.buildAe=" + str(args.build_ae).lower()])
         if args.ae_standard:
             flags.append("-Dnut.lab.aeStandard=true")
+        if args.ae_ports != 1:
+            flags.append("-Dnut.lab.aePorts=" + str(args.ae_ports))
     if args.industrial_lines:
         flags.append("-Dnut.lab.industrialLines=" + str(args.industrial_lines))
         flags.append("-Dnut.lab.industrialBatch=" + str(args.industrial_batch))
@@ -1008,6 +1013,7 @@ if __name__ == "__main__":
     parser.add_argument("--span-industry", action="store_true", help="place GT power lines across both signed X chunk boundaries")
     parser.add_argument("--industrial-batch", type=int, default=4, help="items per line, metered steam every 600 ticks")
     parser.add_argument("--wireless-links", type=int, default=0, help="independent wireless links per pair of industrial dimensions")
+    parser.add_argument("--ae-ports", type=int, choices=(1, 4), default=1, help="independent inputs per ME drive")
     parser.add_argument("--ae-standard", action="store_true", help="use finite standard ME energy cells instead of dense")
     parser.add_argument("--ae-lines", type=int, default=0, help="independent ME drive/port networks per world")
     parser.add_argument("--ae-items", type=int, default=16384, help="first network's stone count, subsequent grids decrease by one")
@@ -1157,6 +1163,9 @@ if __name__ == "__main__":
     args.build_ae = bool(args.ae_lines and (args.seed_ae or not args.base))
     require(args.ae_items == 16384 or args.ae_lines, "AE items require networks")
     require(not args.ae_standard or args.ae_lines, "standard cells require networks")
+    require(args.ae_ports == 1 or args.ae_lines and not args.ae_standard and args.ae_items <= 300000
+            and args.ae_lines * args.dimensions <= 128 and duration <= 10000,
+            "shared ME drives need dense cells, at most 128 grids, 300000 items/port and 10000 ticks")
     if args.ae_lines:
         require(args.compact and 1 <= args.dimensions <= 32 and 1 <= args.ae_lines <= 84
                 and args.ae_lines * args.dimensions <= 512 and 1024 <= args.ae_items <= 1300000

@@ -77,70 +77,128 @@ def cell(tile, size, slot, item, tag):
     return value
 
 
-def position(j):
+KINDS = (1, 4, 3, 20)  # stone, cobblestone, dirt, glass, all metadata zero
+
+
+def ports(folder):
+    marker = folder / ".ae-ports"
+    if not marker.is_file():
+        return 1
+    need(marker.read_text() == "4", "bad shared ME layout marker")
+    return 4
+
+
+def position(j, count=1):
+    need(count in (1, 4), "ME ports must be one or four")
+    if count == 4:
+        return 1 + 5 * (j % 3), 180 + 3 * (j // 12), 2 + 4 * (j // 3 % 4)
     return 1 + 5 * (j % 3), 180 + 3 * (j // 21), 1 + 2 * (j // 3 % 7)
 
 
-def locations(lines):
-    return {(x + offset, y, z) for x, y, z in map(position, range(lines)) for offset in range(3)}
+def network(j, count):
+    x, y, z = position(j, count)
+    return ((x, y, z), (x + 1, y, z), (x + 2, y, z), (x + 1, y, z - 1),
+            (x + 1, y, z + 1), (x + 1, y + 1, z))[:2 + count]
 
 
-def check_chunk(tag, ids, d, lines, batch):
+def locations(lines, count=1):
+    return {pos for j in range(lines) for pos in network(j, count)}
+
+
+def contents(tag, first, count):
+    # The cell's list order can vary. Every item must be present once with
+    # matching item, amount and matching parallel slot count in this cell.
+    need(count in (1, 4) and first >= count and isinstance(tag, dict), "bad ME drive")
+    expected = {b"ic": sum(first - n for n in range(count)), b"it": count}
+    remaining = dict(zip(KINDS[:count], range(first, first - count, -1)))
+    for index in range(count):
+        key = b"#%d" % index
+        entry = tag.get(key)
+        need(isinstance(entry, dict) and entry.get(b"id") in remaining, "duplicate or unknown ME item")
+        kind = entry[b"id"]
+        size = remaining.pop(kind)
+        expected[key] = {b"Craft": 0, b"Cnt": size, b"id": kind, b"Count": 0, b"Damage": 0, b"Req": 0}
+        expected[b"@%d" % index] = size
+    need(not remaining and tag == expected, "wrong ME drive contents")
+    return expected
+
+
+def check_chunk(tag, ids, d, lines, batch, count=1):
     index = sections(tag[b"Sections"])
     tiles = {(t[b"x"], t[b"y"], t[b"z"]): t for t in tag[b"TileEntities"]}
     need(len(tiles) == len(tag[b"TileEntities"]), "repeated tile position")
     charge = []
     for j in range(lines):
-        x, y, z = position(j)
-        for k, kind in enumerate((ids.power_tile, b"BlockDrive", b"BlockIOPort")):
-            pos = x + k, y, z
+        layout = network(j, count)
+        for k, pos in enumerate(layout):
+            kind = (ids.power_tile, b"BlockDrive", b"BlockIOPort")[min(2, k)]
             state, data = block(index, *pos)
-            need(state == ids.blocks[k] and (0 <= data <= 8 if not k else data == 0)
+            need(state == ids.blocks[min(2, k)] and (0 <= data <= 8 if not k else data == 0)
                  and pos in tiles and tiles[pos][b"id"] == kind, ("missing ME fixture", d, pos))
-        power, drive, port = (tiles[x + k, y, z] for k in range(3))
+        power, drive = (tiles[pos] for pos in layout[:2])
         value = power.get(b"internalCurrentPower", 0)
         need(0 < value <= ids.capacity, "missing or empty ME power supply")
         charge.append(value)
-        amount = batch - d * lines - j
-        stone = {b"Craft": 0, b"Cnt": amount, b"id": 1, b"Count": 0, b"Damage": 0, b"Req": 0}
-        cell(drive, 10, 0, ids.item, {b"@0": amount, b"ic": amount, b"it": 1, b"#0": stone})
-        empty = cell(port, 12, 6, ids.item, {})
-        need(port.get(b"cells") == {b"#6": empty} and not any(port[b"moveQueue"])
-             and port[b"OPERATION_MODE"] == port[b"FULLNESS_MODE"] == b"EMPTY", "pending or duplicated ME input")
+        amount = batch - (d * lines + j) * count
+        content = drive[b"inv"][b"item0"].get(b"tag")
+        cell(drive, 10, 0, ids.item, contents(content, amount, count))
+        for pos in layout[2:]:
+            port = tiles[pos]
+            empty = cell(port, 12, 6, ids.item, {})
+            need(port.get(b"cells") == {b"#6": empty} and not any(port[b"moveQueue"])
+                 and port[b"OPERATION_MODE"] == port[b"FULLNESS_MODE"] == b"EMPTY", "pending or duplicated ME input")
     return charge
 
 
 def observations(text, args):
     rows = [dict(re.findall(r"(\w+)=(\S+)", line)) for line in text.splitlines() if "NutProbe ae round=" in line]
     grids = args.dimensions * args.ae_lines
-    total = grids * args.ae_items - grids * (grids - 1) // 2
+    count = getattr(args, "ae_ports", 1)
+    lanes = grids * count
+    need(count in (1, 4) and lanes <= 512, "invalid ME port count")
+    total = lanes * args.ae_items - lanes * (lanes - 1) // 2
     need([int(row["round"]) for row in rows] == list(range(args.rounds + 1)), "ME checkpoints")
     need(re.findall(r"NutProbe ae supplied=(\d+)", text) == ([str(grids)] if args.build_ae else []),
          "ME supply count")
+    if count == 4:
+        expected = [sum(args.ae_items - i * count - p for i in range(grids)) for p in range(count)]
+        previous = [0] * count
+        for row in rows:
+            values = [int(x) for x in row.get("items", "").split(",") if x]
+            need(row.get("ports") == "4" and len(values) == count
+                 and sum(values) == int(row["delivered"])
+                 and all(low <= x <= high for low, x, high in zip(previous, values, expected)),
+                 "shared ME per-item balance")
+            previous = values
+        need(previous == expected, "incomplete shared ME move")
+    else:
+        need(all("ports" not in row and "items" not in row for row in rows), "unexpected shared ME results")
     first = rows[0]
     need(int(first["grids"]) == 0 and int(first["delivered"]) == (0 if args.build_ae else total)
-         and int(first["finished"]) == (0 if args.build_ae else grids)
+         and int(first["finished"]) == (0 if args.build_ae else lanes)
          and (float(first["charge"]) == 0 if args.build_ae else float(first["charge"]) > 0), "initial ME balance")
     for row in rows[1:]:
         need(int(row["grids"]) == grids and 0 <= int(row["delivered"]) <= total
-             and 0 <= int(row["finished"]) <= grids and math.isfinite(float(row["charge"]))
+             and 0 <= int(row["finished"]) <= lanes and math.isfinite(float(row["charge"]))
              and float(row["charge"]) > 0, ("ME status", row))
     for a, b in zip(rows[1:], rows[2:]):
         need(int(b["delivered"]) >= int(a["delivered"]) and int(b["finished"]) >= int(a["finished"])
              and float(b["charge"]) < float(a["charge"]), "ME progress or charge")
     for row in rows[-1:] if args.build_ae else rows[1:]:
-        need(int(row["delivered"]) == total and int(row["finished"]) == grids, "ME items outstanding")
+        need(int(row["delivered"]) == total and int(row["finished"]) == lanes, "ME items outstanding")
     return rows, total
 
 
 def readback(base, args, initial, text):
     world = base / "World"
     ids = registry(world, args.ae_standard)
+    count = getattr(args, "ae_ports", 1)
+    need(ports(base) == count, "different ME port count at restart")
     expected = []
     at_load = states(text, args.dimensions, args.ae_lines, ids.capacity, "aeLoaded")
     for d in range(args.dimensions):
         saved = snapshot(world, d)
-        before = check_chunk(saved, ids, d, args.ae_lines, args.ae_items)
+        before = check_chunk(saved, ids, d, args.ae_lines, args.ae_items, count)
         clock, loaded = at_load[d]
         need(before == loaded, ("ME restart power mismatch", d, clock, before, loaded))
         expected.extend(before)
@@ -149,17 +207,19 @@ def readback(base, args, initial, text):
     print("verified per-cell restart slots and exact power", sum(expected), "used before first probe", sum(expected) - first)
 
 
-def check_snapshot(saved, final, ids, d, lines, batch, clock, actual, before, after):
+def check_snapshot(saved, final, ids, d, lines, batch, clock, actual, before, after, count=1):
     need(before == clock == saved[b"LastUpdate"] and clock <= final[b"LastUpdate"] <= after,
          ("stale ME chunk", d, clock, before, saved[b"LastUpdate"], final[b"LastUpdate"], after))
-    values = check_chunk(saved, ids, d, lines, batch)
-    end = check_chunk(final, ids, d, lines, batch)
+    values = check_chunk(saved, ids, d, lines, batch, count)
+    end = check_chunk(final, ids, d, lines, batch, count)
     need(values == actual and all(b <= a for a, b in zip(values, end)), ("ME power drift", d, values, actual))
     return sum(end)
 
 
 def verify(text, folder, args):
     rows, total = observations(text, args)
+    count = getattr(args, "ae_ports", 1)
+    need(ports(folder) == count, "missing or unexpected shared ME marker")
     if not args.build_ae:
         readback(args.base, args, rows[0], text)
     world = folder / "World"
@@ -174,6 +234,6 @@ def verify(text, folder, args):
         final = snapshot(world, d)
         before = NBT(unpack(auto / (name + ".dat"))).root()[b"Data"][b"Time"]
         after = NBT(unpack(world / name / "level.dat")).root()[b"Data"][b"Time"]
-        charge += check_snapshot(saved, final, ids, d, args.ae_lines, args.ae_items, clock, actual, before, after)
+        charge += check_snapshot(saved, final, ids, d, args.ae_lines, args.ae_items, clock, actual, before, after, count)
     need(charge <= sum(sum(a) for _, a in marks.values()), "invalid saved ME charge")
     print("verified independent ME grids", args.ae_lines * args.dimensions, "transferred", total, "remaining AE", charge)
