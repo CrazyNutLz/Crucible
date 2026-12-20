@@ -7,6 +7,7 @@ import org.apache.logging.log4j.LogManager;
 /** Optional main-thread observation, including Forge END. Never limits a tick. */
 public final class TickWindow {
     private final long[] ordinary;
+    private final TickSeries series;
     private int count;
     private int saves;
     private long total, ordinaryTotal, saveTotal, peak;
@@ -18,12 +19,14 @@ public final class TickWindow {
 
     private TickWindow(int ticks) {
         ordinary = new long[ticks];
+        series = Boolean.getBoolean("nut.lab.tickSeries") ? new TickSeries(ticks) : null;
     }
 
     public void record(long start, boolean autosave) {
         long end = System.nanoTime();
         long elapsed = end - start;
         if (TickProfile.PEAKS) TickProfile.ACTIVE.timedTick(end, elapsed, autosave);
+        if (series != null) series.add(elapsed, autosave);
         total += elapsed;
         peak = Math.max(elapsed, peak);
         if (autosave) {
@@ -42,6 +45,7 @@ public final class TickWindow {
                 ordinary.length, total / 1e6 / ordinary.length, peak / 1e6, count,
                 count == 0 ? 0 : ordinaryTotal / 1e6 / count, percentile(50), percentile(95), percentile(99),
                 saves, saves == 0 ? 0 : saveTotal / 1e6 / saves) + slowTicks(ordinary, count));
+        if (series != null) series.drain(LogManager.getLogger("NutSeries")::info);
         count = saves = 0;
         total = ordinaryTotal = saveTotal = peak = 0;
     }

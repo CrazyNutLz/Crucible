@@ -501,6 +501,8 @@ def launch(folder, args):
         flags.append("-Dnut.compactChunkIndex=true")
     if args.world_listeners:
         flags.append("-Dnut.worldListeners=true")
+    if args.tick_series:
+        flags.append("-Dnut.lab.tickSeries=true")
     if args.tick_trial:
         flags.extend(["-Dnut.lab.trial=" + args.tick_trial, "-Dnut.lab.trialSeed=" + str(args.trial_seed)])
         if args.trial_allocations:
@@ -896,9 +898,16 @@ def launch(folder, args):
     rows = [dict(re.findall(r"(\w+)=([^\s]+)", line)) for line in sample.splitlines() if "[NutSave] merged=true" in line]
     probes = re.findall(r"NutProbe round=\d+ events=(\d+) unique=(\d+)", sample)
     require(len(probes) == len(rows) == args.rounds, (len(probes), len(rows)))
+    if args.tick_series:
+        from report_series import verify as verify_series
+        series = verify_series(sample, args.period, args.rounds)
+        print("verified exact tick samples", args.period * args.rounds)
     if args.tick_trial:
         from report_trial import verify
-        verify(sample, args.tick_trial, args.trial_seed, args.period, args.rounds, args.trial_allocations)
+        trials = verify(sample, args.tick_trial, args.trial_seed, args.period, args.rounds, args.trial_allocations)
+        if args.tick_series:
+            from report_series import check_trial
+            check_trial(series, trials, args.trial_seed)
     if args.machines:
         checks = re.findall(r"NutProbe GT machines=(\d+) id=\d+ inputs=(\d+) running=(\d+) outputs=(\d+) EU=(\d+) timer0=(\d+)", sample)
         total = str(args.machines * args.dimensions)
@@ -1089,6 +1098,7 @@ if __name__ == "__main__":
     parser.add_argument("--watch-moves", action="store_true", help="audit hopper move events in a stocked fixture")
     parser.add_argument("--hopper-owners", action="store_true", help="use the just-resolved owner of an exact chest")
     parser.add_argument("--small-entity-queries", action="store_true", help="defer one-block hopper result arrays")
+    parser.add_argument("--tick-series", action="store_true", help="ordered tick durations in the local lab log")
     parser.add_argument("--trial-allocations", action="store_true", help="ordinary tick allocation counters by trial arm")
     parser.add_argument("--tick-trial", choices=("control", "worldListeners", "chunkSlots",
                                                 "smallEntityQueries", "hopperOwners"),
@@ -1145,6 +1155,8 @@ if __name__ == "__main__":
             and not args.in_flight and not args.industrial_lines and args.unload_scenario in ("auto", "overlap")
             and not args.stall_ms), "staged failure needs an independent staged run with personal dimensions")
     require(not (args.chunk_slots or args.tick_trial == "chunkSlots") or args.compact_index, "chunk slots need compact index")
+    require(not args.tick_series or args.watch_io and args.cpu_report and 100 <= args.period <= 12000,
+            "tick series needs CPU, writer and tick counters")
     require(not args.trial_allocations or args.tick_trial, "allocation accounting needs an isolated tick trial")
     require(not args.tick_trial or args.watch_io and args.cpu_report and 100 <= args.period <= 12000
             and 0 < abs(args.trial_seed) <= 2147483647 and not args.record_ticks and not args.profile_stride

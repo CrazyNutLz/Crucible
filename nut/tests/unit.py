@@ -34,6 +34,7 @@ with tempfile.TemporaryDirectory() as temp:
     run_test("io.github.crucible.nut.SharedChecksumTest")
     run_test("io.github.crucible.nut.TickProfileTest")
     run_test("io.github.crucible.nut.TickWindowTest")
+    run_test("io.github.crucible.nut.TickSeriesTest")
     run_test("io.github.crucible.nut.TickPeaksTest")
     for period in (100, 101):
         run_test("io.github.crucible.nut.TickPeaksTest", str(period == 100).lower(),
