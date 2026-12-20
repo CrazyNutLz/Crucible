@@ -33,7 +33,7 @@ python -B nut/tests/report_hotspots.py $lab "$lab/ordinary.jfr" --skip 2 --metho
 
 比较时按文件名和未压缩内容校验探针 JAR，忽略 ZIP 时间戳和条目顺序。可用 `--skip 2 --until 12` 选取第 3 至 12 个窗口。整轮负载、产物、窗口数量与时钟仍须对齐。此选项只截取刻统计，分配量、GC、首次保存和末次排空仍按整个进程报告。
 
-要在同一进程内排查微小差异，可在相同的隔离服命令中加入 `--tick-trial worldListeners --trial-seed 71`，或选择 `tileCursor` 及不改变实现的 `control`。保留 `--cpu-report --watch-io`，关闭固定的同名开关、细粒度剖析与录制。每 80 刻中某一偏移和其后第 40 刻分属两侧，反向组用负种子复测。自动保存按原计划执行，仅统计时排除保存刻。
+要在同一进程内排查微小差异，可在相同的隔离服命令中加入 `--tick-trial worldListeners --trial-seed 71`，或选择 `tileCursor`、`tileLookahead` 及不改变实现的 `control`。保留 `--cpu-report --watch-io`，关闭固定的同名开关、细粒度剖析与录制。每 80 刻中某一偏移和其后第 40 刻分属两侧，反向组用负种子复测。自动保存按原计划执行，仅统计时排除保存刻。
 
 `python -B nut/tests/report_trial.py $lab --skip 2` 会验证两侧的样本数、总用时和峰值。A 为关闭侧，B 为实验侧。独立进程中所有新开关默认关闭。请按[1.3 验证记录](1.3验证记录.md)区分有无收益的路径。
 
@@ -52,6 +52,7 @@ python -B nut/tests/report_hotspots.py $lab "$lab/ordinary.jfr" --skip 2 --metho
 ### 跨区块工业线与整服事件
 
 - 为至少三条一组的蒸汽供电线开启 `--span-industry` 可使其中两条分别越过东、西区块边界。与 `--seed-ae` 组合可同时观察供电、漏斗、在制品和真实网格转移。重启使用相同布局，移除所有 `--seed-*` 参数。含锚点的网格可能先于常规检查点运行。探针在启用时只观察已有区块，逐网检查停服值。
+- `--tile-lookahead` 对应 `-Dnut.tileLookahead=true`。仅在精确的 ArrayList 或 HashedArrayList 及原版 TickLimiter 上提前检查后两个位置的元素类型。当前元素始终从实时列表重读，只有引用相同才使用类型提示。不会预先调用机器、改变次序或跨刻保留对象。独立开关默认关闭。用 `--tick-trial tileLookahead` 可对照原路径，额外加 `--tile-cursor` 则两侧均复用单次访问的列表长度。
 - `--compact-index --chunk-slots` 使用 4×4 坐标槽，独立默认关闭。若有其他线程修改索引或调用方取得内部映射，该索引永久退回常规路径。启用进程内交错诊断时用 `--compact-index --tick-trial chunkSlots --trial-seed 123` 并关闭固定开关。
 - `--profile-stride 32 --profile-phases --profile-server-events` 记录整服刻开头和结尾，在两段各自的真实派发期间计时所有最外层 ASM 监听器。它与 `--listener-stride 64` 启用的世界刻抽样分开。二者可以同时使用。只有维度循环内的 World 和区块查询会计入 `--profile-queries`。
 - 使用 `python -B nut/tests/profile_view.py $labA $labB --name comparisons` 可在本地比较通过检查的诊断样本。需要显示合成坐标时另加 `--include-coordinates`。查看器只读取已停止的实验，校验每个核心的摘要和采样边界。名称不可与已有报告重复。查看器中受探针影响的耗时只能用于定位。
