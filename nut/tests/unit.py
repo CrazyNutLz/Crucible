@@ -80,7 +80,8 @@ with tempfile.TemporaryDirectory() as temp:
     end = world.index("    public Entity findNearestEntityWithinAABB", start)
     # Use the actual merged World calls with the real dev Chunk. A factory-only
     # test misses Thermos' second reservation in Chunk, including on an empty hit.
-    source = """import java.util.ArrayList;
+    source = """package nut.tests;
+import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.command.IEntitySelector;
 import net.minecraft.entity.Entity;
@@ -102,7 +103,7 @@ final class WorldQueryFixture {
                    cwd=temp, check=True)
     run_test("HookShapeTest", str(dev), str(jar), classpath=listener_cp)
     for mode in ("false", "true"):
-        run_test("EntityQueryListsTest", classpath=dev_cp, flags=["-Dnut.smallEntityQueries=" + mode])
+        run_test("nut.tests.EntityQueryListsTest", classpath=dev_cp, flags=["-Dnut.smallEntityQueries=" + mode])
     for mode in ("false", "true"):
         run_test("io.github.crucible.nut.ServerEventTest", classpath=listener_cp,
                  flags=["-Dnut.profileTicks=100", "-Dnut.profileServerEvents=" + mode])

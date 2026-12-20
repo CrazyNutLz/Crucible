@@ -1,3 +1,5 @@
+package nut.tests;
+
 import com.sun.management.ThreadMXBean;
 import io.github.crucible.nut.EntityQueryLists;
 import java.lang.management.ManagementFactory;
