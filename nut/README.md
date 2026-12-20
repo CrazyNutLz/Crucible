@@ -2,6 +2,8 @@
 
 本分支用于 GTNH 2.9.0 隔离测试。核心内的 Forge、FML、Bukkit 适配和 Minecraft 补丁随核心一起构建，整合包的 MOD 文件保持不变。
 
+- [1.3 阶段报告与回退](1.3阶段报告.md) 对照归档 1.2 与定版核心 `a023bc8`。1.3 本阶段已结束，仅供隔离复核。
+- [1.3 实测参数](isolated-1.3.jvmargs) 基于 1.2 的保存选项，另开普通和致密 AE2 能源元件的完整保存保护。核心内此项默认关闭。旧版能读取新保存的电量，旧版后续写入仍可能滞后。
 - [1.2 阶段报告与回退](1.2阶段报告.md) 给出通过验证的核心提交、制品摘要、实测范围和剩余限制。
 - [1.2 隔离参数](isolated-1.2.jvmargs) 对应 `e166db1` 的 6000 刻整包试验。仅设置核心选项，需要另行建立独立回环环境。
 - [1.2 研发记录](1.2研发记录.md) 按时间记录实验、失败与取舍。
@@ -88,9 +90,23 @@ python -B nut/tests/report_hotspots.py $lab "$lab/ordinary.jfr" --skip 2 --alloc
 - 使用 `python -B nut/tests/profile_view.py $labA $labB --name comparisons` 可在本地比较通过检查的诊断样本。需要显示合成坐标时另加 `--include-coordinates`。查看器只读取已停止的实验，校验每个核心的摘要和采样边界。名称不可与已有报告重复。查看器中受探针影响的耗时只能用于定位。
 - 用 `python -B nut/tests/compare_industry.py $labA $labB` 对照相同工业布局。按区块记录的时钟检查高炉和漏斗，ME 存储在同一自动保存检查点比较，并另外核验停服状态。
 
+### 逐刻时间与收集器复核
+
+在使用 `--cpu-report --watch-io` 的隔离实验中可追加 `--tick-series` 记录时间序列，并用 `--tick-pacing` 记录从本刻开始到下一刻开始的间隔。两项均默认关闭。使用已结束的合格副本执行以下复核。
+
+```powershell
+python -B nut/tests/report_series.py $lab --skip 2
+python -B nut/tests/report_pacing.py $lab --skip 2
+```
+
+第一个工具分别核对普通刻、保存后第一刻、其余普通刻和保存刻。第二个工具需要两项开关，只使用两个端点都在选定范围内的间隔。刻间等待包含正常限速、窗口统计和可能的停顿。若要估算 GC 重合，需有 `--lab-collector g1` 或 `--lab-collector parallel` 产生并通过摘要检查的记录。校准不足时不估算。早期只有 `--tick-series` 的样本无法事后补出起始间隔。
+
+同核心、同探针、同参数的已完成隔离样本可用 `python -B nut/tests/report_collectors.py --g1 $g1a $g1b --parallel $pa $pb --skip 2` 对比。不要将切换收集器的差异归入版本收益。普通服启动参数未改变。
+
 ### 单区块和批量区块包
 
 - 开发开关 `nut.packetWorkers=1` 或 `2` 为原 S26 批量包提供后台 zlib。默认 0。单区块 S21 需要额外启用 `nut.packetSingles=true`。两种负载共享有界容量，各有自己的退避。编码时不等待工作线程，按原级别核对输入并在需要时串行编码。
+- `--packet-inputs` 对应 `-Dnut.packetInputs=true`，要求已有包压缩线程。输入槽只复用精确长度的独占副本，工作线程正常完成、结果过期、输入改变和关闭都保留退路。验证工具还会做第二轮批量编码并复核第一轮输出。保持默认关闭。
 - 仅在有压缩线程时，`nut.packetBuffers=true` 尝试复用线程内的临时输出数组和同一压缩级别的 Deflater。默认为关。数组不作为发布结果返回。工作线程闲置超时或关闭时释放。
 - 隔离服从具有足够非空区段的工业线取样，比较 `--packet-workers 0 --packet-single-probe` 和 `--packet-workers 1 --packet-singles --packet-buffers`。插件分别编码原始和刻意调整的第二份内存包，校验原包形状、重复编码、解压和回退。这个探针没有客户端连接，不测真实网络吞吐。
 
@@ -225,6 +241,22 @@ python -B nut/tests/profile_view.py $lab --name diagnosis
 ## 本地构建与验证
 
 使用 JDK 8 启动 Gradle，另需 Gradle 可识别的 JDK 17 编译 buildSrc。分开执行 `gradlew.bat setupCrucible` 和 `gradlew.bat buildPackages`。输出位于 `build/distributions`。修改 patches 后需重新应用补丁并检查生成的 eclipse/cauldron 源码。
+
+### 复建已冻结的 1.3 核心
+
+归档 JAR 对应 `a023bc822c1c6eb19168962729269ba30ea6870f`，树对象为 `18cc9249e0ca3b13274830ddca1148eaf3ab34cd`。当前分支另含回归工具和最终说明。版本号取决于本地分支名。在本地新克隆中使用 `nut/core-1.3`，保留原工作树和后续说明。
+
+```powershell
+git clone --no-checkout --no-hardlinks --branch main . ../CrucibleNut-rebuild-a023bc8
+if ($LASTEXITCODE) { throw 'clone failed' }
+Set-Location ../CrucibleNut-rebuild-a023bc8
+git switch -c nut/core-1.3 a023bc822c1c6eb19168962729269ba30ea6870f
+if ($LASTEXITCODE) { throw 'checkout failed' }
+git rev-parse --abbrev-ref HEAD
+git rev-parse 'HEAD^{tree}'
+```
+
+再按下方 Gradle 步骤配置独立环境。JAR 的 ZIP 时间戳可能变化，核对已实测字节使用[阶段报告中的摘要和校验方法](1.3阶段报告.md)。实验开关与测量方式见本页上半部分及 [1.3 验证记录](1.3验证记录.md)。
 
 ### 复建已冻结的 1.2 核心
 
