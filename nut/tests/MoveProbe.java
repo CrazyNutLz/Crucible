@@ -83,10 +83,41 @@ public final class MoveProbe implements Listener {
             } else {
                 ++written;
                 ++pushes[index];
+                if (CHECK_LINKS) pairedRead(dim);
             }
         } catch (Exception | LinkageError failure) {
             if (++invalid == 1) reason = failure instanceof IllegalStateException
                     ? failure.getMessage() : failure.getClass().getName();
+        }
+    }
+
+    // Positive control only. Pair neighboring dimensions. On every chest push
+    // examine an existing, ticketed chest in the other dimension on this
+    // thread. Different signatures by direction detect source/target swaps.
+    private static final boolean CHECK_LINKS = Boolean.getBoolean("nut.lab.verifyLinks");
+
+    private void pairedRead(int dim) throws Exception {
+        ClassLoader loader = Bukkit.getServer().getClass().getClassLoader();
+        Class<?> manager = Class.forName("net.minecraftforge.common.DimensionManager", false, loader);
+        int target = 1100 + (dim ^ 1);
+        Object other = manager.getMethod("getWorld", int.class).invoke(null, target);
+        org.bukkit.World paired = Bukkit.getWorld("PERSONAL_DIM_" + target);
+        need(paired != null && paired.isChunkLoaded(0, 0)
+                && paired.getClass().getMethod("getHandle").invoke(paired) == other, "paired-world");
+        Class<?> world = Class.forName("net.minecraft.world.World", false, loader);
+        Class<?>[] types = {int.class, int.class, int.class};
+        Object[] at = {4, 103, 1};
+        java.lang.reflect.Method data = world.getMethod("func_72805_g", types);
+        int meta = (Integer) data.invoke(other, at);
+        need(0 <= meta && meta <= 15, "paired-data");
+        if ((dim & 1) == 0) {
+            Object block = world.getMethod("func_147439_a", types).invoke(other, at);
+            Object tile = world.getMethod("func_147438_o", types).invoke(other, at);
+            need(block != null && block.getClass().getName().equals("net.minecraft.block.BlockChest")
+                    && tile != null && tile.getClass().getName().equals("net.minecraft.tileentity.TileEntityChest"),
+                    "paired-chest");
+        } else {
+            need(meta == (Integer) data.invoke(other, at), "paired-data-changed");
         }
     }
 

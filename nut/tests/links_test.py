@@ -1,7 +1,7 @@
 from copy import deepcopy
 import unittest
 
-from report_links import bounds, group_ids, verify
+from report_links import bounds, group_ids, positive_control, verify
 
 
 def window(number=1):
@@ -45,6 +45,26 @@ class WorldLinksTest(unittest.TestCase):
         for text in (source + "\n" + source, source.rsplit("\n", 1)[0], source + "\n" + window(3)):
             with self.assertRaises(RuntimeError):
                 verify(text, 1)
+
+    def test_link_control(self):
+        header = {"unknown": (0,) * 4, "overflow": (0,) * 4}
+        dims = {1100, 1101}
+        first = {(1100, 1101): (2, 2, 2, 2), (1101, 1100): (1, 0, 2, 0)}
+        second = {(1101, 1100): (1, 0, 2, 0)}
+        records = [(header, dims, first), (header, dims, second)]
+        text = "\n".join(f"NutProbe moves round={i} read=0 written={n} complete=0" for i, n in enumerate((0, 3, 4)))
+        positive_control(records, text, 2, 2)
+        for key, value in (("overflow", (1, 0, 0, 0)), ("unknown", (0, 1, 0, 0))):
+            with self.assertRaises(RuntimeError):
+                positive_control([(dict(header, **{key: value}), dims, first), records[1]], text, 2, 2)
+        for edge, reads in (((1101, 1100), (1, 1, 1, 1)), ((1101, 1100), (1, 0, 1, 0)),
+                            ((1101, 1102), (1, 0, 2, 0)), ((1101, 1100), (0, 0, 0, 0))):
+            with self.assertRaises(RuntimeError):
+                positive_control([records[0], (header, dims, {edge: reads})], text, 2, 2)
+        for n, per, sample in ((2, 2, text.replace("written=3", "written=4")), (2, 3, text), (3, 2, text),
+                               (4, 2, text), (2, 2, text.replace("read=0", "read=1", 1))):
+            with self.assertRaises(RuntimeError):
+                positive_control(records, sample, n, per)
 
     def test_transitive_and_unloaded_targets(self):
         self.assertEqual(group_ids([-7, 0, 18, 19, 20], [(18, 19), (0, -8), (19, -8), (0, -8)]),

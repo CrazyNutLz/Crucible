@@ -436,6 +436,8 @@ def launch(folder, args):
         flags.append("-Dnut.profileParallel=true")
     if args.profile_links:
         flags.append("-Dnut.profileLinks=true")
+    if args.verify_links:
+        flags.append("-Dnut.lab.verifyLinks=true")
     if args.profile_server_events:
         flags.append("-Dnut.profileServerEvents=true")
     if args.profile_peaks:
@@ -677,6 +679,10 @@ def launch(folder, args):
         if args.profile_links:
             import report_links
             groups = report_links.verify(result, args.rounds)
+            if args.verify_links:
+                report_links.positive_control(groups, result, args.dimensions,
+                                              args.industrial_lines * args.industrial_batch)
+                print("verified paired world reads", args.dimensions * args.industrial_lines * args.industrial_batch)
             record["linkConsoleDigest"] = sha(output)
             (folder / "writer-run.json").write_text(json.dumps(record, indent=2), encoding="utf8")
             print("verified directional read windows", len(groups))
@@ -1069,6 +1075,7 @@ if __name__ == "__main__":
     parser.add_argument("--profile-parallel", action="store_true", help="replay time costs with per-tick barriers")
     parser.add_argument("--profile-peaks", action="store_true", help="keep four ordinary peaks and a save per window for local GC analysis")
     parser.add_argument("--profile-server-events", action="store_true", help="time server START/END and all outer ASM callbacks")
+    parser.add_argument("--verify-links", action="store_true", help="check the link counters against deliberate reads on chest pushes")
     parser.add_argument("--profile-links", action="store_true", help="count direct inter-world calls for offline grouping")
     parser.add_argument("--profile-queries", action="store_true", help="count world reads and per-machine chunk lookups")
     parser.add_argument("--profile-tile-checks", action="store_true", help="count and sample tile eligibility tests")
@@ -1129,6 +1136,9 @@ if __name__ == "__main__":
     require(not (args.packet_single_probe or args.packet_singles)
             or args.packet_workers is not None and args.industrial_lines and args.base and args.period >= 100,
             "S21 probe needs packet workers (0 for reference), an industrial base and at least 100 ticks")
+    require(not args.verify_links or args.profile_links and args.watch_moves and args.ticket_industry
+            and args.dimensions in range(2, 17, 2) and not args.fork_industry and not args.ae_lines
+            and not args.wireless_links, "paired read control requires an even number of simple ticketed test worlds")
     require(not args.profile_links or args.profile_queries and args.profile_parallel,
             "world links need query counts and scheduling replay")
     require(not args.profile_parallel or args.profile_phases, "scheduling replay needs per-phase costs")

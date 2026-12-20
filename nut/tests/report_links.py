@@ -88,6 +88,28 @@ def verify(text, expected):
     return result
 
 
+def positive_control(links, text, dimensions, per_world):
+    """Match both directions to each push on the known, isolated fixture."""
+    need(2 <= dimensions <= 16 and dimensions % 2 == 0 and per_world > 0, "invalid paired fixture")
+    totals = Counter()
+    pushes = 0
+    markers = [(int(a), int(b)) for a, b in re.findall(
+        r"NutProbe moves round=(\d+) read=0 written=(\d+) ", text)]
+    need(markers[:1] == [(0, 0)] and len(markers) == len(links) + 1, "incomplete push reports")
+    for number, (header, worlds, edges) in enumerate(links, 1):
+        need(not any(header["unknown"] + header["overflow"]), "unobserved control reads")
+        for (src, dst), reads in edges.items():
+            n = reads[0]
+            need(1100 <= src < 1100 + dimensions and dst == (src ^ 1) and src in worlds and dst in worlds,
+                 "unexpected paired direction")
+            need(n > 0 and reads == ((n, n, n, n) if src % 2 == 0 else (n, 0, 2 * n, 0)),
+                 "unexpected paired read signature")
+            totals[src] += n
+            pushes += n
+        need(markers[number] == (number, pushes), "control timing differs from physical pushes")
+    need(totals == {1100 + i: per_world for i in range(dimensions)}, "incomplete control directions")
+
+
 def group_ids(worlds, edges):
     """Undirected serialization constraint, retaining outside targets as connectors."""
     parent = {d: d for d in worlds}
@@ -154,7 +176,11 @@ def report(folder, skip=2, show=False):
     text = console.read_text("utf8", errors="replace")
     periods = option("rounds")
     need(0 <= skip < periods, "nothing after warmup")
-    links = verify(text, periods)[skip:]
+    links = verify(text, periods)
+    if "-Dnut.lab.verifyLinks=true" in flags:
+        positive_control(links, text, option("dimensions"), option("industrialLines") * option("industrialBatch"))
+        print("Positive control contains deliberate paired reads.")
+    links = links[skip:]
     replay = report_parallel.analyze(text, skip, periods)
     ticks = sum(row["ticks"] for row in replay)
     edges = Counter()
