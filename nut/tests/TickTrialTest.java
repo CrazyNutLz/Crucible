@@ -7,7 +7,45 @@ public final class TickTrialTest {
         if (!ok) throw new AssertionError();
     }
 
+    private static void invalid(Runnable task) {
+        try {
+            task.run();
+            throw new AssertionError("invalid trial accepted");
+        } catch (IllegalStateException expected) {}
+    }
+
+    private static void allocations() {
+        long[] counter = {1000};
+        TrialAllocations a = new TrialAllocations(100, () -> counter[0]);
+        invalid(() -> a.end(false, 0, 0));
+        invalid(() -> new TrialAllocations(100, () -> -1).begin());
+        a.begin();
+        invalid(a::begin);
+        counter[0] += 999999;
+        a.end(true, 1, 0);
+        for (int i = 0; i < 100; ++i) {
+            counter[0] += 123; // allocations outside the tick
+            a.begin();
+            counter[0] += 100 - i;
+            a.end(false, 0, i);
+            a.begin();
+            a.end(false, 1, i);
+        }
+        StringBuilder out = new StringBuilder();
+        a.append(out, " a", 0, 100);
+        a.append(out, " b", 1, 100);
+        expect(out.toString().equals(" aBytes=5050 aMedianBytes=50 aP95Bytes=95 aMaxBytes=100"
+                + " bBytes=0 bMedianBytes=0 bP95Bytes=0 bMaxBytes=0"));
+        out.setLength(0);
+        a.append(out, " a", 0, 0);
+        expect(out.toString().equals(" aBytes=0 aMedianBytes=0 aP95Bytes=0 aMaxBytes=0"));
+        a.begin();
+        --counter[0];
+        invalid(() -> a.end(false, 1, 0));
+    }
+
     public static void main(String[] args) {
+        allocations();
         expect(!TickTrial.enabled("control", false) && TickTrial.enabled("control", true));
         Random rng = new Random(123);
         for (int seed : new int[]{1, 21, 97, Integer.MAX_VALUE}) {

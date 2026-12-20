@@ -17,7 +17,7 @@ def arm(index, seed):
     return (x >= 0x80000000) ^ (pos >= 40) ^ (seed < 0)
 
 
-def verify(text, feature, seed, period, rounds):
+def verify(text, feature, seed, period, rounds, allocations=False):
     rows, _ = windows(text)
     sample = text.split("CONSOLE: Forcing save")[0]
     trials = [dict(re.findall(r"(\w+)=([^\s]+)", line)) for line in sample.splitlines()
@@ -35,6 +35,15 @@ def verify(text, feature, seed, period, rounds):
                     ("Count", "Ns", "MedianNs", "P95Ns", "P99Ns", "MaxNs")]
             check(amount == n and n > 0 and 0 <= mid <= p95 <= p99 <= peak <= nanos <= peak * n,
                   "inconsistent assignment or time")
+            fields = [key + f for f in ("Bytes", "MedianBytes", "P95Bytes", "MaxBytes")]
+            check([k in trial for k in fields] == [allocations] * 4, "allocation accounting mismatch")
+            if allocations:
+                size, typical, upper, maximum = [int(trial[f]) for f in fields]
+                m, p = (n - 1) // 2, (n * 95 - 1) // 100
+                low = typical * (p - m) + upper * (n - 1 - p) + maximum
+                high = typical * (1 + m) + upper * (p - m) + maximum * (n - 1 - p)
+                check(0 <= typical <= upper <= maximum and low <= size <= high,
+                      "inconsistent allocation sum or percentile")
             total += nanos
         check(abs(total / (period - 1) / 1e6 - float(tick["ordinaryMs"])) < .000051,
               "trial times disagree with ordinary ticks")
@@ -54,7 +63,8 @@ def report(folder, skip):
         return value
     text = (folder / "console.txt").read_text("utf8", errors="replace")
     results = verify(text, option("lab.trial"), int(option("lab.trialSeed")),
-                     int(option("tickReport")), int(option("lab.rounds")))
+                     int(option("tickReport")), int(option("lab.rounds")),
+                     "-Dnut.lab.trialAllocations=true" in record["flags"])
     check(0 <= skip < len(results), "no samples after warmup")
     rows = results[skip:]
     print("Ordinary ticks only, A = baseline, B = selected option. Window mean MSPT:")
@@ -69,6 +79,11 @@ def report(folder, skip):
         peak = max(int(r[k + "MaxNs"]) for r in rows) / 1e6
         print(k.upper(), "n", count, "mean", round(mean, 5), "window p50/95/99 medians",
               [round(q, 4) for q in quantiles], "peak", round(peak, 4))
+        if k + "Bytes" in rows[0]:
+            mean_bytes = sum(int(r[k + "Bytes"]) for r in rows) / count
+            sizes = [median(int(r[k + name + "Bytes"]) for r in rows) for name in ("Median", "P95")]
+            print(k.upper(), "main thread bytes/tick", round(mean_bytes, 1),
+                  "window p50/95 medians", sizes, "max", max(int(r[k + "MaxBytes"]) for r in rows))
 
 
 if __name__ == "__main__":

@@ -1528,7 +1528,7 @@
      public List getEntitiesWithinAABBExcludingEntity(Entity p_94576_1_, AxisAlignedBB p_94576_2_, IEntitySelector p_94576_3_)
      {
 -        ArrayList arraylist = new ArrayList();
-+        ArrayList arraylist = new ArrayList(30); // Thermos - force minimal size
++        ArrayList arraylist = io.github.crucible.nut.EntityQueryLists.excluding(p_94576_1_, p_94576_2_, p_94576_3_);
          int i = MathHelper.floor_double((p_94576_2_.minX - MAX_ENTITY_RADIUS) / 16.0D);
          int j = MathHelper.floor_double((p_94576_2_.maxX + MAX_ENTITY_RADIUS) / 16.0D);
          int k = MathHelper.floor_double((p_94576_2_.minZ - MAX_ENTITY_RADIUS) / 16.0D);
@@ -1537,7 +1537,7 @@
          int k = MathHelper.floor_double((p_82733_2_.minZ - MAX_ENTITY_RADIUS) / 16.0D);
          int l = MathHelper.floor_double((p_82733_2_.maxZ + MAX_ENTITY_RADIUS) / 16.0D);
 -        ArrayList arraylist = new ArrayList();
-+        ArrayList arraylist = new ArrayList(40);
++        ArrayList arraylist = io.github.crucible.nut.EntityQueryLists.typed(p_82733_1_, p_82733_2_, p_82733_3_);
  
          for (int i1 = i; i1 <= j; ++i1)
          {

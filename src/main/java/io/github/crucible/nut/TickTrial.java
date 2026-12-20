@@ -20,7 +20,7 @@ public final class TickTrial {
         if (feature.isEmpty()) return null;
         int window = Integer.getInteger("nut.tickReport", 0);
         if (!("tileCursor".equals(feature) || "worldListeners".equals(feature) || "control".equals(feature)
-                || "tileLookahead".equals(feature)
+                || "tileLookahead".equals(feature) || "smallEntityQueries".equals(feature)
                 || "chunkSlots".equals(feature) && Boolean.getBoolean("nut.compactChunkIndex"))
                 || "tileCursor".equals(feature) && Boolean.getBoolean("nut.tileLookahead")
                 || window < 100 || window > 12000 || Boolean.getBoolean("nut." + feature)) {
@@ -47,6 +47,7 @@ public final class TickTrial {
 
     private final String feature;
     private final int seed;
+    private final TrialAllocations allocations;
     private final long[][] elapsed;
     private final int[] counts = new int[2];
     private final long[] totals = new long[2];
@@ -56,6 +57,7 @@ public final class TickTrial {
     TickTrial(String feature, int window, int seed) {
         this.feature = feature;
         this.seed = seed;
+        allocations = TrialAllocations.create(window);
         elapsed = new long[][]{new long[window], new long[window]};
         selected = arm(0, seed);
     }
@@ -78,6 +80,10 @@ public final class TickTrial {
         return ACTIVE == null || !ACTIVE.feature.equals(feature) ? fixed : ACTIVE.selected;
     }
 
+    public static void begin() {
+        if (ACTIVE != null && ACTIVE.allocations != null) ACTIVE.allocations.begin();
+    }
+
     static void record(long nanos, boolean save, boolean end) {
         if (ACTIVE == null) return;
         String stats = ACTIVE.step(nanos, save, end);
@@ -86,6 +92,7 @@ public final class TickTrial {
 
     String step(long nanos, boolean save, boolean end) {
         int slot = selected ? 1 : 0;
+        if (allocations != null) allocations.end(save, slot, counts[slot]);
         if (!save) {
             elapsed[slot][counts[slot]++] = nanos;
             totals[slot] += nanos;
@@ -104,6 +111,7 @@ public final class TickTrial {
                     .append(key).append("P95Ns=").append(n == 0 ? 0 : times[(n * 95 - 1) / 100])
                     .append(key).append("P99Ns=").append(n == 0 ? 0 : times[(n * 99 - 1) / 100])
                     .append(key).append("MaxNs=").append(n == 0 ? 0 : times[n - 1]);
+            if (allocations != null) allocations.append(out, key, i, n);
             totals[i] = 0;
             counts[i] = 0;
         }

@@ -472,12 +472,16 @@ def launch(folder, args):
         flags.append("-Dnut.saveEnergyCells=true")
     if args.chunk_slots:
         flags.append("-Dnut.chunkSlots=true")
+    if args.small_entity_queries:
+        flags.append("-Dnut.smallEntityQueries=true")
     if args.compact_index:
         flags.append("-Dnut.compactChunkIndex=true")
     if args.world_listeners:
         flags.append("-Dnut.worldListeners=true")
     if args.tick_trial:
         flags.extend(["-Dnut.lab.trial=" + args.tick_trial, "-Dnut.lab.trialSeed=" + str(args.trial_seed)])
+        if args.trial_allocations:
+            flags.append("-Dnut.lab.trialAllocations=true")
     if args.tile_cursor:
         flags.append("-Dnut.tileCursor=true")
     if args.tile_lookahead:
@@ -867,7 +871,7 @@ def launch(folder, args):
     require(len(probes) == len(rows) == args.rounds, (len(probes), len(rows)))
     if args.tick_trial:
         from report_trial import verify
-        verify(sample, args.tick_trial, args.trial_seed, args.period, args.rounds)
+        verify(sample, args.tick_trial, args.trial_seed, args.period, args.rounds, args.trial_allocations)
     if args.machines:
         checks = re.findall(r"NutProbe GT machines=(\d+) id=\d+ inputs=(\d+) running=(\d+) outputs=(\d+) EU=(\d+) timer0=(\d+)", sample)
         total = str(args.machines * args.dimensions)
@@ -1043,7 +1047,10 @@ if __name__ == "__main__":
     parser.add_argument("--compact-index", action="store_true", help="retire empty Thermos buckets and test replacements")
     parser.add_argument("--world-listeners", action="store_true", help="split typed world listener calls")
     parser.add_argument("--chunk-slots", action="store_true", help="trial a 4x4 coordinate-indexed chunk cache")
-    parser.add_argument("--tick-trial", choices=("control", "tileCursor", "tileLookahead", "worldListeners", "chunkSlots"),
+    parser.add_argument("--small-entity-queries", action="store_true", help="defer one-block hopper result arrays")
+    parser.add_argument("--trial-allocations", action="store_true", help="ordinary tick allocation counters by trial arm")
+    parser.add_argument("--tick-trial", choices=("control", "tileCursor", "tileLookahead", "worldListeners", "chunkSlots",
+                                                "smallEntityQueries"),
                         help="interleave two implementations on ordinary ticks, diagnostic only")
     parser.add_argument("--trial-seed", type=int, default=1, help="opposite signs reverse assignments")
     parser.add_argument("--tile-lookahead", action="store_true", help="speculate only the type of the tile two positions ahead")
@@ -1097,11 +1104,13 @@ if __name__ == "__main__":
             and not args.in_flight and not args.industrial_lines and args.unload_scenario in ("auto", "overlap")
             and not args.stall_ms), "staged failure needs an independent staged run with personal dimensions")
     require(not (args.chunk_slots or args.tick_trial == "chunkSlots") or args.compact_index, "chunk slots need compact index")
+    require(not args.trial_allocations or args.tick_trial, "allocation accounting needs an isolated tick trial")
     require(not args.tick_trial or args.watch_io and args.cpu_report and 100 <= args.period <= 12000
             and 0 < abs(args.trial_seed) <= 2147483647 and not args.record_ticks and not args.profile_stride
             and not (args.tick_trial == "worldListeners" and args.world_listeners)
             and not (args.tick_trial == "tileCursor" and (args.tile_cursor or args.tile_lookahead))
             and not (args.tick_trial == "tileLookahead" and args.tile_lookahead)
+            and not (args.tick_trial == "smallEntityQueries" and args.small_entity_queries)
             and not (args.tick_trial == "chunkSlots" and args.chunk_slots), "invalid tick trial")
     require(not args.record_ticks or args.cpu_report and args.watch_io, "recording needs CPU and I/O metadata")
     require(not args.worker_timings or args.cpu_report and args.workers, "worker timings need CPU report and workers")

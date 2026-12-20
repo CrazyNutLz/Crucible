@@ -82,6 +82,8 @@ with tempfile.TemporaryDirectory() as temp:
                    cwd=temp, check=True)
     run_test("HookShapeTest", str(dev), str(jar), classpath=listener_cp)
     for mode in ("false", "true"):
+        run_test("EntityQueryListsTest", classpath=dev_cp, flags=["-Dnut.smallEntityQueries=" + mode])
+    for mode in ("false", "true"):
         run_test("io.github.crucible.nut.ServerEventTest", classpath=listener_cp,
                  flags=["-Dnut.profileTicks=100", "-Dnut.profileServerEvents=" + mode])
         run_test("io.github.crucible.nut.WorldListenersTest", classpath=listener_cp,
