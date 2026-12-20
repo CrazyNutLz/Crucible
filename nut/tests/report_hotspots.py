@@ -45,7 +45,14 @@ def bounds(text, skip, until=None):
     return start, end
 
 
-def analyze(folder, recording, skip, top, method, until=None):
+def check_filters(top, method, allocated):
+    if not 1 <= top <= 200 or not re.fullmatch(r"[\w.$<>]*", method):
+        raise ValueError("Expected 1..200 rows and an optional method name")
+    if allocated and not re.fullmatch(r"(?:[\w.$]+|\[+(?:[ZBCDFIJS]|L[\w.$]+;))", allocated):
+        raise ValueError("Expected an exact JFR allocation type, including array descriptors")
+
+
+def analyze(folder, recording, skip, top, method, until=None, allocated=""):
     if (folder.parent != BUILD or not folder.name.startswith("nut-pack-") or folder.resolve() != folder
             or not recording.is_relative_to(BUILD) or recording.resolve() != recording
             or recording.suffix != ".jfr" or not recording.is_file()):
@@ -59,12 +66,11 @@ def analyze(folder, recording, skip, top, method, until=None):
         raise ValueError("Core identity mismatch")
     text = (folder / "console.txt").read_text("utf8", errors="replace")
     start, end = bounds(text, skip, until)
-    if not 1 <= top <= 200 or not re.fullmatch(r"[\w.$<>]*", method):
-        raise ValueError("Expected 1..200 rows and an optional method name")
+    check_filters(top, method, allocated)
     with tempfile.TemporaryDirectory(dir=BUILD, prefix="nut-hot-") as classes:
         subprocess.run(["javac", "-J-XX:ActiveProcessorCount=2", "-proc:none", "-d", classes, TOOL], check=True)
         subprocess.run(["java", "-XX:ActiveProcessorCount=2", "-Xmx384M", "-cp", classes, "HotStacks",
-                        recording, str(start), str(end), str(top), method, folder, jar.name], check=True)
+                        recording, str(start), str(end), str(top), method, folder, jar.name, allocated], check=True)
 
 
 if __name__ == "__main__":
@@ -75,5 +81,6 @@ if __name__ == "__main__":
     cli.add_argument("--until", type=int, help="last included lab round, omitting its partial final second")
     cli.add_argument("--top", default=20, type=int)
     cli.add_argument("--method", default="", help="require a frame with this substring")
+    cli.add_argument("--allocated", default="", help="restrict detailed output to this exact JFR allocation type")
     args = cli.parse_args()
-    analyze(args.lab.absolute(), args.recording.absolute(), args.skip, args.top, args.method, args.until)
+    analyze(args.lab.absolute(), args.recording.absolute(), args.skip, args.top, args.method, args.until, args.allocated)

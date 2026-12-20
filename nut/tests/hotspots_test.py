@@ -1,7 +1,7 @@
 import datetime
 import unittest
 
-from report_hotspots import bounds
+from report_hotspots import bounds, check_filters
 
 
 class HotBoundsTest(unittest.TestCase):
@@ -11,6 +11,13 @@ class HotBoundsTest(unittest.TestCase):
                      "[23:59:30] [Server thread/INFO] NutProbe round=1 events=70\n"
                      "[00:00:29] [Server thread/INFO] NutProbe round=2 events=70\n"
                      f"NutProbe checkpoint ms={self.end}\n")
+
+    def test_exact_type_filter(self):
+        for kind in ("", "net.minecraft.world.ChunkPosition", "java.util.HashMap$Node", "[I", "[[Ljava.lang.Object;"):
+            check_filters(20, "TileEntityHopper", kind)
+        for kind in ("x|y", "ab*cd", "java.util.Map ", "[", "[Lbad", "x\n"):
+            with self.assertRaises(ValueError):
+                check_filters(20, "", kind)
 
     def test_midnight_and_partial_seconds(self):
         for skip, elapsed in ((0, 119250), (1, 59250), (2, 250)):

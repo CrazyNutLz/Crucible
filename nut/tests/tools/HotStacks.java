@@ -134,6 +134,7 @@ public final class HotStacks {
         long start = Long.parseLong(args[1]), end = Long.parseLong(args[2]);
         int n = Integer.parseInt(args[3]);
         String filter = args[4];
+        String allocated = args.length > 7 ? args[7] : "";
         if (start >= end || n <= 0 || n > 200) throw new IllegalArgumentException("Invalid window or limit");
         Profile execution = new Profile(), allocations = new Profile(), nativeCalls = new Profile();
         Table cpuAll = new Table(), allocAll = new Table();
@@ -181,6 +182,7 @@ public final class HotStacks {
                 if (!filter.isEmpty() && names.stream().noneMatch(m -> m.contains(filter))) continue;
                 Profile dest = allocation ? allocations : java ? execution : nativeCalls;
                 String obj = allocation ? event.getClass("objectClass").getName() : null;
+                if (!allocated.isEmpty() && !allocated.equals(obj)) continue;
                 dest.record(names, group, trace.getFrames().get(0), obj, weight);
             }
         }
@@ -190,6 +192,7 @@ public final class HotStacks {
                 Instant.ofEpochMilli(first), Instant.ofEpochMilli(last), withoutStacks);
         cpuAll.print("all cpu", 32);
         allocAll.print("all allocation estimates in bytes", 32);
+        if (!allocated.isEmpty()) System.out.println("Detailed allocation type " + allocated);
         execution.print("cpu", n);
         allocations.print("allocation", n);
         nativeCalls.print("native", n);
