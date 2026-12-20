@@ -424,7 +424,7 @@ final class IndustrialProbe {
                 && (!branch || (Boolean) check.invoke(cable, south));
     }
 
-    String check(boolean build, int round, boolean finish) throws Exception {
+    String check(boolean build, int round, boolean finish, MoveProbe moves) throws Exception {
         require(Bukkit.isPrimaryThread(), "async industry observation");
         int anchors = 0, formed = 0, finished = 0, maxStep = 0, fed = 0, sent = 0, waiting = 0, made = 0, connected = 0;
         long generated = 0, left = 0, stored = 0, transported = 0, burned = 0, overhead = 0;
@@ -497,6 +497,7 @@ final class IndustrialProbe {
                     int inputs = upstream + items(in, Material.COBBLESTONE) + count(load, input, 4);
                     int pending = items(out, Material.STONE) + count(load, output, 1);
                     int delivered = items(box, Material.STONE);
+                    if (moves != null) moves.checkLane((d * lines + j) * LOADS + k, upstream, delivered);
                     int max = (Integer) get(load, "getMaxProgress");
                     int progress = (Integer) get(load, "getProgress");
                     require((max == 0 || max == 128) && inputs + pending + delivered + (max > 0 ? 1 : 0) == BATCH,

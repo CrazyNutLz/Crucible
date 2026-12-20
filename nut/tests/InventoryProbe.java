@@ -465,7 +465,7 @@ public final class InventoryProbe extends JavaPlugin implements Listener, Runnab
                     }
                 }
                 if (tickets) getLogger().info("NutProbe " + industry.verifyAdmission(round));
-                getLogger().info("NutProbe " + industry.check(build, round, round == expectedRounds));
+                getLogger().info("NutProbe " + industry.check(build, round, round == expectedRounds, moves));
                 if (moves != null) getLogger().info(moves.report(round));
                 int links = Integer.getInteger("nut.lab.wirelessLinks", 0);
                 if (links > 0) getLogger().info("NutProbe " + industry.wireless(links, build, round, round == expectedRounds));

@@ -17,7 +17,8 @@ public final class MoveProbe implements Listener {
     private final int worlds, lines, batch;
     private static final int LOADS = Boolean.getBoolean("nut.lab.forkIndustry") ? 2 : 1;
     private final int[] pulls, pushes;
-    private int read, written, invalid;
+    private int read, written, invalid, observed, emptied, complete;
+    private Boolean redirected;
     private String reason = "none";
 
     MoveProbe(int worlds, int lines) {
@@ -89,9 +90,41 @@ public final class MoveProbe implements Listener {
         }
     }
 
+    // GTNH 2.9 redirects the pull helper. Require its signature on the
+    // running hopper, not just the presence of a mod on disk.
+    private static boolean redirectedPull() throws Exception {
+        ClassLoader loader = Bukkit.getServer().getClass().getClassLoader();
+        Class<?> hopper = Class.forName("net.minecraft.tileentity.TileEntityHopper", false, loader);
+        int found = 0;
+        for (java.lang.reflect.Method method : hopper.getDeclaredMethods()) {
+            if (!method.getName().endsWith("hodgepodge$moveFromHopperToInventory")) continue;
+            Class<?>[] params = method.getParameterTypes();
+            need(java.lang.reflect.Modifier.isStatic(method.getModifiers()) && method.getReturnType() == boolean.class
+                    && params.length == 4 && params[0].getName().equals("net.minecraft.tileentity.IHopper")
+                    && params[1].getName().equals("net.minecraft.inventory.IInventory")
+                    && params[2] == int.class && params[3] == int.class, "unexpected pull redirect");
+            ++found;
+        }
+        need(found <= 1, "multiple pull redirects");
+        return found == 1;
+    }
+
+    void checkLane(int index, int stock, int delivered) throws Exception {
+        if (redirected == null) redirected = redirectedPull();
+        need(observed == index && 0 <= stock && stock <= batch && 0 <= delivered && delivered <= batch - stock,
+                "move balance");
+        if (pulls[index] != (redirected ? 0 : batch - stock) || pushes[index] != delivered) {
+            // Diagnostics must not interrupt the regular save and shutdown path.
+            if (++invalid == 1) reason = "lane-" + index + "-stock-" + stock + "-delivered-" + delivered
+                    + "-pulls-" + pulls[index] + "-pushes-" + pushes[index];
+        }
+        ++observed;
+        emptied += batch - stock;
+        if (stock == 0 && delivered == batch) ++complete;
+    }
+
     String report(int round) throws Exception {
-        int complete = 0;
-        for (int i = 0; i < pulls.length; i++) if (pulls[i] == batch && pushes[i] == batch) ++complete;
+        need(observed == pulls.length && redirected != null, "incomplete lane audit");
         String stats;
         try {
             stats = (String) Class.forName(Bukkit.getServer().getClass().getPackage().getName()
@@ -101,7 +134,10 @@ public final class MoveProbe implements Listener {
             if (Boolean.getBoolean("nut.hopperOwners")) throw previousCore;
             stats = "chestOwners=0";
         }
-        return "NutProbe moves round=" + round + " read=" + read + " written=" + written
-                + " complete=" + complete + " invalid=" + invalid + " firstError=" + reason + " " + stats;
+        String result = "NutProbe moves round=" + round + " read=" + read + " written=" + written
+                + " complete=" + complete + " invalid=" + invalid + " firstError=" + reason + " " + stats
+                + " pullRedirect=" + redirected + " observed=" + observed + " removed=" + emptied;
+        observed = emptied = complete = 0;
+        return result;
     }
 }

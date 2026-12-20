@@ -989,7 +989,10 @@ def launch(folder, args):
         if args.watch_moves:
             import move_check
             machines = args.dimensions * args.industrial_lines * (2 if args.fork_industry else 1)
-            moves = move_check.verify(result, machines, args.industrial_batch, args.rounds, args.hopper_owners)
+            # GTNH 2.9.0's Hodgepodge redirects the pull helper before start.
+            # Require both its observed signature and the 1.2 event contract.
+            moves = move_check.verify(result, machines, args.industrial_batch, args.rounds, args.hopper_owners,
+                                      redirected=True)
             print("verified chest transfer events", moves)
     if args.ae_lines:
         ae_check.verify(result, folder, args)
