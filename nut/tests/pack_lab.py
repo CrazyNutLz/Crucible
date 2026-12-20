@@ -13,6 +13,7 @@ import time
 import zipfile
 
 from lab import ROOT, SEED, FILES
+from lab_kit import LabKit
 from level_check import compare, metadata, parse_items, unpack, unpack_bytes
 import region_check
 import ticket_check
@@ -100,12 +101,18 @@ def setup(args):
         (folder / ".refilled").touch()
     if not args.base or (args.base / ".unique").is_file():
         (folder / ".unique").touch()
+    args.kit = LabKit(BUILD, folder, args.lab_kit) if args.lab_kit else None
     with zipfile.ZipFile(args.archive) as z:
+        if args.kit:
+            check_tree(SEED / "libraries")
+            args.kit.install(z, SEED / "libraries")
         for name in z.namelist():
+            if args.kit and name in args.kit.files:
+                continue
             if name.startswith(("mods/", "config/", "serverutilities/", "libraries/", "forge-",
                                 "minecraft_server.", "lwjgl3ify-forgePatches.jar")):
                 z.extract(name, folder)
-    for name in ("libraries", "falsepattern"):
+    for name in (("falsepattern",) if args.kit else ("libraries", "falsepattern")):
         check_tree(SEED / name)
         shutil.copytree(SEED / name, folder / name, dirs_exist_ok=True)
     for name in ("crucible-java9args.txt", "eula.txt", "spigot.yml", "Crucible.yml", *FILES):
@@ -543,6 +550,9 @@ def launch(folder, args):
             require(after == before or after == expected, "MOD hash mismatch")
     result = log()
     require(proc.returncode == 0 and "Stopping server" in result and "Unloading dimension" in result, output)
+    if args.kit:
+        args.kit.finish()
+        print("verified independent kit returned", len(args.kit.files), "files")
     if args.record_ticks:
         require((folder / "ordinary.jfr").stat().st_size > 0, "missing local diagnostic")
     audit = result
@@ -907,6 +917,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("archive", type=Path)
     parser.add_argument("jar", type=Path)
+    parser.add_argument("--lab-kit", help="reuse verified test copies of unchanged JARs and libraries, one fresh lab at a time")
     parser.add_argument("--dimensions", type=int, default=16)
     parser.add_argument("--cycle-worlds", type=int, default=0, help="empty and hotload N private worlds twice after sampling")
     parser.add_argument("--cycle-snapshots", action="store_true", help="capture unload output before hotload, validation only")
