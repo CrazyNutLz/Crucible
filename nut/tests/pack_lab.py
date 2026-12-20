@@ -291,6 +291,38 @@ def verify_cycles(folder, result, args):
               args.machines * args.cycle_worlds, "including backups, clocks and inventory edits")
 
 
+def start_tick_recording(proc, folder):
+    """The live Popen here belongs to the freshly created, standalone child only."""
+    recorder = shutil.which("jcmd")
+    java = shutil.which("java")
+    require(recorder and java and Path(java).resolve().parent == Path(recorder).resolve().parent,
+            "select java and jcmd from the same JDK")
+    dest = folder / "ordinary.jfr"
+    config = folder / "ordinary.jfc"
+    require(folder.resolve() == folder and folder.parent == BUILD and folder.name.startswith("nut-pack-")
+            and (folder / ".isolated").is_file() and not (folder / ".passed").exists()
+            and not dest.exists() and not config.exists(), "record only the current fresh lab")
+    with config.open("x", encoding="utf8") as settings:
+        settings.write("""<configuration version="2.0" label="Isolated tick samples">
+  <event name="jdk.JVMInformation"><setting name="enabled">true</setting>
+    <setting name="period">beginChunk</setting></event>
+  <event name="jdk.DataLoss"><setting name="enabled">true</setting></event>
+  <event name="jdk.ExecutionSample"><setting name="enabled">true</setting>
+    <setting name="period">2 ms</setting></event>
+  <event name="jdk.NativeMethodSample"><setting name="enabled">true</setting>
+    <setting name="period">10 ms</setting></event>
+  <event name="jdk.ObjectAllocationSample"><setting name="enabled">true</setting>
+    <setting name="throttle">200/s</setting><setting name="stackTrace">true</setting></event>
+</configuration>
+""")
+    require(proc.poll() is None, "lab JVM has exited")
+    result = subprocess.run([recorder, str(proc.pid), "JFR.start", "name=NutLab", "settings=" + str(config),
+                             "filename=" + str(dest), "maxsize=96m", "dumponexit=true"],
+                            cwd=folder, capture_output=True, timeout=30, check=True)
+    require(b"Started recording" in result.stdout, "JFR did not acknowledge start")
+    print("tick sampling enabled for the current isolated run", flush=True)
+
+
 def launch(folder, args):
     flags = ["-Dnut.lab.root=" + str(folder), "-Dnut.lab.seed=" + str(not args.base).lower(),
              "-Dnut.lab.dimensions=" + str(args.dimensions), "-Dnut.gzipWorkers=" + str(args.workers),
@@ -412,6 +444,8 @@ def launch(folder, args):
         record = {"jar": jar_hash, "mods": hashlib.sha256(mods_key).hexdigest(), "metrics": 2,
                   "base": args.base.name if args.base else None, "priority": priority,
                   "jvm": cmd[1:6], "flags": flags[1:]}
+        if args.record_ticks:
+            record["recording"] = "ordinary.jfr"
         (folder / "writer-run.json").write_text(json.dumps(record, indent=2), encoding="utf8")
     print("jar", jar_hash, "mods", len(before), "lab process", priority, "flags", flags[1:], flush=True)
     with output.open("wb") as stream:
@@ -436,6 +470,8 @@ def launch(folder, args):
             raise RuntimeError("Not observed: " + needle + " in " + str(output))
         try:
             wait_for("NutProbe ready", 600)
+            if args.record_ticks:
+                start_tick_recording(proc, folder)
             if args.unload_scenario == "stop":
                 point = "NutProbe explicitForgeQueued" if args.duplicate_forge else "[NutUnload] dim=1 action=defer"
                 sample = wait_for(point, 120 + args.period / 5)
@@ -472,6 +508,8 @@ def launch(folder, args):
             require(after == before or after == expected, "MOD hash mismatch")
     result = log()
     require(proc.returncode == 0 and "Stopping server" in result and "Unloading dimension" in result, output)
+    if args.record_ticks:
+        require((folder / "ordinary.jfr").stat().st_size > 0, "missing local diagnostic")
     audit = result
     if args.stage_failure:
         expected = "Refusing unload after staged Anvil failure in dimension 1100"
@@ -832,6 +870,7 @@ if __name__ == "__main__":
     parser.add_argument("--cycle-snapshots", action="store_true", help="capture unload output before hotload, validation only")
     parser.add_argument("--cpu-report", action="store_true", help="sample live JVM threads after the last flush and log GC")
     parser.add_argument("--watch-io", action="store_true", help="observe idle queue on ticks without flushing")
+    parser.add_argument("--record-ticks", action="store_true", help="local-only JFR after readiness, use --cpu-report --watch-io")
     parser.add_argument("--normal-process", action="store_true", help="use normal priority for this isolated Windows JVM")
     parser.add_argument("--machines", type=int, default=0, help="GT LV electric furnaces per synthetic private world")
     parser.add_argument("--in-flight", action="store_true", help="stop during a second furnace recipe, then retest with --base")
@@ -921,6 +960,7 @@ if __name__ == "__main__":
     require(not args.stage_failure or (args.stage_regions and args.dimensions and not args.cycle_worlds
             and not args.in_flight and not args.industrial_lines and args.unload_scenario in ("auto", "overlap")
             and not args.stall_ms), "staged failure needs an independent staged run with personal dimensions")
+    require(not args.record_ticks or args.cpu_report and args.watch_io, "recording needs CPU and I/O metadata")
     require(not args.worker_timings or args.cpu_report and args.workers, "worker timings need CPU report and workers")
     require(not (args.shared_checksums or args.compact_gzip_buffers) or args.shared_list_blocks,
             "shared metadata tests require shared list blocks")

@@ -22,6 +22,8 @@ def measure(folder, skip):
     identity, timing = compare_lab.read(folder, skip, quiet=True)
     metadata = json.loads((folder / "writer-run.json").read_text("utf8"))
     require(metadata.get("base") and metadata.get("metrics") == 2, "need a common stopped seed and current counters")
+    require("recording" not in metadata and not (folder / "ordinary.jfr").exists(),
+            "exclude JFR diagnostics from performance comparisons")
     jars = list(folder.glob("Crucible-*-server.jar"))
     require(len(jars) == 1 and jars[0].resolve() == folder.resolve() / jars[0].name, "ambiguous core in lab")
     require(hashlib.sha256(jars[0].read_bytes()).hexdigest() == metadata["jar"], "tested core changed")

@@ -1,0 +1,29 @@
+import datetime
+import unittest
+
+from report_hotspots import bounds
+
+
+class HotBoundsTest(unittest.TestCase):
+    def setUp(self):
+        self.end = int(datetime.datetime(2025, 1, 2, 0, 0, 30, 250000).timestamp() * 1000)
+        self.text = ("[23:58:30] [Server thread/INFO] NutProbe ready seed=false\n"
+                     "[23:59:30] [Server thread/INFO] NutProbe round=1 events=70\n"
+                     "[00:00:29] [Server thread/INFO] NutProbe round=2 events=70\n"
+                     f"NutProbe checkpoint ms={self.end}\n")
+
+    def test_midnight_and_partial_seconds(self):
+        for skip, elapsed in ((0, 119250), (1, 59250), (2, 250)):
+            self.assertEqual(bounds(self.text, skip), (self.end - elapsed, self.end))
+
+    def test_unmatched_windows(self):
+        for text, skip in ((self.text, -1), (self.text, 3), (self.text + self.text, 1),
+                           (self.text.replace("round=1", "round=10"), 1),
+                           (self.text.replace("23:59:30", "00:00:30"), 1),
+                           (self.text.replace("23:59:30", "13:59:30"), 1)):
+            with self.assertRaises(ValueError):
+                bounds(text, skip)
+
+
+if __name__ == "__main__":
+    unittest.main()
