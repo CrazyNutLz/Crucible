@@ -519,6 +519,9 @@ def launch(folder, args):
         flags.append("-Dnut.directRegistryCheck=true")
     if args.cpu_report:
         flags.append("-Xlog:gc=info:file=gc-lab.log:time,uptime,level,tags")
+    if args.lab_collector:
+        from report_collectors import OPTIONS
+        flags.append(OPTIONS[args.lab_collector])
     cmd = ["java", "-XX:ActiveProcessorCount=4", "-Xms1G", "-Xmx9G", "-Duser.language=en",
            "-Dcrucible.skipLibraryVerification=true", *flags, "@crucible-java9args.txt", "-jar", args.jar.name, "nogui"]
     output = folder / "console.txt"
@@ -1011,6 +1014,9 @@ def launch(folder, args):
             print("verified chest transfer events", moves)
     if args.ae_lines:
         ae_check.verify(result, folder, args)
+    if args.lab_collector:
+        from report_collectors import seal
+        seal(folder, Path(shutil.which("java")).resolve(strict=True), args.lab_collector)
     print("events", probes, "level.dat", len(files), "MOD hashes unchanged")
     for k in ("worldPassMs", "chunksMs", "levelMs", "fmlMs", "chunkProviderMs", "otherWorldMs", "configMs"):
         if k in rows[0]:
@@ -1105,6 +1111,8 @@ if __name__ == "__main__":
     parser.add_argument("--watch-moves", action="store_true", help="audit hopper move events in a stocked fixture")
     parser.add_argument("--hopper-owners", action="store_true", help="use the just-resolved owner of an exact chest")
     parser.add_argument("--small-entity-queries", action="store_true", help="defer one-block hopper result arrays")
+    parser.add_argument("--lab-collector", choices=("g1", "parallel"),
+                        help="isolated JVM comparison only, explicit GC flag with verified log")
     parser.add_argument("--tick-series", action="store_true", help="ordered tick durations in the local lab log")
     parser.add_argument("--trial-allocations", action="store_true", help="ordinary tick allocation counters by trial arm")
     parser.add_argument("--tick-trial", choices=("control", "worldListeners", "chunkSlots",
@@ -1165,6 +1173,10 @@ if __name__ == "__main__":
             and not args.in_flight and not args.industrial_lines and args.unload_scenario in ("auto", "overlap")
             and not args.stall_ms), "staged failure needs an independent staged run with personal dimensions")
     require(not (args.chunk_slots or args.tick_trial == "chunkSlots") or args.compact_index, "chunk slots need compact index")
+    require(not args.lab_collector or args.tick_series and args.industrial_lines and args.base and args.seed_industry
+            and not args.normal_process and not args.tick_trial and not args.watch_moves
+            and not args.record_ticks and not args.profile_stride,
+            "collector study requires fresh industrial workload at reduced priority with only tick series")
     require(not args.tick_series or args.watch_io and args.cpu_report and 100 <= args.period <= 12000,
             "tick series needs CPU, writer and tick counters")
     require(not args.trial_allocations or args.tick_trial, "allocation accounting needs an isolated tick trial")
