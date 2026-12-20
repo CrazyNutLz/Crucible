@@ -279,39 +279,35 @@ public class CauldronHooks {
 
     public static boolean canTileEntityTick(TileEntity tileEntity, World world) {
         if (tileEntity == null || world.tileentityConfig == null) return false;
-        if (MinecraftServer.tileEntityConfig.skipTileEntityTicks.getValue()) {
-            TileEntityCache teCache = tileEntityCache.get(tileEntity.getClass());
-            if (teCache == null) {
-                String teConfigPath = tileEntity.getClass().getName().replace(".", "-");
-                teConfigPath = teConfigPath.replaceAll("[^A-Za-z0-9\\-]", ""); // Fix up odd class names to prevent YAML errors
-                teCache = new TileEntityCache(tileEntity.getClass(), world.getWorldInfo().getWorldName().toLowerCase(), teConfigPath, world.tileentityConfig.getBoolean(teConfigPath + ".tick-no-players", false), world.tileentityConfig.getInt(teConfigPath + ".tick-interval", 1));
-                tileEntityCache.put(tileEntity.getClass(), teCache);
-            }
+        if (!MinecraftServer.tileEntityConfig.skipTileEntityTicks.getValue()) return true;
+        TileEntityCache entry = tileEntityCache.get(tileEntity.getClass());
+        if (entry == null) entry = configureTile(tileEntity, world);
 
-            // Tick with no players near?
-            if (!teCache.tickNoPlayers && !world.isActiveBlockCoord(tileEntity.xCoord, tileEntity.zCoord)) {
-                return false;
-            }
+        // These fields can be reloaded and the map itself is public. Read them
+        // for every visit, in particular across a callback to isActiveBlockCoord.
+        if (!entry.tickNoPlayers && !world.isActiveBlockCoord(tileEntity.xCoord, tileEntity.zCoord)) return false;
+        if (entry.tickInterval > 0 && due(world.getWorldInfo().getWorldTotalTime(), entry.tickInterval)) return true;
+        return tileUnloading(tileEntity, world);
+    }
 
-            // Skip tick interval
-            if (teCache.tickInterval > 0 && due(world.getWorldInfo().getWorldTotalTime(), teCache.tickInterval)) {
-                return true;
-            }
+    // Keep class-name sanitization, YAML lookups and unload handling off the
+    // normal admission path. A first encounter is still initialized in place.
+    private static TileEntityCache configureTile(TileEntity tileEntity, World world) {
+        String path = tileEntity.getClass().getName().replace(".", "-").replaceAll("[^A-Za-z0-9\\-]", "");
+        TileEntityCache entry = new TileEntityCache(tileEntity.getClass(),
+                world.getWorldInfo().getWorldName().toLowerCase(), path,
+                world.tileentityConfig.getBoolean(path + ".tick-no-players", false),
+                world.tileentityConfig.getInt(path + ".tick-interval", 1));
+        tileEntityCache.put(tileEntity.getClass(), entry);
+        return entry;
+    }
 
-            if (world.chunkProvider instanceof ChunkProviderServer) // Thermos - allow the server to tick tiles that are trying to unload
-            {
-                ChunkProviderServer cps = ((ChunkProviderServer) world.chunkProvider);
-                if (cps.chunksToUnload.contains(tileEntity.xCoord >> 4, tileEntity.zCoord >> 4)) {
-                    Chunk c = cps.getChunkIfLoaded(tileEntity.xCoord >> 4, tileEntity.zCoord >> 4);
-                    if (c != null) {
-                        return c.lastAccessedTick < 2L;
-                    }
-                }
-            }
-
-            return false;
-        }
-        return true;
+    private static boolean tileUnloading(TileEntity tileEntity, World world) {
+        if (!(world.chunkProvider instanceof ChunkProviderServer)) return false;
+        ChunkProviderServer cps = (ChunkProviderServer) world.chunkProvider;
+        if (!cps.chunksToUnload.contains(tileEntity.xCoord >> 4, tileEntity.zCoord >> 4)) return false;
+        Chunk c = cps.getChunkIfLoaded(tileEntity.xCoord >> 4, tileEntity.zCoord >> 4);
+        return c != null && c.lastAccessedTick < 2L;
     }
 
     public static boolean canUpdate(TileEntity tileEntity) {

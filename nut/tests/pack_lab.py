@@ -413,6 +413,8 @@ def launch(folder, args):
         flags.append("-Dnut.directTagWrite=true")
     if args.compact_index:
         flags.append("-Dnut.compactChunkIndex=true")
+    if args.tile_cursor:
+        flags.append("-Dnut.tileCursor=true")
     if args.fast_intervals:
         flags.append("-Dnut.fastIntervals=true")
     if args.single_ticket:
@@ -922,6 +924,7 @@ if __name__ == "__main__":
     parser.add_argument("--reserve-tile-tags", action="store_true", help="pre-size exact GT machine NBT maps")
     parser.add_argument("--direct-tag-write", action="store_true", help="iterate plain NBT map entries once")
     parser.add_argument("--compact-index", action="store_true", help="retire empty Thermos buckets and test replacements")
+    parser.add_argument("--tile-cursor", action="store_true", help="reuse exact list bound within a single tile visit")
     parser.add_argument("--fast-intervals", action="store_true", help="avoid division by one without skipping clock reads")
     parser.add_argument("--single-ticket", action="store_true", help="one weak-map lookup per persistent ticket query")
     parser.add_argument("--carry-registry", action="store_true", help="check first-world revalidation across silent saves")

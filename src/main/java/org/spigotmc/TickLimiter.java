@@ -1,6 +1,15 @@
 package org.spigotmc;
 
 public class TickLimiter {
+    private static final boolean TILE_CURSOR = Boolean.getBoolean("nut.tileCursor");
+
+    /** Only these exact implementations have non-reentrant size/get and budget checks. */
+    public static boolean simpleTileList(java.util.List<?> list, TickLimiter limiter) {
+        if (!TILE_CURSOR || list == null || limiter == null || limiter.getClass() != TickLimiter.class) return false;
+        Class<?> type = list.getClass();
+        return type == java.util.ArrayList.class || type == io.github.crucible.util.HashedArrayList.class;
+    }
+
     private final int maxTime;
     private long startTime;
     private int tick;
