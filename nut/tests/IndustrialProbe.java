@@ -283,9 +283,15 @@ final class IndustrialProbe {
         return (Integer) read(v, "field_77994_a");
     }
 
-    private static int x(int i) { return 1 + 5 * (i % 3); }
+    private static final boolean SPAN = Boolean.getBoolean("nut.lab.spanIndustry");
+    private static int x(int i) {
+        if (!SPAN) return 1 + 5 * (i % 3);
+        // Keep the first line local. Split at the generator, cable pair, or
+        // receiver on the east edge, and at the receiver on the west edge.
+        return i % 3 == 0 ? 1 : i % 3 == 1 ? 15 - (i / 3 % 3) : -3;
+    }
     private static int y(int i) { return 105 + 6 * (i / 15); }
-    private static int z(int i) { return 1 + 3 * ((i / 3) % 5); }
+    private static int z(int i) { return (SPAN && i % 3 == 2 ? 2 : 1) + 3 * ((i / 3) % 5); }
 
     int fill() throws Exception {
         require(Bukkit.isPrimaryThread(), "async fuel");

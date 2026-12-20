@@ -86,6 +86,8 @@ def setup(args):
     if args.industrial_lines:
         (folder / ".industrial").write_text(str(args.industrial_lines))
         (folder / ".industrial-batch").write_text(str(args.industrial_batch))
+        if args.span_industry:
+            (folder / ".span-industry").touch()
         if args.wireless_links:
             (folder / ".wireless-links").write_text(str(args.wireless_links))
     if args.ae_lines:
@@ -147,6 +149,8 @@ def setup(args):
         industrial = previous / ".industrial"
         require((int(industrial.read_text()) if industrial.is_file() else 0) == (0 if args.seed_industry else args.industrial_lines),
                 "different industrial workload")
+        require((previous / ".span-industry").is_file() == (args.span_industry and not args.seed_industry),
+                "different industrial chunk layout")
         wireless = previous / ".wireless-links"
         require((int(wireless.read_text()) if wireless.is_file() else 0) == (0 if args.seed_industry else args.wireless_links),
                 "different wireless layout")
@@ -369,6 +373,8 @@ def launch(folder, args):
     if args.industrial_lines:
         flags.append("-Dnut.lab.industrialLines=" + str(args.industrial_lines))
         flags.append("-Dnut.lab.industrialBatch=" + str(args.industrial_batch))
+        if args.span_industry:
+            flags.append("-Dnut.lab.spanIndustry=true")
         if args.wireless_links:
             flags.append("-Dnut.lab.wirelessLinks=" + str(args.wireless_links))
         flags.append("-Dnut.lab.partialBlast=" + str(args.partial_blast).lower())
@@ -924,6 +930,7 @@ if __name__ == "__main__":
     parser.add_argument("--poll-io", action="store_true")
     parser.add_argument("--pack-items", action="store_true")
     parser.add_argument("--seed-industry", action="store_true", help="build new lines on a passed marker-only base")
+    parser.add_argument("--span-industry", action="store_true", help="place GT power lines across both signed X chunk boundaries")
     parser.add_argument("--industrial-batch", type=int, default=4, help="items per line, metered steam every 600 ticks")
     parser.add_argument("--wireless-links", type=int, default=0, help="independent wireless links per pair of industrial dimensions")
     parser.add_argument("--ae-lines", type=int, default=0, help="independent ME drive/port networks per world")
@@ -1038,6 +1045,7 @@ if __name__ == "__main__":
     require(0 <= args.dimensions <= 256 and args.rounds >= 3 and args.period >= 60, "invalid scenario")
     require(args.dimensions <= 32 or args.compact, "use --compact above 32 synthetic dimensions")
     require(0 <= args.machines <= 2048 and args.machines * args.dimensions <= 8192, "invalid GT load")
+    require(not args.span_industry or args.industrial_lines >= 3, "spanning requires at least three lines")
     require(not args.seed_industry or args.industrial_lines and args.base, "seed industry needs a marker-only base")
     args.build_industry = bool(args.industrial_lines and (args.seed_industry or not args.base))
     duration = args.period * args.rounds

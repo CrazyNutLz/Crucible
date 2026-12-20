@@ -81,12 +81,14 @@ def check_industrial(source):
     """Mutate decoded copies only, keeping the actual region file immutable."""
     import json
     from industrial_check import check_chunk
+    import industrial_layout
 
-    region = source / "World/PERSONAL_DIM_1100/region/r.0.0.mca"
+    region = source / "World/PERSONAL_DIM_1100/region"
+    span = (source / ".span-industry").is_file()
     count = int((source / ".industrial").read_text())
     state = json.loads((source / ".industry.json").read_text())
-    original = next(t[b"TileEntities"] for x, z, t in region_check.chunks(region) if not x and not z)
-    check_chunk(original, count, state)
+    original = industrial_layout.all_tiles(industrial_layout.read_chunks(region, span))
+    check_chunk(original, count, state, span)
     energy = next(t[b"mStoredEnergy"] for t in original if (t[b"x"], t[b"y"], t[b"z"]) == (4, 105, 1))
     invalid_stack = {b"Slot": 0, b"id": 1, b"Damage": 0, b"Count": 65}
     duplicate = invalid_stack.copy()
@@ -103,6 +105,9 @@ def check_industrial(source):
              ((2, 105, 1), b"mConnections", 16, "cable disconnected"),
              ((4, 106, 1), b"Items", [{b"Count": 1}], "hopper inventory"),
              ((4, 95, 4), b"id", b"wrong", "missing anchor")]
+    if span:
+        edits.append(((-3, 105, 2), b"mFacing", 4, "turbine state"))
+        edits.append(((16, 105, 1), b"mConnections", 0, "cable disconnected"))
     if int(state["completed"]):
         edits.append(((8, 201, 8), b"Inventory", [], "multi-block products"))
         edits.append(((8, 201, 8), b"mOutputItem2", {b"id": 1, b"Damage": 0, b"Count": 1}, "stale pending"))
@@ -114,7 +119,7 @@ def check_industrial(source):
         tile, = (t for t in tiles if (t[b"x"], t[b"y"], t[b"z"]) == pos)
         tile[key] = value
         try:
-            check_chunk(tiles, count, state)
+            check_chunk(tiles, count, state, span)
         except RuntimeError as error:
             if reason not in str(error):
                 raise

@@ -2,6 +2,7 @@
 import json
 import re
 import region_check
+import industrial_layout
 import report_profile
 import wireless_check
 
@@ -73,9 +74,10 @@ def verify(text, folder, args):
     if args.profile_stride:
         check_profile(text, args, last, wireless)
     for dim in range(1100, 1100 + args.dimensions):
-        path = folder / "World" / ("PERSONAL_DIM_%d" % dim) / "region/r.0.0.mca"
-        tiles = next(t[b"TileEntities"] for x, z, t in region_check.chunks(path) if not x and not z)
-        check_chunk(tiles, args.industrial_lines, last)
+        path = folder / "World" / ("PERSONAL_DIM_%d" % dim) / "region"
+        parts = industrial_layout.read_chunks(path, args.span_industry)
+        tiles = industrial_layout.all_tiles(parts)
+        check_chunk(tiles, args.industrial_lines, last, args.span_industry)
         if wireless:
             wireless_check.verify_tiles(tiles, dim - 1100, args.wireless_links, wireless)
     state = folder / ".industry.json"
@@ -91,7 +93,7 @@ def verify(text, folder, args):
 def check_profile(text, args, last, wireless=None):
     expected = {(8, 201, 8): last["blast"]}
     for j in range(args.industrial_lines):
-        x, y, z = 1 + 5 * (j % 3), 105 + 6 * (j // 15), 1 + 3 * ((j // 3) % 5)
+        x, y, z = industrial_layout.line(j, args.span_industry)
         for i, label in enumerate(("turbine", "tin", "tin", "furnaces")):
             expected[x + i, y, z] = last[label]
     observed, locations = set(), set()
@@ -114,7 +116,7 @@ def check_profile(text, args, last, wireless=None):
     print("verified industrial GT profile IDs", sorted(observed), "ranked positions", len(locations))
 
 
-def check_chunk(tiles, count, last):
+def check_chunk(tiles, count, last, span=False):
     batch = int(last.get("batch", 4))
     final_eu = 30 * ((batch * 512 + 2048 + 29) // 30) - batch * 512
     index = {(t[b"x"], t[b"y"], t[b"z"]): t for t in tiles}
@@ -142,7 +144,7 @@ def check_chunk(tiles, count, last):
         need(not actual and 0 < controller[b"mProgresstime"] < controller[b"mMaxProgresstime"]
              == int(last["recipe"].rsplit("-", 1)[1]), "blast did not save progress")
     for j in range(count):
-        x, y, z = 1 + 5 * (j % 3), 105 + 6 * (j // 15), 1 + 3 * ((j // 3) % 5)
+        x, y, z = industrial_layout.line(j, span)
         gen, a, b, furnace = (index[x + k, y, z] for k in range(4))
         for t, key in ((gen, "turbine"), (a, "tin"), (b, "tin"), (furnace, "furnaces")):
             need(t[b"mID"] == int(last[key]), ("machine ID", key, t[b"mID"]))

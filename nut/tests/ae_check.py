@@ -66,13 +66,21 @@ def cell(tile, size, slot, item, tag):
     return value
 
 
+def position(j):
+    return 1 + 5 * (j % 3), 180 + 3 * (j // 21), 1 + 2 * (j // 3 % 7)
+
+
+def locations(lines):
+    return {(x + offset, y, z) for x, y, z in map(position, range(lines)) for offset in range(3)}
+
+
 def check_chunk(tag, ids, d, lines, batch):
     index = sections(tag[b"Sections"])
     tiles = {(t[b"x"], t[b"y"], t[b"z"]): t for t in tag[b"TileEntities"]}
     need(len(tiles) == len(tag[b"TileEntities"]), "repeated tile position")
     charge = []
     for j in range(lines):
-        x, y, z = 1 + 5 * (j % 3), 180 + 3 * (j // 21), 1 + 2 * (j // 3 % 7)
+        x, y, z = position(j)
         for k, kind in enumerate((b"BlockDenseEnergyCell", b"BlockDrive", b"BlockIOPort")):
             pos = x + k, y, z
             state, data = block(index, *pos)

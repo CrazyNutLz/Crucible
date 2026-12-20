@@ -7,6 +7,7 @@ from pathlib import Path
 import struct
 
 from level_check import unpack
+import industrial_layout
 from region_check import NBT, chunks
 
 # Read block IDs from the saved block registry, never from their item counterparts.
@@ -58,10 +59,10 @@ def block(index, x, y, z):
     return part[b"Blocks"][i] | (high << 8), (part[b"Data"][i >> 1] >> shift) & 15
 
 
-def fixture(d, machines=0, lines=0, links=0, active=False):
+def fixture(d, machines=0, lines=0, links=0, active=False, span=False):
     """The layout is chosen before looking at any tile or section in this dimension."""
     need(0 <= machines <= 2048 and 0 <= lines <= 120 and 0 <= links <= 25
-         and not (machines and lines) and (lines or not links), "unknown fixture layout")
+         and not (machines and lines) and (lines or not links) and (not span or lines >= 3), "unknown fixture layout")
     yield (4, 90, 4), "chest", 3, b"Chest", None
     for i in range(machines):
         yield (1 + 2 * (i % 8), 110 + 2 * (i // 64), 1 + 2 * ((i // 8) % 8)), "gt", 1, MACHINE, 261
@@ -80,7 +81,7 @@ def fixture(d, machines=0, lines=0, links=0, active=False):
                 else:
                     yield xyz, "shell", 15, None, None
     for j in range(lines):
-        x, y, z = 1 + 5 * (j % 3), 105 + 6 * (j // 15), 1 + 3 * ((j // 3) % 5)
+        x, y, z = industrial_layout.line(j, span)
         yield (x, y, z), "gt", 1, MACHINE, 1120
         for offset in (1, 2):
             yield (x + offset, y, z), "gt", 9, PIPE, 1246
@@ -93,14 +94,15 @@ def fixture(d, machines=0, lines=0, links=0, active=False):
         yield (1 + j % 5 * 3, 165, 1 + j // 5 * 3), "gt", 3 if sender else 1, MACHINE, 15040 if sender else 207
 
 
-def inspect(tag, mapping, expected):
+def inspect(tag, mapping, expected, cx=0):
     index = sections(tag[b"Sections"])
     tiles = {(t[b"x"], t[b"y"], t[b"z"]): (t[b"id"], t.get(b"mID")) for t in tag[b"TileEntities"]}
     need(len(tiles) == len(tag[b"TileEntities"]), "repeated tile position")
     observed = {}
     for pos, name, data, kind, machine in expected:
         need(pos not in observed, "overlapping fixture blocks")
-        state = block(index, *pos)
+        need(pos[0] >> 4 == cx, "wrong fixture chunk")
+        state = block(index, pos[0] & 15, pos[1], pos[2])
         need(state == (mapping[name], data), f"wrong block or metadata at {pos}, expected {name}/{data}")
         identity = tiles.get(pos)
         need(identity == ((kind, machine) if kind else None), f"wrong or missing tile at {pos}")
@@ -117,6 +119,8 @@ def verify(folder, cycles=False):
     machines = int((root / ".machines").read_text())
     lines = int((root / ".industrial").read_text()) if (root / ".industrial").exists() else 0
     links = int((root / ".wireless-links").read_text()) if (root / ".wireless-links").exists() else 0
+    span = (root / ".span-industry").is_file()
+    need(not (cycles and span), "cross-chunk fixture does not support reload cycles")
     active = False
     if lines:
         result = json.loads((root / ".industry.json").read_text("utf8"))
@@ -129,10 +133,13 @@ def verify(folder, cycles=False):
     counts = Counter()
     for d in range(dims):
         name = f"PERSONAL_DIM_{1100 + d}"
-        path = world / name / "region/r.0.0.mca"
-        tag, = (t for x, z, t in chunks(path) if not x and not z)
-        expected = list(fixture(d, machines, lines, links, active))
-        observed = inspect(tag, mapping, expected)
+        parts = industrial_layout.read_chunks(world / name / "region", span)
+        expected = list(fixture(d, machines, lines, links, active, span))
+        observed = {}
+        for cx, tag in parts.items():
+            group = [row for row in expected if row[0][0] >> 4 == cx]
+            observed.update(inspect(tag, mapping, group, cx))
+        need(len(observed) == len(expected), "unverified fixture position")
         if cycles:
             for lap in (1, 2):
                 saved = root / f"cycle-{lap}" / name
