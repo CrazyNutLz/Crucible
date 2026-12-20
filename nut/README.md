@@ -1,4 +1,4 @@
-# Crucible Nut 1.2.0-dev
+# Crucible Nut 1.3.0-dev
 
 本分支用于 GTNH 2.9.0 隔离测试。核心内的 Forge、FML、Bukkit 适配和 Minecraft 补丁随核心一起构建，整合包的 MOD 文件保持不变。
 
@@ -28,6 +28,14 @@ python -B nut/tests/report_hotspots.py $lab "$lab/ordinary.jfr" --skip 2 --metho
 - 正式的性能对照需关闭 JFR 和细分诊断。`compare_series.py` 会拒绝带上述录制标志的实验。
 
 在不带细粒度诊断、相同底包和负载的两组独立进程上，运行 `python -B nut/tests/report_daily.py --control $a1 $a2 --candidate $b1 $b2 --skip 2`。每列两次进程，按对应顺序成对。每次普通刻均值按普通刻数量加权，含保存均值按整个窗口刻数加权。各窗口的 P99 只能汇总为窗口 P99 中位数。峰值用最大值，超时和多出的毫秒数不过滤。跨进程汇总同时保留每次实测与成对差值。额外进行存档比对后，再决定是否采纳开关。
+
+要在同一进程内排查微小差异，可在相同的隔离服命令中加入 `--tick-trial worldListeners --trial-seed 71`，或选择 `tileCursor` 及不改变实现的 `control`。保留 `--cpu-report --watch-io`，关闭固定的同名开关、细粒度剖析与录制。每 80 刻中某一偏移和其后第 40 刻分属两侧，反向组用负种子复测。自动保存按原计划执行，仅统计时排除保存刻。
+
+`python -B nut/tests/report_trial.py $lab --skip 2` 会验证两侧的样本数、总用时和峰值。A 为关闭侧，B 为实验侧。独立进程中所有新开关默认关闭。请按[1.3 验证记录](1.3验证记录.md)区分有无收益的路径。
+
+要定位区块访问，在有 `--profile-stride 16 --profile-phases` 的诊断实验中加 `--profile-queries`，用 `python -B nut/tests/report_profile.py $lab --skip 2` 查看。主线程在世界开始和结束标记之间只记录已经发生的调用。区块索引的五种返回路径依次为首位命中、后面三位命中、桶内命中、桶内空槽、无对应桶。另计 World 方块、元数据和有效高度内的方块实体读取。一次 World 调用可以触发一次或多次区块查询，两列不能相加当作总调用数。
+
+机器明细仅覆盖抽中的更新及其内部调用，并且只合并进入各窗口耗时榜的类型。跨区块指被查的区块坐标与当前样本机器的区块坐标不同，不能由此推出目标维度或是否加载了新区块。非主线程和被中断的样本不归到任何机器。
 
 ## 1.2 隔离开发
 
