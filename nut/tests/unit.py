@@ -55,6 +55,7 @@ with tempfile.TemporaryDirectory() as temp:
     run_test("io.github.crucible.nut.SharedChecksumTest")
     run_test("io.github.crucible.nut.TickProfileTest")
     run_test("io.github.crucible.nut.TickWindowTest")
+    run_test("io.github.crucible.nut.TickMetricsTest")
     run_test("io.github.crucible.nut.TickSeriesTest")
     run_test("io.github.crucible.nut.TickPacingTest")
     run_test("io.github.crucible.nut.TickPeaksTest")

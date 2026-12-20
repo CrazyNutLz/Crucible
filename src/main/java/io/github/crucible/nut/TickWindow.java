@@ -9,6 +9,7 @@ public final class TickWindow {
     private final long[] ordinary;
     private final TickSeries series;
     private final TickPacing pacing;
+    private final TickMetrics history;
     private int count;
     private int saves;
     private long total, ordinaryTotal, saveTotal, peak;
@@ -20,6 +21,7 @@ public final class TickWindow {
 
     private TickWindow(int ticks) {
         ordinary = new long[ticks];
+        history = TickMetrics.create(ticks);
         series = Boolean.getBoolean("nut.lab.tickSeries") ? new TickSeries(ticks) : null;
         pacing = series != null && Boolean.getBoolean("nut.lab.tickPacing") ? new TickPacing(ticks) : null;
     }
@@ -30,6 +32,7 @@ public final class TickWindow {
         if (TickProfile.PEAKS) TickProfile.ACTIVE.timedTick(end, elapsed, autosave);
         if (series != null) series.add(elapsed, autosave);
         if (pacing != null) pacing.add(start);
+        if (history != null) history.sample(count + saves, end, elapsed, autosave);
         total += elapsed;
         peak = Math.max(elapsed, peak);
         if (autosave) {
@@ -41,6 +44,7 @@ public final class TickWindow {
         }
         TickTrial.record(elapsed, autosave, count + saves == ordinary.length);
         if (count + saves < ordinary.length) return;
+        if (history != null) history.publish(saves, saveTotal);
         if (pacing != null) pacing.drain(end, LogManager.getLogger("NutPacing")::info);
         Arrays.sort(ordinary, 0, count);
         LogManager.getLogger("NutTick").info(String.format(Locale.ROOT,
@@ -67,6 +71,10 @@ public final class TickWindow {
         }
         return String.format(Locale.ROOT, " ordinaryPeakMs=%.4f over50=%d over100=%d over1000=%d excessMs=%.4f",
                 n == 0 ? 0 : sorted[n - 1] / 1e6, over, hundred, second, excess / 1e6);
+    }
+
+    public void close() {
+        if (history != null) history.close();
     }
 
     private double percentile(int pct) {
