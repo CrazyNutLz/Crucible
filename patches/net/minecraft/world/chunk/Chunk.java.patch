@@ -306,7 +306,7 @@
          j = MathHelper.clamp_int(j, 0, this.entityLists.length - 1);
 -
 +        
-+        if(p_76588_3_ instanceof ArrayList) // Thermos force ArrayList minimum size for faster entity adding
++        if (p_76588_3_ instanceof ArrayList && !io.github.crucible.nut.EntityQueryLists.defer(p_76588_3_))
 +        {
 +        	((ArrayList)p_76588_3_).ensureCapacity(30);
 +        }

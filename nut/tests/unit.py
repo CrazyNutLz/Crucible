@@ -76,9 +76,29 @@ with tempfile.TemporaryDirectory() as temp:
                  "-Dnut.compactGzipBuffers=true", "-Dnut.reuseDeflaters=true"])
     dev = root / "eclipse/cauldron/build/libs/cauldron.jar"
     dev_cp = os.pathsep.join(map(str, [dev.resolve(strict=True), temp] + deps[1:] + sorted(libs.rglob("koloboke*.jar"))))
+    start = world.index("    public List getEntitiesWithinAABBExcludingEntity(Entity p_94576_")
+    end = world.index("    public Entity findNearestEntityWithinAABB", start)
+    # Use the actual merged World calls with the real dev Chunk. A factory-only
+    # test misses Thermos' second reservation in Chunk, including on an empty hit.
+    source = """import java.util.ArrayList;
+import java.util.List;
+import net.minecraft.command.IEntitySelector;
+import net.minecraft.entity.Entity;
+import net.minecraft.util.AxisAlignedBB;
+import net.minecraft.util.MathHelper;
+import net.minecraft.world.chunk.Chunk;
+@SuppressWarnings({"unchecked", "rawtypes"})
+final class WorldQueryFixture {
+    final double MAX_ENTITY_RADIUS = 2.0;
+    Chunk chunk = new Chunk(null, -2, 0);
+    boolean chunkExists(int x, int z) { return true; }
+    Chunk getChunkFromChunkCoords(int x, int z) { return chunk; }
+"""
+    queries = Path(temp, "WorldQueryFixture.java")
+    queries.write_text(source + world[start:end] + "}\n", encoding="utf8")
     listener_cp = dev_cp + os.pathsep + str(next(libs.rglob("asm-all-5.0.3.jar")))
     subprocess.run(["javac", "--release", "8", "-Xlint:-options", "-encoding", "UTF-8", "-proc:none",
-                    "-cp", listener_cp, "-d", temp, *sorted((root / "nut/tests/dev").glob("*Test.java"))],
+                    "-cp", listener_cp, "-d", temp, queries, *sorted((root / "nut/tests/dev").glob("*Test.java"))],
                    cwd=temp, check=True)
     run_test("HookShapeTest", str(dev), str(jar), classpath=listener_cp)
     for mode in ("false", "true"):
