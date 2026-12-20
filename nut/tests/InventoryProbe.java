@@ -128,6 +128,25 @@ public final class InventoryProbe extends JavaPlugin implements Listener, Runnab
         Bukkit.getScheduler().runTaskLater(this, this, 20L);
     }
 
+    // Another plugin can load the grid after our onEnable and before our
+    // delayed task. Capture the first live charge before any world ticks.
+    // Keep the exact equality check against each stopped chunk in ae_check.
+    @EventHandler(priority = EventPriority.LOWEST)
+    public void firstGridLoad(org.bukkit.event.world.ChunkLoadEvent event) {
+        if (ae == null || ready || Boolean.getBoolean("nut.lab.buildAe")
+                || event.getChunk().getX() != 0 || event.getChunk().getZ() != 0) return;
+        try {
+            String row = ae.checkpoint(event.getWorld(), true);
+            if (row != null) {
+                getLogger().info(row);
+                getLogger().info("NutProbe firstGridLoad event observed");
+            }
+        } catch (Exception problem) {
+            getLogger().severe("NutProbe FAILED on first grid load " + problem);
+            throw new IllegalStateException(problem);
+        }
+    }
+
     private void observeLoadedCells() throws Exception {
         for (World w : Bukkit.getWorlds()) {
             String row = ae.checkpoint(w, true);
