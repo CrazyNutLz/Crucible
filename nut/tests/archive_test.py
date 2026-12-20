@@ -59,6 +59,29 @@ class IntegrityTest(unittest.TestCase):
         files, jar = self.verify(self.files)
         self.assertEqual((files, jar), (self.files, self.jar))
 
+    def test_stage_13(self):
+        from archive_lab import layout, NOTES_13, PROFILE_13
+        self.build = "1.3.0-dev-abcd123"
+        self.jar = f"Crucible-1.7.10-nut-{self.build}-server.jar"
+        self.assertEqual(layout(self.build), ("nut/core-1.3", NOTES_13, PROFILE_13))
+        base = {"nut/" + name: b"test" for name in NOTES_13}
+        base[self.jar] = self.core(self.build, branch="nut/core-1.3")
+        base["REVISION.txt"] = self.files["REVISION.txt"]
+        self.assertEqual(self.verify(base), (base, self.jar))
+        complete = {**base, **{"nut/" + key: b"settings" for key in PROFILE_13}}
+        self.assertEqual(self.verify(complete), (complete, self.jar))
+        for key in ("nut/1.3研发记录.md", "nut/1.3验证记录.md", "nut/1.3阶段报告.md",
+                    "nut/isolated-1.2.jvmargs", "nut/isolated-1.3.jvmargs"):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                self.verify({name: data for name, data in complete.items() if name != key})
+        for extra in ({self.jar: self.core(self.build)}, {"nut/secret.yml": b"private"},
+                      {"nut/ordinary.jfr": b"trace"}, {"nut/1.3隔离测试索引.md": b"private"}):
+            with self.assertRaises(ValueError):
+                self.verify({**complete, **extra})
+        for unsupported in ("1.4.0-dev-abcd123", "1.3.0-dev-xxxxxxx", "1.3.0-dev-abc", "../1.3.0-dev-abcd123"):
+            with self.assertRaises(ValueError):
+                layout(unsupported)
+
     def test_reject(self):
         from archive_lab import sha
         for key in ("nut/1.2阶段报告.md", "nut/isolated-1.2.jvmargs", "REVISION.txt", self.jar):

@@ -1,4 +1,4 @@
-"""Check a local 1.1.1 / 1.2 lab ZIP or backup without extracting files or starting a server."""
+"""Check a local 1.1.1 / 1.2 / 1.3 lab ZIP or backup without extracting files or starting a server."""
 import argparse
 import io
 from pathlib import Path
@@ -6,7 +6,7 @@ import re
 import subprocess
 import zipfile
 
-from archive_lab import NOTES, PROFILE_FILES, ROOT, check_core, need, sha
+from archive_lab import ROOT, check_core, layout, need, sha
 
 
 ROLLBACK = "1.1.1-dev-07413be"
@@ -16,7 +16,6 @@ ROLLBACK_JAR = "74361a73c2106371579873355dda96bb8634b89e9e88d64b8dba7bae0122377f
 # The original backup separately preserved two later Markdown updates from 66ff07b.
 ROLLBACK_MANIFEST = "9ef41d337322e85c1e84e771079a02328fc6c398b67f413d7200e92e850963fe"
 BASE = {"README.md", "开发进度.md", "验证记录.md", "1.1验证记录.md", "1.1.1验证记录.md", "isolated.jvmargs"}
-DEV, PROFILE = set(NOTES), set(PROFILE_FILES)
 
 
 def manifest(data):
@@ -36,8 +35,8 @@ def contents(data, build):
         if build == ROLLBACK:
             expected = BASE | {jar, "SHA256SUMS.txt"}
         else:
-            need(re.fullmatch(r"1\.2\.0-dev-[0-9a-f]{7,12}", build), "unrecognized core name")
-            notes = DEV | (PROFILE if "nut/isolated-1.2.jvmargs" in actual else set())
+            _, base, profile = layout(build)
+            notes = base + (profile if "nut/" + profile[0] in actual else ())
             expected = {"nut/" + name for name in notes} | {jar, "REVISION.txt", "SHA256SUMS.txt"}
         need(actual == expected, "missing or unexpected archive contents")
         payload = {name: archive.read(name) for name in expected}

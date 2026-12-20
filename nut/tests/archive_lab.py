@@ -15,6 +15,16 @@ NUT = ROOT / "nut"
 NOTES = ("README.md", "开发进度.md", "验证记录.md", "1.1验证记录.md", "1.1.1验证记录.md",
          "1.2研发记录.md", "1.2验证记录.md", "isolated.jvmargs")
 PROFILE_FILES = ("isolated-1.2.jvmargs", "1.2阶段报告.md")
+NOTES_13 = NOTES + PROFILE_FILES + ("1.3研发记录.md", "1.3验证记录.md")
+PROFILE_13 = ("isolated-1.3.jvmargs", "1.3阶段报告.md")
+
+
+def layout(build):
+    match = re.fullmatch(r"1\.([23])\.0-dev-[0-9a-f]{7,12}", build)
+    need(match, "unrecognized core name")
+    if match[1] == "3":
+        return "nut/core-1.3", NOTES_13, PROFILE_13
+    return "nut/core-1.2", NOTES, PROFILE_FILES
 
 
 def need(ok, message):
@@ -32,7 +42,7 @@ def git(*args):
 
 def check_core(data, build, commit):
     """Match the built manifest to the exact source, even on a detached checkout."""
-    branch = "nut/core-1.1" if build.startswith("1.1.1-") else "nut/core-1.2"
+    branch = "nut/core-1.1" if build.startswith("1.1.1-") else layout(build)[0]
     need(re.fullmatch(r"[a-f0-9]{40}", commit) and commit.startswith(build.rsplit("-", 1)[1]),
          "build does not match the source commit")
     with zipfile.ZipFile(io.BytesIO(data)) as core:
@@ -66,8 +76,10 @@ def build(path, settings=None):
     need((lab / ".passed").read_bytes() == (lab / ".isolated").read_bytes(), "test did not pass")
     run = json.loads((lab / "writer-run.json").read_text("utf8"))
     need("-Dnut.lab.watchIO=true" in run["flags"], "missing run metadata")
-    jar, = lab.glob("Crucible-1.7.10-nut-1.2.0-dev-*-server.jar")
+    jar, = lab.glob("Crucible-*-server.jar")
     stem = jar.name.removeprefix("Crucible-1.7.10-nut-").removesuffix("-server.jar")
+    _, notes, profile = layout(stem)
+    need(jar.name == "Crucible-1.7.10-nut-" + stem + "-server.jar", "wrong lab JAR name")
     revision = stem.rsplit("-", 1)[1]
     need(re.fullmatch(r"[a-f0-9]{7,12}", revision), "unknown core revision")
     commit = git("rev-parse", "--verify", revision + "^{commit}")
@@ -77,14 +89,15 @@ def build(path, settings=None):
     need(run["jar"] == sha(payload) == sha(jar.read_bytes()), "tested core and archived bytes differ")
     check_core(payload, stem, commit)
     files = {jar.name: payload}
-    for name in NOTES + (PROFILE_FILES if settings else ()):
+    for name in notes + (profile if settings else ()):
         doc = NUT / name
         need(doc.resolve(strict=True) == doc, "linked note")
         need(not git("status", "--porcelain", "--", doc.relative_to(ROOT).as_posix()), "uncommitted " + name)
         need(git("ls-files", "--", doc.relative_to(ROOT).as_posix()), "untracked note " + name)
         files["nut/" + name] = doc.read_bytes()
     if settings:
-        count = check_profile(files["nut/isolated-1.2.jvmargs"], run)
+        need(not any(s.startswith("-Dnut.lab.trial=") for s in run["flags"]), "use a fixed core for tested settings")
+        count = check_profile(files["nut/" + profile[0]], run)
         print("verified exact tested properties", count)
     files["REVISION.txt"] = ("Core " + commit + "\nNotes " + git("rev-parse", "HEAD")
                              + "\nIsolated tests only. No world, plugin, MOD or server configuration included.\n").encode()
@@ -110,6 +123,6 @@ def build(path, settings=None):
 if __name__ == "__main__":
     cli = argparse.ArgumentParser()
     cli.add_argument("lab", type=Path)
-    cli.add_argument("--with-settings", action="store_true", help="include the separate 1.2 lab profile")
+    cli.add_argument("--with-settings", action="store_true", help="include the matching tested core profile and stage report")
     args = cli.parse_args()
     build(args.lab, args.with_settings)
