@@ -78,7 +78,9 @@ extensions.configure<ExtraPropertiesExtension>("ext") {
 group = "io.github.cruciblemc"
 
 val crucibleVersion = "5.4" // TODO: Not hardcode
-version = if (gitInfo("branch") == "nut/core-1.2") {
+version = if (gitInfo("branch") == "nut/core-1.3") {
+    "${extra["mcVersion"]}-nut-1.3.0-dev-${gitInfo("hash")}"
+} else if (gitInfo("branch") == "nut/core-1.2") {
     "${extra["mcVersion"]}-nut-1.2.0-dev-${gitInfo("hash")}"
 } else if (gitInfo("branch") == "nut/core-1.1") {
     "${extra["mcVersion"]}-nut-1.1.1-dev-${gitInfo("hash")}"
