@@ -73,6 +73,8 @@ with tempfile.TemporaryDirectory() as temp:
                    cwd=temp, check=True)
     run_test("HookShapeTest", str(dev), str(jar), classpath=listener_cp)
     for mode in ("false", "true"):
+        run_test("io.github.crucible.nut.ServerEventTest", classpath=listener_cp,
+                 flags=["-Dnut.profileTicks=100", "-Dnut.profileServerEvents=" + mode])
         run_test("io.github.crucible.nut.WorldListenersTest", classpath=listener_cp,
                  flags=["-Dnut.worldListeners=" + mode])
     for stride in (0, 1, 128, 3):

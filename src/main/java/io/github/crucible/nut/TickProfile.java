@@ -15,6 +15,7 @@ import org.apache.logging.log4j.LogManager;
 public final class TickProfile {
     public static final int FORGE = 0, WORLD = 1, ENTITIES = 2, TRACKER = 3;
     public static final TickProfile ACTIVE = create();
+    public static final boolean SERVER_EVENTS = ACTIVE != null && ACTIVE.active.server != null;
     public static final boolean QUERIES = ACTIVE != null && ACTIVE.active.queries != null;
     private static final boolean CHECKS = ACTIVE != null && ACTIVE.checks != null;
     private static final boolean PHASES = ACTIVE != null && Boolean.getBoolean("nut.profilePhases");
@@ -93,6 +94,39 @@ public final class TickProfile {
     public static void stopPhase(int phase) {
         if (PHASES && ACTIVE.owner == Thread.currentThread() && ACTIVE.inside)
             ACTIVE.phaseNs[phase] += System.nanoTime() - ACTIVE.phaseStart;
+    }
+
+    // Only the two actual MinecraftServer dispatch sites open this scope.
+    // A listener can post another event. Include its cost once in the outer call.
+    private int serverDepth;
+    private boolean endPhase;
+    private long serverStart;
+
+    public void beginServer(boolean end) {
+        if (active.server == null) return;
+        if (owner == null) owner = Thread.currentThread();
+        if (owner != Thread.currentThread() || serverDepth++ != 0) return;
+        endPhase = end;
+        serverStart = System.nanoTime();
+    }
+
+    public void endServer() {
+        if (owner != Thread.currentThread() || serverDepth == 0 || --serverDepth != 0) return;
+        active.server.dispatch(endPhase, System.nanoTime() - serverStart);
+    }
+
+    public long beginServerListener(boolean end) {
+        if (owner != Thread.currentThread() || serverDepth != 1 || endPhase != end || inside || inListener) return 0;
+        inListener = true;
+        long start = System.nanoTime();
+        return start == 0 ? 1 : start;
+    }
+
+    public void endServerListener(long token, String name) {
+        if (token == 0 || owner != Thread.currentThread() || !inListener) return;
+        long elapsed = System.nanoTime() - token;
+        inListener = false;
+        active.server.listener(name, endPhase, elapsed);
     }
 
     /** Instrument only admitted server-side WorldTickEvent handlers. Count

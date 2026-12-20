@@ -10,6 +10,7 @@ final class ProfileWindow {
     private final int listenerStride;
     private final long[] tileChecks;
     final TileQueries queries;
+    final ServerEvents server;
     long listenerCalls, listenerSamples, listenerNanos;
     long calls, updates, samples, sampledNs, incomplete, totalWorldNs, totalTileNs;
     private final long[] phases = new long[4];
@@ -30,6 +31,7 @@ final class ProfileWindow {
     }
 
     ProfileWindow(int dimensions, int machines, int coordinates, boolean estimate, int listenerStride, boolean checks) {
+        server = Boolean.getBoolean("nut.profileServerEvents") ? new ServerEvents() : null;
         queries = Boolean.getBoolean("nut.profileQueries") ? new TileQueries(machines) : null;
         tileChecks = checks ? new long[TileChecks.SIZE] : null;
         this.listenerStride = listenerStride;
@@ -111,7 +113,8 @@ final class ProfileWindow {
                 + " droppedWindows=" + discarded + " overflowWorlds=" + worlds.missed
                 + " overflowTypes=" + types.missed + " overflowPositions=" + locations.missed
                 + " worldNs=" + totalWorldNs + " tileNs=" + totalTileNs + detail(phases, 0) + estimates() + listenerStats()
-                + TileChecks.stats(tileChecks, 0) + (queries == null ? "" : queries.stats(-1)));
+                + TileChecks.stats(tileChecks, 0) + (queries == null ? "" : queries.stats(-1))
+                + (server == null ? "" : server.totals()));
         for (int i : worlds.top(limit)) {
             if (i < 0) break;
             sink.accept(tag + " dim=" + worlds.ids[i] + " calls=" + worlds.count[i]
@@ -121,6 +124,7 @@ final class ProfileWindow {
         }
         types.publish(tag, sink, limit, false, queries);
         locations.publish(tag, sink, limit, true, null);
+        if (server != null) server.publish(sink, number, limit);
         if (listeners != null) for (int i : listeners.top(limit)) {
             if (i < 0) break;
             sink.accept("[NutListener] window=" + number + " phase=" + (listeners.metas[i] == 1 ? "END" : "START")
@@ -134,6 +138,7 @@ final class ProfileWindow {
         totalWorldNs = totalTileNs = 0;
         if (tileChecks != null) Arrays.fill(tileChecks, 0L);
         if (queries != null) queries.clear();
+        if (server != null) server.clear();
         detailed = false;
         Arrays.fill(phases, 0);
         if (all != null) {

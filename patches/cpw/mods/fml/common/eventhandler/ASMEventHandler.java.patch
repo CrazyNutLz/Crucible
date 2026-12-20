@@ -1,16 +1,18 @@
 --- ../src-base/minecraft/cpw/mods/fml/common/eventhandler/ASMEventHandler.java
 +++ ../src-work/minecraft/cpw/mods/fml/common/eventhandler/ASMEventHandler.java
-@@ -27,13 +27,30 @@
+@@ -27,13 +27,32 @@
      private final SubscribeEvent subInfo;
      private ModContainer owner;
      private String readable;
 +    private static final boolean NUT_LISTENERS = Integer.getInteger("nut.listenerStride", 0) > 0
 +            && Integer.getInteger("nut.profileTicks", 0) >= 100;
++    private static final boolean NUT_SERVER = Boolean.getBoolean("nut.profileServerEvents")
++            && Integer.getInteger("nut.profileTicks", 0) >= 100;
 +    private final String nutCallback;
 +
 +    private static String nutMethod(Method method) {
 +        // Do not call mod code or include the target object's toString in this label.
-+        return NUT_LISTENERS ? method.getDeclaringClass().getName() + "." + method.getName() : null;
++        return (NUT_LISTENERS || NUT_SERVER) ? method.getDeclaringClass().getName() + "." + method.getName() : null;
 +    }
 -
 +
@@ -32,7 +34,7 @@
 +    }
 +
      @Override
-@@ -51,7 +68,20 @@
+@@ -51,7 +70,29 @@
          {
              if (!event.isCancelable() || !event.isCanceled() || subInfo.receiveCanceled())
              {
@@ -44,12 +46,21 @@
 +                        && io.github.crucible.nut.TickProfile.ACTIVE != null
 +                        && ((cpw.mods.fml.common.gameevent.TickEvent.WorldTickEvent) event).side == cpw.mods.fml.relauncher.Side.SERVER)
 +                    token = io.github.crucible.nut.TickProfile.ACTIVE.beginListener();
++                else if (NUT_SERVER && event.getClass() == cpw.mods.fml.common.gameevent.TickEvent.ServerTickEvent.class
++                        && io.github.crucible.nut.TickProfile.SERVER_EVENTS)
++                    token = io.github.crucible.nut.TickProfile.ACTIVE.beginServerListener(
++                            ((cpw.mods.fml.common.gameevent.TickEvent.ServerTickEvent) event).phase
++                                    == cpw.mods.fml.common.gameevent.TickEvent.Phase.END);
 +                try {
 +                    handler.invoke(event);
 +                } finally {
-+                    if (token != 0) io.github.crucible.nut.TickProfile.ACTIVE.endListener(token, nutCallback,
-+                            ((cpw.mods.fml.common.gameevent.TickEvent.WorldTickEvent) event).phase
-+                                    == cpw.mods.fml.common.gameevent.TickEvent.Phase.END);
++                    if (token != 0) {
++                        if (NUT_SERVER && event.getClass() == cpw.mods.fml.common.gameevent.TickEvent.ServerTickEvent.class)
++                            io.github.crucible.nut.TickProfile.ACTIVE.endServerListener(token, nutCallback);
++                        else io.github.crucible.nut.TickProfile.ACTIVE.endListener(token, nutCallback,
++                                ((cpw.mods.fml.common.gameevent.TickEvent.WorldTickEvent) event).phase
++                                        == cpw.mods.fml.common.gameevent.TickEvent.Phase.END);
++                    }
 +                }
              }
          }

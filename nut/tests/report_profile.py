@@ -176,6 +176,67 @@ def verify_listeners(text, stride, expected):
     print("verified ASM world handlers", calls, "calls", sampled, "samples", len(seen), "ranked methods")
 
 
+SERVER = ("preCalls", "postCalls", "preNs", "postNs", "serverHandlers", "serverHandlerNs", "serverOverflow")
+
+
+def server_rows(text):
+    groups = defaultdict(list)
+    for line in text.splitlines():
+        if "[NutServerEvent] window=" not in line:
+            continue
+        need("[Nut-Profile/" in line, "server events must be reported off-thread")
+        row = dict(re.findall(r"(\w+)=([^\s]+)", line))
+        groups[int(row["window"])].append(row)
+    return groups
+
+
+def verify_server(text, expected):
+    windows = parse(text)[:expected]
+    need(expected > 0 and len(windows) == expected, "missing server event windows")
+    ranked = server_rows(text)
+    seen = set()
+    for head, *_ in windows:
+        need(all(k in head for k in SERVER) and int(head["serverOverflow"]) == 0, "server events incomplete")
+        ticks = int(head["ticks"])
+        need(ticks > 0 and int(head["preCalls"]) == int(head["postCalls"]) == ticks, "server tick count")
+        total = int(head["serverHandlerNs"])
+        need(0 <= total <= int(head["preNs"]) + int(head["postNs"]), "server handlers outside dispatch")
+        rows = ranked[int(head["window"])]
+        times = [int(item["totalNs"]) for item in rows]
+        need(rows and times == sorted(times, reverse=True) and sum(times) <= total, "server event ranks")
+        need(sum(int(item["calls"]) for item in rows) <= int(head["serverHandlers"]), "server handler calls")
+        keys = set()
+        for row in rows:
+            key = row["phase"], row["method"]
+            count, peak, duration = (int(row[k]) for k in ("calls", "peakNs", "totalNs"))
+            need(key not in keys and key[0] in ("START", "END") and "." in key[1]
+                 and count > 0 and 0 <= peak <= duration <= peak * count, row)
+            keys.add(key)
+            seen.add(key)
+        for phase, name in (("START", "preNs"), ("END", "postNs")):
+            need(sum(int(r["totalNs"]) for r in rows if r["phase"] == phase) <= int(head[name]),
+                 "overlapping server listeners")
+    print("verified server event dispatches", sum(int(w[0]["ticks"]) for w in windows) * 2,
+          "ranked method/phase pairs", len(seen))
+
+
+def server_report(text, windows):
+    events = server_rows(text)
+    ranked = defaultdict(lambda: [0, 0, 0])
+    ticks = sum(int(head["ticks"]) for head, *_ in windows)
+    print("ServerTickEvent dispatch ms/tick", {k: round(sum(int(w[0][k]) for w in windows)/ticks/1e6, 6)
+                                              for k in ("preNs", "postNs", "serverHandlerNs")})
+    for head, *_ in windows:
+        for row in events[int(head["window"])]:
+            data = ranked[row["phase"], row["method"]]
+            data[0] += int(row["totalNs"])
+            data[1] += int(row["calls"])
+            data[2] = max(data[2], int(row["peakNs"]))
+    print("Outer ASM server handlers, ranked windows only. Total ms / calls / peak ms")
+    for (phase, method), (total, count, peak) in sorted(ranked.items(), key=lambda p: -p[1][0])[:16]:
+        print(phase, method, round(total / 1e6, 3), count, round(peak / 1e6, 3))
+
+
 def report(folder, skip=0):
     need((folder / ".isolated").is_file(), "not a lab")
     text = (folder / "console.txt").read_text("utf8", errors="replace")
@@ -202,6 +263,9 @@ def report(folder, skip=0):
         for k, value in summary.items():
             print(k[:-2], round(value, 6))
         print("other", round(summary["worldNs"] - sum(summary[k] for k in PHASES), 6))
+    if "serverHandlers" in windows[0][0]:
+        verify_server(text, len(windows) + skip)
+        server_report(text, windows)
     if "listenerCalls" in windows[0][0]:
         details = listeners(text)
         ranked = defaultdict(lambda: [0, 0, 0])
