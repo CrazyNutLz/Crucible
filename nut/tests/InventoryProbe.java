@@ -448,9 +448,18 @@ public final class InventoryProbe extends JavaPlugin implements Listener, Runnab
             boolean seed = !ready && Boolean.getBoolean("nut.lab.seed");
             check(seed);
             if (industrialLines > 0 && (!ready || names.contains(Bukkit.getWorlds().get(0).getName()))) {
-                if (industry == null) industry = new IndustrialProbe(worlds, industrialLines);
                 int round = ready ? rounds + 1 : 0;
                 boolean build = !ready && Boolean.getBoolean("nut.lab.buildIndustry");
+                boolean tickets = Boolean.getBoolean("nut.lab.ticketIndustry");
+                if (industry == null) {
+                    industry = new IndustrialProbe(worlds, industrialLines);
+                    if (tickets) {
+                        industry.stageAnchors(build);
+                        Bukkit.getScheduler().runTaskLater(this, this, 20L);
+                        return;
+                    }
+                }
+                if (tickets) getLogger().info("NutProbe " + industry.verifyAdmission(round));
                 getLogger().info("NutProbe " + industry.check(build, round, round == expectedRounds));
                 int links = Integer.getInteger("nut.lab.wirelessLinks", 0);
                 if (links > 0) getLogger().info("NutProbe " + industry.wireless(links, build, round, round == expectedRounds));

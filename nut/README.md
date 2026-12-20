@@ -56,9 +56,12 @@ python -B nut/tests/report_hotspots.py $lab "$lab/ordinary.jfr" --skip 2 --metho
 
 保护开关默认关闭。它会在完整保存时额外写入含 `TileEnergyCell` 或 `TileDenseEnergyCell` 的已加载普通区块，可能增加保存时长与写入量。对未识别的类型、自定义 Chunk、未加载区块和禁止保存的世界没有这种保证。兼容性与已知问题见[验证记录](1.3验证记录.md)。
 
+普通有限能源元件使用 `--ae-standard`，上限 200000 AE。默认是上限 16000000 AE 的致密能源元件。两者需要不同的注册表项、方块、实体类型、容量和重启来源。短测可用 `--ae-standard --ae-items 4096`，回读时保留同样的选项。没有使用创造元件，后续消耗由 AE2 自己完成。
+
 ### 跨区块工业线与整服事件
 
 - 为至少三条一组的蒸汽供电线开启 `--span-industry` 可使其中两条分别越过东、西区块边界。与 `--seed-ae` 组合可同时观察供电、漏斗、在制品和真实网格转移。重启使用相同布局，移除所有 `--seed-*` 参数。含锚点的网格可能先于常规检查点运行。探针在启用时只观察已有区块，逐网检查停服值。
+- 在同一种子基础上用 `--span-industry --ticket-industry` 单独测有加载票的工业线。探针先摆放 Railcraft 管理员区块锚，等待正常的 20 刻，再摆机器和投入原料。只有锚在没有玩家时能直接引导。机器、电缆和漏斗均通过活跃区块判定，间隔为 1。每轮验证三种配置、锚票和横跨三个区块的活跃状态。保留机器计时、产物、能量和离线检查。使用同样的参数重启这个试验的独立副本。不要和其他激活规则的运行混合统计。
 - `--tile-lookahead` 对应 `-Dnut.tileLookahead=true`。仅在精确的 ArrayList 或 HashedArrayList 及原版 TickLimiter 上提前检查后两个位置的元素类型。当前元素始终从实时列表重读，只有引用相同才使用类型提示。不会预先调用机器、改变次序或跨刻保留对象。独立开关默认关闭。用 `--tick-trial tileLookahead` 可对照原路径，额外加 `--tile-cursor` 则两侧均复用单次访问的列表长度。
 - `--compact-index --chunk-slots` 使用 4×4 坐标槽，独立默认关闭。若有其他线程修改索引或调用方取得内部映射，该索引永久退回常规路径。启用进程内交错诊断时用 `--compact-index --tick-trial chunkSlots --trial-seed 123` 并关闭固定开关。
 - `--profile-stride 32 --profile-phases --profile-server-events` 记录整服刻开头和结尾，在两段各自的真实派发期间计时所有最外层 ASM 监听器。它与 `--listener-stride 64` 启用的世界刻抽样分开。二者可以同时使用。只有维度循环内的 World 和区块查询会计入 `--profile-queries`。

@@ -89,6 +89,8 @@ def setup(args):
         (folder / ".industrial-batch").write_text(str(args.industrial_batch))
         if args.span_industry:
             (folder / ".span-industry").touch()
+        if args.ticket_industry:
+            (folder / ".ticket-industry").touch()
         if args.wireless_links:
             (folder / ".wireless-links").write_text(str(args.wireless_links))
     if args.ae_lines:
@@ -122,7 +124,8 @@ def setup(args):
         require(src.resolve() == src, src)
         shutil.copyfile(src, folder / name)
     if args.machines or args.industrial_lines:
-        # Empty synthetic worlds have no player tickets. Activate only fixture classes.
+        # No players. In the ticket case only the admin anchor gets bootstrap
+        # activation. GT machines, cables and hoppers must use the active set.
         config = folder / "tileentities.yml"
         data = config.read_text("utf8")
         keys = ["gregtech-api-metatileentity-BaseMetaTileEntity"]
@@ -131,7 +134,9 @@ def setup(args):
                      "mods-railcraft-common-blocks-machine-alpha-TileAnchorAdmin"]
         for key in keys:
             require(key not in data and data.count("  default:\n") == 1, "unexpected test tile config")
-            data = data.replace("  default:\n", f"  default:\n    {key}:\n      tick-no-players: true\n      tick-interval: 1\n")
+            bypass = not args.ticket_industry or key.endswith("-TileAnchorAdmin")
+            data = data.replace("  default:\n", f"  default:\n    {key}:\n"
+                                f"      tick-no-players: {str(bypass).lower()}\n      tick-interval: 1\n")
         config.write_text(data, encoding="utf8")
     for name in ("bStats", "PluginMetrics"):
         sub = folder / "plugins" / name
@@ -161,6 +166,8 @@ def setup(args):
                 "different industrial workload")
         require((previous / ".span-industry").is_file() == (args.span_industry and not args.seed_industry),
                 "different industrial chunk layout")
+        require((previous / ".ticket-industry").is_file() == (args.ticket_industry and not args.seed_industry),
+                "different industrial activation policy")
         wireless = previous / ".wireless-links"
         require((int(wireless.read_text()) if wireless.is_file() else 0) == (0 if args.seed_industry else args.wireless_links),
                 "different wireless layout")
@@ -387,6 +394,8 @@ def launch(folder, args):
         flags.append("-Dnut.lab.industrialBatch=" + str(args.industrial_batch))
         if args.span_industry:
             flags.append("-Dnut.lab.spanIndustry=true")
+        if args.ticket_industry:
+            flags.append("-Dnut.lab.ticketIndustry=true")
         if args.wireless_links:
             flags.append("-Dnut.lab.wirelessLinks=" + str(args.wireless_links))
         flags.append("-Dnut.lab.partialBlast=" + str(args.partial_blast).lower())
@@ -920,6 +929,11 @@ def launch(folder, args):
         compare(reference, files + autosaves)
     region_check.verify(folder)
     if args.industrial_lines:
+        if args.ticket_industry:
+            checks = re.findall(r"NutProbe ticketIndustry round=(\d+) chunks=(\d+) policyClasses=(\d+)", result)
+            require(checks == [(str(n), str(args.dimensions * 3), "0" if n == 0 else "3")
+                               for n in range(args.rounds + 1)], "incomplete chunk ticket observations")
+            print("verified active industrial chunks", args.dimensions * 3, "checkpoints", len(checks))
         industrial_check.verify(result, folder, args)
     if args.ae_lines:
         ae_check.verify(result, folder, args)
@@ -966,6 +980,7 @@ if __name__ == "__main__":
     parser.add_argument("--poll-io", action="store_true")
     parser.add_argument("--pack-items", action="store_true")
     parser.add_argument("--seed-industry", action="store_true", help="build new lines on a passed marker-only base")
+    parser.add_argument("--ticket-industry", action="store_true", help="use actual Railcraft tickets for industry admission")
     parser.add_argument("--span-industry", action="store_true", help="place GT power lines across both signed X chunk boundaries")
     parser.add_argument("--industrial-batch", type=int, default=4, help="items per line, metered steam every 600 ticks")
     parser.add_argument("--wireless-links", type=int, default=0, help="independent wireless links per pair of industrial dimensions")
@@ -1092,6 +1107,8 @@ if __name__ == "__main__":
     require(0 <= args.dimensions <= 256 and args.rounds >= 3 and args.period >= 60, "invalid scenario")
     require(args.dimensions <= 32 or args.compact, "use --compact above 32 synthetic dimensions")
     require(0 <= args.machines <= 2048 and args.machines * args.dimensions <= 8192, "invalid GT load")
+    require(not args.ticket_industry or args.span_industry and args.base and args.period >= 100,
+            "industrial tickets need a base, signed chunk layout and time for anchor setup")
     require(not args.span_industry or args.industrial_lines >= 3, "spanning requires at least three lines")
     require(not args.seed_industry or args.industrial_lines and args.base, "seed industry needs a marker-only base")
     args.build_industry = bool(args.industrial_lines and (args.seed_industry or not args.base))

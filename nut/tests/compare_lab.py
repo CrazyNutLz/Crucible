@@ -33,7 +33,7 @@ def read(folder, skip=1, quiet=False):
         re.findall(r"NutProbe industrial round=.*? used=\d+", sample),
         field(".wireless-links", "0"), re.findall(r"NutProbe wireless round=.*? global=\d+", sample),
         field(".ae-lines", "0"), field(".ae-items", "0"), (folder / ".span-industry").is_file(),
-        (folder / ".ae-standard").is_file(),
+        (folder / ".ae-standard").is_file(), (folder / ".ticket-industry").is_file(),
         re.findall(r"NutProbe ae round=\d+ grids=\d+ delivered=\d+ finished=\d+ charge=\S+", sample),
         [t["ticks"] for t in ticks], worlds,
         re.findall(r"NutProbe GT machines=(\d+) id=(\d+) inputs=(\d+) running=(\d+) outputs=(\d+) EU=(\d+)", sample)

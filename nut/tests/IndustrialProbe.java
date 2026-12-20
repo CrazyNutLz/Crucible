@@ -324,6 +324,49 @@ final class IndustrialProbe {
         timers[index] = now;
     }
 
+    private boolean anchorsStaged;
+
+    // In this fixture, machines use the real active-chunk policy. Let the
+    // normal Railcraft anchor take its tickets before placing the first line.
+    void stageAnchors(boolean build) throws Exception {
+        require(Bukkit.isPrimaryThread() && !started && !anchorsStaged, "invalid anchor setup");
+        for (int d = 0; d < clocks.length; d++)
+            anchor(get(Bukkit.getWorld("PERSONAL_DIM_" + (1100 + d)), "getHandle"), build);
+        anchorsStaged = true;
+    }
+
+    String verifyAdmission(int round) throws Exception {
+        require(Bukkit.isPrimaryThread() && anchorsStaged && round >= 0, "missing anchor setup");
+        Object cfg = field(type("net.minecraft.server.MinecraftServer"), "tileEntityConfig");
+        require((Boolean) get(read(cfg, "skipTileEntityTicks"), "getValue"), "active chunk policy disabled");
+        if (round > 0) {
+            java.util.Map<?, ?> cache = (java.util.Map<?, ?>) field(
+                    type("net.minecraftforge.cauldron.CauldronHooks"), "tileEntityCache");
+            for (String name : new String[]{"gregtech.api.metatileentity.BaseMetaTileEntity",
+                    "gregtech.api.metatileentity.BaseMetaPipeEntity", "net.minecraft.tileentity.TileEntityHopper"}) {
+                Object rule = cache.get(type(name));
+                require(rule != null && !(Boolean) read(rule, "tickNoPlayers")
+                        && (Integer) read(rule, "tickInterval") == 1, "unexpected activation rule " + name);
+            }
+        }
+        Class<?> pair = type("net.minecraft.world.ChunkCoordIntPair");
+        Method contains = type("com.google.common.collect.Multimap").getMethod("containsKey", Object.class);
+        Method active = type("net.minecraft.world.World").getMethod("isActiveChunk", int.class, int.class);
+        int chunks = 0;
+        for (int d = 0; d < clocks.length; d++) {
+            Object handle = get(Bukkit.getWorld("PERSONAL_DIM_" + (1100 + d)), "getHandle");
+            require(anchor(handle, false), "inactive anchor " + d);
+            Object tickets = get(handle, "getPersistentChunks");
+            for (int cx = -1; cx <= 1; cx++) {
+                Object pos = pair.getConstructor(int.class, int.class).newInstance(cx, 0);
+                require((Boolean) contains.invoke(tickets, pos) && (Boolean) active.invoke(handle, cx, 0),
+                        "inactive industrial chunk " + d + "/" + cx);
+                chunks++;
+            }
+        }
+        return "ticketIndustry round=" + round + " chunks=" + chunks + " policyClasses=" + (round == 0 ? 0 : 3);
+    }
+
     private boolean anchor(Object handle, boolean build) throws Exception {
         if (build) {
             Object anchor = field(type("mods.railcraft.common.blocks.machine.alpha.EnumMachineAlpha"), "ADMIN_ANCHOR");
@@ -386,7 +429,7 @@ final class IndustrialProbe {
             if (started) require(elapsed > 0, "stationary world " + d);
             clocks[d] = w.getFullTime();
             int index = d * (4 * lines + 1);
-            if (anchor(handle, build)) anchors++;
+            if (anchor(handle, build && !anchorsStaged)) anchors++;
             Object controller = blastAt(handle, build);
             timer(controller, index++, elapsed);
             Object multi = get(controller, "getMetaTileEntity");
