@@ -64,6 +64,8 @@ python -B nut/tests/report_hotspots.py $lab "$lab/ordinary.jfr" --skip 2 --metho
 - 为至少三条一组的蒸汽供电线开启 `--span-industry` 可使其中两条分别越过东、西区块边界。与 `--seed-ae` 组合可同时观察供电、漏斗、在制品和真实网格转移。重启使用相同布局，移除所有 `--seed-*` 参数。含锚点的网格可能先于常规检查点运行。探针在启用时只观察已有区块，逐网检查停服值。
 - `--large-industry` 为隔离工具里的扩容试验。在已通过检查的紧凑种子上显式选择 1025 至 1920 条线路，最多 16 个私人世界、每维最多 120 条，要求跨区块布局并观察 CPU 和写入者。默认上限仍为 1024 条。没有更改正式核心或机器的运行参数。
 - 在同一种子基础上用 `--span-industry --ticket-industry` 单独测有加载票的工业线。探针先摆放 Railcraft 管理员区块锚，等待正常的 20 刻，再摆机器和投入原料。只有锚在没有玩家时能直接引导。机器、电缆和漏斗均通过活跃区块判定，间隔为 1。每轮验证三种配置、锚票和横跨三个区块的活跃状态。保留机器计时、产物、能量和离线检查。使用同样的参数重启这个试验的独立副本。不要和其他激活规则的运行混合统计。
+- `--small-entity-queries` 对应 `-Dnut.smallEntityQueries=true`。只改变恰好一格的两类搜索所返回的 ArrayList 的初始容量。无排除实体的背包筛选使用原来 30 个引用的预留值作为对照，掉落物类和存活筛选为 40。开启后这两类在首次添加结果时才分配内部数组。没有复用或合并结果。密集结果可能出现额外的扩容。默认关闭。
+- `--tick-trial smallEntityQueries --trial-seed 6131 --trial-allocations` 可对照上述两种路径。分配计数也可用于其他隔离交错试验，要求本机已提供线程分配计数器。统计每个普通刻的主线程累计分配增量，保存刻、刻间等待和后台线程不计入。模式有测量开销。使用 `python -B nut/tests/report_trial.py $lab --skip 2` 核对和汇总。用反号种子反转分组，并以 `control` 复查空对照，再单独测固定参数。
 - `--tile-lookahead` 对应 `-Dnut.tileLookahead=true`。仅在精确的 ArrayList 或 HashedArrayList 及原版 TickLimiter 上提前检查后两个位置的元素类型。当前元素始终从实时列表重读，只有引用相同才使用类型提示。不会预先调用机器、改变次序或跨刻保留对象。独立开关默认关闭。用 `--tick-trial tileLookahead` 可对照原路径，额外加 `--tile-cursor` 则两侧均复用单次访问的列表长度。
 - `--compact-index --chunk-slots` 使用 4×4 坐标槽，独立默认关闭。若有其他线程修改索引或调用方取得内部映射，该索引永久退回常规路径。启用进程内交错诊断时用 `--compact-index --tick-trial chunkSlots --trial-seed 123` 并关闭固定开关。
 - `--profile-stride 32 --profile-phases --profile-server-events` 记录整服刻开头和结尾，在两段各自的真实派发期间计时所有最外层 ASM 监听器。它与 `--listener-stride 64` 启用的世界刻抽样分开。二者可以同时使用。只有维度循环内的 World 和区块查询会计入 `--profile-queries`。
