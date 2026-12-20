@@ -70,6 +70,11 @@ with tempfile.TemporaryDirectory() as temp:
     for workers in (0, 1, 2):
         run_test("io.github.crucible.nut.PacketCompressionTest",
                  flags=["-Dnut.packetWorkers=" + str(workers), "-Dnut.packetSingles=true", "-Dnut.packetBuffers=true"])
+    run_test("io.github.crucible.nut.PacketInputsTest")
+    for workers, buffers in ((0, "false"), (1, "false"), (2, "true")):
+        run_test("io.github.crucible.nut.PacketCompressionTest",
+                 flags=["-Dnut.packetWorkers=" + str(workers), "-Dnut.packetInputs=true",
+                        "-Dnut.packetSingles=true", "-Dnut.packetBuffers=" + buffers])
     run_test("EmptyWorldUnloadsTest")
     run_test("ChunkMapTest", flags=["-Dnut.sparseChunks=false"])
     run_test("ChunkMapTest", *(["bench"] if len(sys.argv) > 3 else []))
@@ -137,6 +142,9 @@ final class WorldQueryFixture {
         run_test("io.github.crucible.nut.BulkPacketTest", classpath=dev_cp,
                  flags=["-Dnut.packetWorkers=" + str(workers), "-Dnut.packetSingles=true",
                         "-Dnut.packetBuffers=" + buffers])
+    run_test("io.github.crucible.nut.BulkPacketTest", classpath=dev_cp,
+             flags=["-Dnut.packetWorkers=2", "-Dnut.packetSingles=true",
+                    "-Dnut.packetBuffers=true", "-Dnut.packetInputs=true"])
     run_test("ChunkRangeTest", *(["bench"] if len(sys.argv) > 3 else []), classpath=dev_cp)
     run_test("ChunkRangeTest", flags=["-Dnut.compactChunkIndex=true"], classpath=dev_cp)
     region_cp = dev_cp + os.pathsep + str(next(libs.rglob("jopt-simple-4.5.jar")))

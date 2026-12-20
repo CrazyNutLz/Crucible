@@ -31,6 +31,10 @@ public final class PacketCompression {
     public static final boolean SINGLES = ENABLED && Boolean.getBoolean("nut.packetSingles");
     // Early single writes must not suppress the bulk packet trial, or vice versa.
     private static final Admission singleAdmission = SINGLES && admission != null ? new Admission() : null;
+    // At most LIMIT active jobs plus LIMIT published results. A sender
+    // comparing a claimed result keeps its private slot until the check ends.
+    private static final PacketInputs INPUTS = ENABLED && Boolean.getBoolean("nut.packetInputs")
+            ? new PacketInputs(WORKERS * 4) : null;
     private static volatile boolean stopped;
 
     /**
@@ -138,14 +142,18 @@ public final class PacketCompression {
             if (index >= 0) {
                 Job job = Pool.results.get(index);
                 if (job != null && job.ticket == this && Pool.results.compareAndSet(index, job, null)) {
-                    // A mod may have replaced or edited the packet since construction.
-                    if (job.level != level || !Arrays.equals(current, job.input)) {
-                        changed.incrementAndGet();
-                        return null;
+                    try {
+                        // A mod may have replaced or edited the packet since construction.
+                        if (job.level != level || !Arrays.equals(current, job.input)) {
+                            changed.incrementAndGet();
+                            return null;
+                        }
+                        if (feedback != null) feedback.ready();
+                        hits.incrementAndGet();
+                        return job.output;
+                    } finally {
+                        job.release();
                     }
-                    if (feedback != null) feedback.ready();
-                    hits.incrementAndGet();
-                    return job.output;
                 }
             }
             if (index == -1 && feedback != null) feedback.early();
@@ -174,8 +182,16 @@ public final class PacketCompression {
             return null;
         }
         boolean accepted = false;
+        PacketInputs.Copy copy = null;
         try {
-            Job job = new Job(bytes.clone(), level, feedback);
+            if (INPUTS != null) {
+                copy = INPUTS.borrow(bytes);
+                if (copy == null) {
+                    busy.incrementAndGet();
+                    return null;
+                }
+            }
+            Job job = new Job(copy == null ? bytes.clone() : copy.bytes(), level, feedback, copy);
             Pool.executor.execute(job);
             accepted = true;
             submitted.incrementAndGet();
@@ -184,7 +200,10 @@ public final class PacketCompression {
             busy.incrementAndGet();
             return null;
         } finally {
-            if (!accepted) Pool.credits.release();
+            if (!accepted) {
+                if (copy != null) INPUTS.release(copy);
+                Pool.credits.release();
+            }
         }
     }
 
@@ -194,13 +213,21 @@ public final class PacketCompression {
         final int level;
         byte[] output;
 
-        Job(byte[] input, int level, Admission feedback) {
+        final PacketInputs.Copy copy;
+
+        Job(byte[] input, int level, Admission feedback, PacketInputs.Copy copy) {
+            this.copy = copy;
             this.ticket = new Ticket(feedback);
             this.input = input;
             this.level = level;
         }
 
+        void release() {
+            if (copy != null) INPUTS.release(copy);
+        }
+
         public void run() {
+            boolean published = false;
             Worker worker = BUFFERS && Thread.currentThread() instanceof Worker ? (Worker) Thread.currentThread() : null;
             try {
                 if (stopped || ticket.slot.get() != -1) return;
@@ -226,13 +253,22 @@ public final class PacketCompression {
                 // Overwriting an unclaimed slot only invalidates that ticket.
                 // The exact ticket identity prevents ABA after index wrap.
                 int index = (Pool.cursor.getAndIncrement() & Integer.MAX_VALUE) % Pool.LIMIT;
-                Pool.results.set(index, this);
-                if (stopped || !ticket.slot.compareAndSet(-1, index))
-                    Pool.results.compareAndSet(index, this, null);
+                if (INPUTS == null) {
+                    Pool.results.set(index, this);
+                } else {
+                    // After this exchange only the thread removing a result
+                    // owns its input, whether by take, eviction or shutdown.
+                    Job evicted = Pool.results.getAndSet(index, this);
+                    published = true;
+                    if (evicted != null) evicted.release();
+                }
+                if ((stopped || !ticket.slot.compareAndSet(-1, index))
+                        && Pool.results.compareAndSet(index, this, null)) release();
             } catch (RuntimeException failure) {
                 if (worker != null) worker.release();
                 errors.incrementAndGet();
             } finally {
+                if (!published) release();
                 Pool.credits.release();
             }
         }
@@ -242,14 +278,20 @@ public final class PacketCompression {
         return "packetWorkers=" + (ENABLED ? WORKERS : 0) + " packetSubmitted=" + submitted.get()
                 + " packetHits=" + hits.get() + " packetBusy=" + busy.get() + " packetEarly=" + early.get()
                 + " packetChanged=" + changed.get() + " packetErrors=" + errors.get() + " packetSkipped=" + skipped.get()
-                + " packetBufferReuse=" + bufferReuse.get() + " packetCodecReuse=" + codecReuse.get();
+                + " packetBufferReuse=" + bufferReuse.get() + " packetCodecReuse=" + codecReuse.get()
+                + (INPUTS == null ? "" : INPUTS.stats());
     }
 
     public static void close() {
         if (!ENABLED) return;
         stopped = true;
         Pool.executor.shutdown();
+        if (INPUTS != null) INPUTS.close();
         for (int i = 0; i < Pool.LIMIT; i++) Pool.results.set(i, null);
+    }
+
+    static int borrowedInputs() {
+        return INPUTS == null ? 0 : INPUTS.borrowed();
     }
 
     static boolean idle() {

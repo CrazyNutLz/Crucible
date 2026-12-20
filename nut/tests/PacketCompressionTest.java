@@ -71,6 +71,8 @@ public final class PacketCompressionTest {
             idle(); // no consumer, must evict old results without retaining all payloads
         }
         require(first.take(source, 1) == null);
+        if (Boolean.getBoolean("nut.packetInputs"))
+            require(PacketCompression.borrowedInputs() == 2 * Integer.getInteger("nut.packetWorkers", 0));
     }
 
     private static void contention() throws Exception {
@@ -126,7 +128,66 @@ public final class PacketCompressionTest {
         String stats = PacketCompression.stats();
         boolean expected = Boolean.getBoolean("nut.packetBuffers");
         require(stats.contains("packetBufferReuse=0 ") != expected);
-        require(stats.endsWith("packetCodecReuse=0") != expected);
+        require((stats + " ").contains("packetCodecReuse=0 ") != expected);
+        if (Boolean.getBoolean("nut.packetInputs")) {
+            require(PacketCompression.borrowedInputs() == 0 && stats.contains("packetInputReuse="));
+            for (int i = 0; i < 10; ++i) {
+                byte[] source = input[i % 3 == 0 ? 0 : 3];
+                PacketCompression.Ticket t = PacketCompression.offer(source, 1);
+                require(t != null);
+                idle();
+                require(PacketCompression.borrowedInputs() == 1);
+                verify(source, 1, t.take(source, 1));
+                require(PacketCompression.borrowedInputs() == 0);
+            }
+            require(!PacketCompression.stats().contains("packetInputReuse=0 "));
+        } else {
+            require(!stats.contains("packetInputReuse="));
+        }
+    }
+
+    private static void oneOwner() throws Exception {
+        if (!Boolean.getBoolean("nut.packetInputs")) return;
+        byte[][] payload = new byte[8][98304];
+        byte[][] published = new byte[payload.length][];
+        for (int step = 0; step < payload.length; ++step) {
+            byte[] data = payload[step];
+            new Random(2318 + step).nextBytes(data);
+            PacketCompression.Ticket t = PacketCompression.offer(data, 4);
+            require(t != null);
+            idle();
+            require(PacketCompression.borrowedInputs() == 1);
+            CountDownLatch gate = new CountDownLatch(1);
+            Thread[] threads = new Thread[4];
+            byte[][] copies = new byte[threads.length][];
+            AtomicReference<Throwable> error = new AtomicReference<>();
+            for (int i = 0; i < threads.length; ++i) {
+                final int who = i;
+                threads[i] = new Thread(() -> {
+                    try {
+                        gate.await();
+                        copies[who] = t.take(data, 4);
+                    } catch (Throwable failure) {
+                        error.compareAndSet(null, failure);
+                    }
+                });
+                threads[i].start();
+            }
+            gate.countDown();
+            for (Thread thread : threads) {
+                thread.join(10000);
+                require(!thread.isAlive());
+            }
+            if (error.get() != null) throw new AssertionError(error.get());
+            for (byte[] bytes : copies) {
+                if (bytes == null) continue;
+                require(published[step] == null);
+                published[step] = bytes;
+            }
+            require(published[step] != null && PacketCompression.borrowedInputs() == 0);
+        }
+        // Rechecking earlier sends catches accidental reuse of the output as scratch.
+        for (int i = 0; i < published.length; ++i) verify(payload[i], 4, published[i]);
     }
 
     private static void backoff() {
@@ -163,6 +224,7 @@ public final class PacketCompressionTest {
         }
         if (PacketCompression.ENABLED) {
             isolatedBuffers();
+            oneOwner();
             sizes();
             contention();
             require(PacketCompression.stats().contains("packetChanged=4 packetErrors=0"));
@@ -174,6 +236,8 @@ public final class PacketCompressionTest {
             require(PacketCompression.offer(data, 4) == null);
         }
         PacketCompression.close();
+        idle();
+        require(PacketCompression.borrowedInputs() == 0);
         require(PacketCompression.offer(data, 4) == null && PacketCompression.offerSingle(data) == null);
         System.out.println("PASS: packet equality, mutation, eviction, contention, shutdown " + PacketCompression.stats());
     }
