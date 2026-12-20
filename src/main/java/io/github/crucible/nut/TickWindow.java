@@ -21,7 +21,9 @@ public final class TickWindow {
     }
 
     public void record(long start, boolean autosave) {
-        long elapsed = System.nanoTime() - start;
+        long end = System.nanoTime();
+        long elapsed = end - start;
+        if (TickProfile.PEAKS) TickProfile.ACTIVE.timedTick(end, elapsed, autosave);
         total += elapsed;
         peak = Math.max(elapsed, peak);
         if (autosave) {

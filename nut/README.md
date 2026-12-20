@@ -41,6 +41,13 @@ python -B nut/tests/report_hotspots.py $lab "$lab/ordinary.jfr" --skip 2 --metho
 
 机器明细仅覆盖抽中的更新及其内部调用，并且只合并进入各窗口耗时榜的类型。跨区块指被查的区块坐标与当前样本机器的区块坐标不同，不能由此推出目标维度或是否加载了新区块。非主线程和被中断的样本不归到任何机器。
 
+### 慢刻与 GC
+
+按慢刻查原因时，在阶段计时、CPU 计数和写入者观察上追加 `--profile-server-events --profile-peaks`。可再加 `--listener-stride 64` 采样世界事件。对应的核心开关为 `-Dnut.profilePeaks=true`，只在 `nut.profilePhases` 已开启、`nut.profileTicks` 与 `nut.tickReport` 周期相等时启用。每窗最多留四个普通峰值和一个保存峰值。使用 `python -B nut/tests/report_peaks.py $lab --skip 2` 在本机读取已停服的合格实验，校验核心、控制台、GC 记录和普通刻峰值。可选 `--include-coordinates`。原始控制台含位置与绝对时间，禁止上传。
+
+- 维度时间包含其内部的方块实体和世界事件。表中的机器只是**已采样**机器里单次最慢的一台，回调同理。该机器、最慢回调、最慢维度可能属于不同位置。整服 START、END 与世界循环分列。
+- GC 列按本机带时区的暂停结束时间、暂停时长和刻的时间区间估算交集。时间点约有毫秒级误差。取时跨度大于 1 ms，墙钟回拨，或墙钟间隔与单调时钟相差超过 2 ms 时返回 `?`。同一暂停与多层调用可能重叠，不能简单相加，也不能据此断定因果。标有 Concurrent 的非暂停时段不会计入。
+
 ### AE2 电量与物品传输
 
 在不含机器、已停服并校验通过的 16 维种子副本上，向 `pack_lab.py` 的常规参数追加 `--compact --dimensions 16 --base $seed --seed-ae --ae-lines 1 --ae-items 16384 --period 175 --rounds 5 --cpu-report --watch-io`。启用保护要另加 `--save-energy-cells`，对应核心选项 `-Dnut.saveEnergyCells=true`。再次读回使用通过检查的副本作为 `--base`，移除 `--seed-ae`，其余布局和批量相同。所有实验都使用底包中原有的 AE2，探针只存在于隔离服插件。

@@ -15,6 +15,7 @@ import org.apache.logging.log4j.LogManager;
 public final class TickProfile {
     public static final int FORGE = 0, WORLD = 1, ENTITIES = 2, TRACKER = 3;
     public static final TickProfile ACTIVE = create();
+    public static final boolean PEAKS = ACTIVE != null && ACTIVE.active.peaks != null;
     public static final boolean SERVER_EVENTS = ACTIVE != null && ACTIVE.active.server != null;
     public static final boolean QUERIES = ACTIVE != null && ACTIVE.active.queries != null;
     private static final boolean CHECKS = ACTIVE != null && ACTIVE.checks != null;
@@ -73,6 +74,19 @@ public final class TickProfile {
         });
     }
 
+    public void beginTick(long started) {
+        if (owner == null) owner = Thread.currentThread();
+        if (owner != Thread.currentThread() || active.peaks == null) return;
+        long ms = System.currentTimeMillis();
+        active.peaks.begin(ms, System.nanoTime() - started);
+    }
+
+    void timedTick(long end, long elapsed, boolean autosave) {
+        if (owner != Thread.currentThread() || active.peaks == null) return;
+        long ms = System.currentTimeMillis();
+        active.peaks.finish(active.tickCount + 1, elapsed, autosave, ms, System.nanoTime() - end);
+    }
+
     public void beginWorld(int id) {
         if (owner == null) owner = Thread.currentThread();
         if (owner != Thread.currentThread()) return;
@@ -112,7 +126,9 @@ public final class TickProfile {
 
     public void endServer() {
         if (owner != Thread.currentThread() || serverDepth == 0 || --serverDepth != 0) return;
-        active.server.dispatch(endPhase, System.nanoTime() - serverStart);
+        long elapsed = System.nanoTime() - serverStart;
+        active.server.dispatch(endPhase, elapsed);
+        if (active.peaks != null) active.peaks.dispatch(endPhase, elapsed);
     }
 
     public long beginServerListener(boolean end) {
@@ -127,6 +143,7 @@ public final class TickProfile {
         long elapsed = System.nanoTime() - token;
         inListener = false;
         active.server.listener(name, endPhase, elapsed);
+        if (active.peaks != null) active.peaks.listener(name, true, endPhase, 0, elapsed);
     }
 
     /** Instrument only admitted server-side WorldTickEvent handlers. Count
@@ -151,7 +168,11 @@ public final class TickProfile {
     public void endListener(long token, String name, boolean end) {
         if (token == 0 || owner != Thread.currentThread() || !inListener) return;
         inListener = false;
-        if (token != 1) active.listener(name, end, System.nanoTime() - token);
+        if (token != 1) {
+            long elapsed = System.nanoTime() - token;
+            active.listener(name, end, elapsed);
+            if (active.peaks != null) active.peaks.listener(name, false, end, dimension, elapsed);
+        }
     }
 
     private static boolean inspecting() {

@@ -11,6 +11,7 @@ final class ProfileWindow {
     private final long[] tileChecks;
     final TileQueries queries;
     final ServerEvents server;
+    final TickPeaks peaks;
     long listenerCalls, listenerSamples, listenerNanos;
     long calls, updates, samples, sampledNs, incomplete, totalWorldNs, totalTileNs;
     private final long[] phases = new long[4];
@@ -32,6 +33,10 @@ final class ProfileWindow {
 
     ProfileWindow(int dimensions, int machines, int coordinates, boolean estimate, int listenerStride, boolean checks) {
         server = Boolean.getBoolean("nut.profileServerEvents") ? new ServerEvents() : null;
+        int cadence = Integer.getInteger("nut.tickReport", 0);
+        peaks = Boolean.getBoolean("nut.profilePeaks") && Boolean.getBoolean("nut.profilePhases")
+                && cadence >= 100 && cadence <= 12000 && cadence == Integer.getInteger("nut.profileTicks", 0)
+                ? new TickPeaks() : null;
         queries = Boolean.getBoolean("nut.profileQueries") ? new TileQueries(machines) : null;
         tileChecks = checks ? new long[TileChecks.SIZE] : null;
         this.listenerStride = listenerStride;
@@ -63,6 +68,7 @@ final class ProfileWindow {
                 this.tiles.add(tileNs);
             }
         }
+        if (peaks != null) peaks.world(id, nanos, tileNs, tiles, costs);
         worlds.record(id, nanos, tileNs, tiles, costs, checks);
     }
 
@@ -91,6 +97,7 @@ final class ProfileWindow {
         int type = types.record(name, meta, 0, 0, 0, 0, time);
         if (queries != null) queries.commit(type);
         locations.record(name, meta, dim, x, y, z, time);
+        if (peaks != null) peaks.tile(name, meta, dim, x, y, z, time);
     }
 
     void listener(String name, boolean end, long nanos) {
@@ -125,6 +132,7 @@ final class ProfileWindow {
         types.publish(tag, sink, limit, false, queries);
         locations.publish(tag, sink, limit, true, null);
         if (server != null) server.publish(sink, number, limit);
+        if (peaks != null) peaks.publish(sink, number, lastTick - tickCount);
         if (listeners != null) for (int i : listeners.top(limit)) {
             if (i < 0) break;
             sink.accept("[NutListener] window=" + number + " phase=" + (listeners.metas[i] == 1 ? "END" : "START")
@@ -139,6 +147,7 @@ final class ProfileWindow {
         if (tileChecks != null) Arrays.fill(tileChecks, 0L);
         if (queries != null) queries.clear();
         if (server != null) server.clear();
+        if (peaks != null) peaks.clear();
         detailed = false;
         Arrays.fill(phases, 0);
         if (all != null) {

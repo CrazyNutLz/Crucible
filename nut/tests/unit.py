@@ -36,6 +36,11 @@ with tempfile.TemporaryDirectory() as temp:
     run_test("io.github.crucible.nut.SharedChecksumTest")
     run_test("io.github.crucible.nut.TickProfileTest")
     run_test("io.github.crucible.nut.TickWindowTest")
+    run_test("io.github.crucible.nut.TickPeaksTest")
+    for period in (100, 101):
+        run_test("io.github.crucible.nut.TickPeaksTest", str(period == 100).lower(),
+                 flags=["-Dnut.tickReport=" + str(period), "-Dnut.profileTicks=100", "-Dnut.profilePeaks=true",
+                        "-Dnut.profilePhases=true", "-Dnut.profileServerEvents=true"])
     run_test("io.github.crucible.nut.TickTrialTest")
     run_test("io.github.crucible.nut.EnergyCellSaveTest")
     for mode in ("false", "true"):

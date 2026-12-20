@@ -394,6 +394,8 @@ def launch(folder, args):
         flags.append("-Dnut.profileParallel=true")
     if args.profile_server_events:
         flags.append("-Dnut.profileServerEvents=true")
+    if args.profile_peaks:
+        flags.append("-Dnut.profilePeaks=true")
     if args.profile_queries:
         flags.append("-Dnut.profileQueries=true")
     if args.profile_tile_checks:
@@ -598,6 +600,16 @@ def launch(folder, args):
                               args.profile_phases, args.profile_tile_checks, args.profile_queries)
         if args.profile_server_events:
             report_profile.verify_server(result, args.rounds)
+        if args.profile_peaks:
+            import report_peaks
+            report_peaks.verify(result, args.period, args.rounds)
+            gc = folder / "gc-lab.log"
+            require(gc.resolve() == gc and gc.is_file(), "missing GC observations")
+            pauses = report_peaks.pauses(gc.read_text("utf8"))
+            record["gcDigest"] = sha(gc)
+            record["peakConsoleDigest"] = sha(output)
+            (folder / "writer-run.json").write_text(json.dumps(record, indent=2), encoding="utf8")
+            print("verified peak windows", args.rounds, "and local GC pause records", len(pauses))
         if args.listener_stride:
             report_profile.verify_listeners(result, args.listener_stride, args.rounds)
         if args.profile_parallel:
@@ -959,6 +971,7 @@ if __name__ == "__main__":
     parser.add_argument("--packet-workers", type=int, choices=(0, 1, 2), help="in-memory GTNH bulk packet test")
     parser.add_argument("--listener-stride", type=int, default=0, help="sample admitted FML world tick handlers")
     parser.add_argument("--profile-parallel", action="store_true", help="replay time costs with per-tick barriers")
+    parser.add_argument("--profile-peaks", action="store_true", help="keep four ordinary peaks and a save per window for local GC analysis")
     parser.add_argument("--profile-server-events", action="store_true", help="time server START/END and all outer ASM callbacks")
     parser.add_argument("--profile-queries", action="store_true", help="count world reads and per-machine chunk lookups")
     parser.add_argument("--profile-tile-checks", action="store_true", help="count and sample tile eligibility tests")
@@ -1013,6 +1026,8 @@ if __name__ == "__main__":
     require(not args.profile_parallel or args.profile_phases, "scheduling replay needs per-phase costs")
     require(not args.profile_phases or args.profile_stride, "phase reporting needs an active profiler")
     require(not args.profile_server_events or args.profile_phases, "server events require phase timing")
+    require(not args.profile_peaks or args.profile_server_events and args.cpu_report and args.watch_io,
+            "tick peaks require server events, CPU counters and writer observations")
     require(not args.profile_queries or args.profile_stride, "query counts need an active profiler")
     require(not args.profile_tile_checks or args.profile_stride, "tile checks need an active profiler")
     require(not args.profile_stride or (1 <= args.profile_stride <= 65536
