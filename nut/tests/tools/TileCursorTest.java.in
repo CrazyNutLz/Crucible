@@ -1,0 +1,132 @@
+package nut.tests;
+
+import io.github.crucible.util.HashedArrayList;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedList;
+import java.util.List;
+import java.util.Random;
+import org.spigotmc.TickLimiter;
+
+/** Compile the actual World loop header against stand-in tiles, then compare to 1.2. */
+public final class TileCursorTest {
+    private static final class TileEntity {
+        final int id;
+        TileEntity(int id) { this.id = id; }
+    }
+
+    private final class CountingList extends ArrayList<TileEntity> {
+        public int size() {
+            trace.add(-11);
+            return super.size();
+        }
+
+        public TileEntity get(int at) {
+            trace.add(-12);
+            return super.get(at);
+        }
+    }
+
+    private final class ChangingLimiter extends TickLimiter {
+        int calls;
+
+        ChangingLimiter() { super(Integer.MAX_VALUE); }
+
+        public boolean shouldContinue() {
+            trace.add(-10);
+            if (++calls == 5 && !loadedTileEntityList.isEmpty()) {
+                // A custom callback can replace the entire list after the first size check.
+                loadedTileEntityList = new ArrayList<>(loadedTileEntityList.subList(0, 1));
+            }
+            return calls < 11;
+        }
+    }
+
+    private final List<Integer> trace = new ArrayList<>();
+    private final Random actions;
+    private List<TileEntity> loadedTileEntityList;
+    private final TickLimiter tileLimiter;
+    private int tileTickPosition, generated = 2000;
+
+    private TileCursorTest(int seed) {
+        actions = new Random(seed);
+        switch (seed % 4) {
+            case 0: loadedTileEntityList = new ArrayList<>(); break;
+            case 1: loadedTileEntityList = new HashedArrayList<>(); break;
+            case 2: loadedTileEntityList = new LinkedList<>(); break;
+            default: loadedTileEntityList = new CountingList();
+        }
+        int size = seed % 29;
+        for (int i = 0; i < size; ++i) {
+            loadedTileEntityList.add(i == 2 ? null : new TileEntity(i));
+        }
+        tileLimiter = seed % 3 == 0 ? new ChangingLimiter() : new TickLimiter(Integer.MAX_VALUE);
+        tileTickPosition = seed % 33;
+    }
+
+    private boolean mutate(TileEntity tile) {
+        if (trace.size() > 2000) throw new AssertionError("loop did not terminate");
+        trace.add(tile == null ? -1 : tile.id);
+        if (tile == null || tile.id % 17 == 0) return true;
+        switch (actions.nextInt(13)) {
+            case 0: loadedTileEntityList.add(new TileEntity(++generated)); break;
+            case 1: loadedTileEntityList.remove(0); break;
+            case 2: loadedTileEntityList = new ArrayList<>(loadedTileEntityList); break;
+            case 3: Collections.rotate(loadedTileEntityList, 1); break;
+            case 4: loadedTileEntityList = new LinkedList<>(loadedTileEntityList); break;
+            case 5: loadedTileEntityList.clear(); break;
+            default: break;
+        }
+        return false;
+    }
+
+    private void reference() {
+        int tilesThisCycle = 0;
+        for (tileLimiter.initTick(); tilesThisCycle < loadedTileEntityList.size() &&
+                (tilesThisCycle % 10 == 0 || tileLimiter.shouldContinue()); tileTickPosition++, tilesThisCycle++) {
+            tileTickPosition = tileTickPosition < loadedTileEntityList.size() ? tileTickPosition : 0;
+            TileEntity tileentity = loadedTileEntityList.get(tileTickPosition);
+            if (mutate(tileentity)) {
+                tilesThisCycle--;
+                loadedTileEntityList.remove(tileTickPosition--);
+            }
+        }
+    }
+
+    private void actual() {
+        // WORLD_LOOP
+            if (mutate(tileentity)) {
+                tilesThisCycle--;
+                loadedTileEntityList.remove(tileTickPosition--);
+            }
+        }
+    }
+
+    private List<Integer> result() {
+        trace.add(-21);
+        trace.add(tileTickPosition);
+        for (TileEntity tile : loadedTileEntityList) trace.add(tile == null ? -1 : tile.id);
+        return trace;
+    }
+
+    public static void main(String[] args) {
+        boolean enabled = Boolean.getBoolean("nut.tileCursor");
+        TickLimiter limiter = new TickLimiter(1);
+        TileCursorTest sample = new TileCursorTest(3);
+        if (TickLimiter.simpleTileList(new ArrayList<>(), limiter) != enabled
+                || TickLimiter.simpleTileList(new HashedArrayList<>(), limiter) != enabled
+                || TickLimiter.simpleTileList(sample.loadedTileEntityList, limiter)
+                || TickLimiter.simpleTileList(new ArrayList<>(), sample.tileLimiter)
+                || TickLimiter.simpleTileList(new HashedArrayList<Object>() {}, limiter))
+            throw new AssertionError("wrong list/limiter selection");
+        for (int i = 0; i < 10000; ++i) {
+            TileCursorTest old = new TileCursorTest(i), current = new TileCursorTest(i);
+            for (int round = 0; round < 4; ++round) {
+                old.reference();
+                current.actual();
+                if (!old.result().equals(current.result())) throw new AssertionError("seed " + i);
+            }
+        }
+        System.out.println("PASS: tile cursor " + enabled + " 10000 layouts x 4 rounds");
+    }
+}

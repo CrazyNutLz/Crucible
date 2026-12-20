@@ -13,9 +13,16 @@ for name in ("guava-17.0.jar", "snakeyaml-1.9.jar", "commons-lang-2.6.jar"):
     deps.append(next(libs.rglob(name)))
 with tempfile.TemporaryDirectory() as temp:
     cp = os.pathsep.join(map(str, [temp] + deps))
+    # Keep one executable copy of the exact loop header used for the dev class.
+    world = (root / "eclipse/cauldron/src/main/java/net/minecraft/world/World.java").read_text("utf8")
+    begin = world.index("        int tilesThisCycle = 0;")
+    end = world.index("            io.github.crucible.nut.TickProfile.visitingTile();", begin)
+    template = (root / "nut/tests/tools/TileCursorTest.java.in").read_text("utf8")
+    cursor = Path(temp, "TileCursorTest.java")
+    cursor.write_text(template.replace("        // WORLD_LOOP\n", world[begin:end]), encoding="utf8")
     subprocess.run(["javac", "--release", "8", "-Xlint:-options", "-proc:none", "-cp", cp, "-d", temp,
                     root / "src/main/java/net/minecraftforge/cauldron/configuration/WorldSaveBatch.java",
-                    *sorted((root / "nut/tests").glob("*Test.java")), root / "nut/tests/YamlBench.java"],
+                    *sorted((root / "nut/tests").glob("*Test.java")), cursor, root / "nut/tests/YamlBench.java"],
                    cwd=temp, check=True)
     def run_test(target, *args, flags=(), classpath=cp):
         subprocess.run(["java", "-Xmx384M", "-XX:ActiveProcessorCount=3", *flags, "-cp", classpath, target, *args],
@@ -23,6 +30,8 @@ with tempfile.TemporaryDirectory() as temp:
     run_test("UnloadQueueTest")
     run_test("HashedIteratorTest")
     run_test("HashedViewTest")
+    for mode in ("false", "true"):
+        run_test("nut.tests.TileCursorTest", flags=["-Dnut.tileCursor=" + mode])
     run_test("io.github.crucible.nut.SharedChecksumTest")
     run_test("io.github.crucible.nut.TickProfileTest")
     run_test("io.github.crucible.nut.TickWindowTest")
