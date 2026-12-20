@@ -54,6 +54,7 @@ final class AeProbe {
     private final int worlds, lines, batch;
     private final long[] delivered;
     private final double[] remaining;
+    private final boolean[] observed;
 
     private Object block(Object blocks, String name) throws Exception {
         Object def = type(DEFS + "IBlocks").getMethod(name).invoke(blocks);
@@ -68,6 +69,7 @@ final class AeProbe {
         this.batch = batch;
         delivered = new long[worlds * lines];
         remaining = new double[worlds * lines];
+        observed = new boolean[worlds];
         Object api = type(API + "AEApi").getMethod("instance").invoke(null);
         Class<?> app = type(API + "IAppEngApi");
         Object defs = app.getMethod("definitions").invoke(api);
@@ -151,12 +153,14 @@ final class AeProbe {
         }
     }
 
-    // Observe the last automatic WorldSaveEvent at the same tick as its chunk.
-    // The usual scheduler check runs a tick later, after more grid activity.
-    String saved(org.bukkit.World w) throws Exception {
+    // Anchors may load a grid before the first tick. Observe existing chunks
+    // during enable, then previously absent chunks on the initial fixture visit.
+    // The automatic save is observed on the event's tick, before the next update.
+    String checkpoint(org.bukkit.World w, boolean loading) throws Exception {
         require(Bukkit.isPrimaryThread(), "async ME checkpoint");
         for (int d = 0; d < worlds; d++) {
             if (!w.getName().equals("PERSONAL_DIM_" + (1100 + d))) continue;
+            if (loading && (observed[d] || !w.isChunkLoaded(0, 0))) return null;
             Object world = get(w, "getHandle");
             StringBuilder values = new StringBuilder();
             for (int j = 0; j < lines; j++) {
@@ -164,7 +168,9 @@ final class AeProbe {
                 if (j != 0) values.append(',');
                 values.append((Double) get(power, "getAECurrentPower"));
             }
-            return "NutProbe aeStored index=" + d + " clock=" + get(world, "func_82737_E") + " energy=" + values;
+            if (loading) observed[d] = true;
+            return "NutProbe " + (loading ? "aeLoaded" : "aeStored") + " index=" + d
+                    + " clock=" + get(world, "func_82737_E") + " energy=" + values;
         }
         return null;
     }

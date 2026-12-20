@@ -44,10 +44,10 @@ def capture(folder, dimensions):
         copyfile(folder / "World" / path, out)
 
 
-def states(text, dimensions, lines):
+def states(text, dimensions, lines, event="aeStored"):
     result = {}
     for raw in text.splitlines():
-        if "NutProbe aeStored " not in raw:
+        if "NutProbe " + event + " " not in raw:
             continue
         row = dict(re.findall(r"(\w+)=(\S+)", raw))
         d = int(row["index"])
@@ -122,15 +122,20 @@ def observations(text, args):
     return rows, total
 
 
-def readback(base, args, initial):
+def readback(base, args, initial, text):
     world = base / "World"
     ids = registry(world)
     expected = []
+    at_load = states(text, args.dimensions, args.ae_lines, "aeLoaded")
     for d in range(args.dimensions):
         saved = snapshot(world, d)
-        expected.extend(check_chunk(saved, ids, d, args.ae_lines, args.ae_items))
-    need(sum(expected) == float(initial["charge"]), ("ME restart power", sum(expected), initial))
-    print("verified initial ME restart slots and power", sum(expected))
+        before = check_chunk(saved, ids, d, args.ae_lines, args.ae_items)
+        clock, loaded = at_load[d]
+        need(before == loaded, ("ME restart power mismatch", d, clock, before, loaded))
+        expected.extend(before)
+    first = float(initial["charge"])
+    need(0 < first <= sum(expected), ("ME startup power", sum(expected), initial))
+    print("verified per-cell restart slots and exact power", sum(expected), "used before first probe", sum(expected) - first)
 
 
 def check_snapshot(saved, final, ids, d, lines, batch, clock, actual, before, after):
@@ -145,7 +150,7 @@ def check_snapshot(saved, final, ids, d, lines, batch, clock, actual, before, af
 def verify(text, folder, args):
     rows, total = observations(text, args)
     if not args.build_ae:
-        readback(args.base, args, rows[0])
+        readback(args.base, args, rows[0], text)
     world = folder / "World"
     auto = folder / "autosave"
     ids = registry(world)

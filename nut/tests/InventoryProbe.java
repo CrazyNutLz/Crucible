@@ -106,7 +106,12 @@ public final class InventoryProbe extends JavaPlugin implements Listener, Runnab
                     || !root.getPath().equals(System.getProperty("nut.lab.root"))
                     || !Bukkit.getIp().equals("127.0.0.1") || Bukkit.getPort() != 35978)
                 throw new IllegalStateException("InventoryProbe requires an isolated pack_lab.py world");
+            if (aeLines > 0 && !Boolean.getBoolean("nut.lab.buildAe")) {
+                ae = new AeProbe(worlds, aeLines, Integer.getInteger("nut.lab.aeItems", 0));
+                observeLoadedCells();
+            }
         } catch (Exception e) {
+            getLogger().severe("NutProbe FAILED starting isolated fixture " + e);
             throw new IllegalStateException(e);
         }
         Bukkit.getPluginManager().registerEvents(this, this);
@@ -116,6 +121,13 @@ public final class InventoryProbe extends JavaPlugin implements Listener, Runnab
                 || "listenerRead".equals(scenario) || "saveRead".equals(scenario) || "savefail".equals(scenario))
             unloadProbe = new UnloadProbe(this, delay);
         Bukkit.getScheduler().runTaskLater(this, this, 20L);
+    }
+
+    private void observeLoadedCells() throws Exception {
+        for (World w : Bukkit.getWorlds()) {
+            String row = ae.checkpoint(w, true);
+            if (row != null) getLogger().info(row);
+        }
     }
 
     private void inventory(World world, int number, boolean seed) {
@@ -389,7 +401,7 @@ public final class InventoryProbe extends JavaPlugin implements Listener, Runnab
             checkpoint.append(" ").append(event.getWorld().getName()).append("=").append(event.getWorld().getFullTime());
             if (ae != null) {
                 try {
-                    String row = ae.saved(event.getWorld());
+                    String row = ae.checkpoint(event.getWorld(), false);
                     if (row != null) getLogger().info(row);
                 } catch (Exception e) {
                     getLogger().severe("NutProbe FAILED checking ME save " + e);
@@ -463,6 +475,7 @@ public final class InventoryProbe extends JavaPlugin implements Listener, Runnab
                 if (ae == null) ae = new AeProbe(worlds, aeLines, Integer.getInteger("nut.lab.aeItems", 0));
                 int round = ready ? rounds + 1 : 0;
                 boolean build = !ready && Boolean.getBoolean("nut.lab.buildAe");
+                if (!ready && !build) observeLoadedCells();
                 getLogger().info("NutProbe " + ae.check(build, round, round == expectedRounds));
                 if (build) Bukkit.getScheduler().runTaskLater(this, () -> {
                     try {

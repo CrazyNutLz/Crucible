@@ -1,5 +1,7 @@
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
+from pathlib import Path
 
 import ae_check
 
@@ -26,6 +28,19 @@ class MeCheckpointTest(unittest.TestCase):
         cold = cold.replace("1024 finished=0", "65530 finished=4")
         cold = cold.replace("delivered=0 finished=0 charge=0.0", "delivered=65530 finished=4 charge=6000000.0")
         ae_check.observations(cold, self.args)
+
+    def test_load_observed_before_first_sample(self):
+        row = "NutProbe aeLoaded index=0 clock=100 energy=99.0,98.5"
+        args = SimpleNamespace(dimensions=1, ae_lines=2, ae_items=16384)
+        with patch("ae_check.registry"), patch("ae_check.snapshot"), \
+                patch("ae_check.check_chunk", return_value=[99.0, 98.5]):
+            ae_check.readback(Path("unused"), args, {"charge": 195.0}, row)
+            for log in ("", row + "\n" + row, row.replace("99.0,98.5", "98.5,99.0"),
+                        row.replace("99.0", "nan"), row.replace("aeLoaded", "aeStored")):
+                with self.assertRaises(RuntimeError):
+                    ae_check.readback(Path("unused"), args, {"charge": 195.0}, log)
+            with self.assertRaises(RuntimeError):
+                ae_check.readback(Path("unused"), args, {"charge": 198.0}, row)
 
     def test_invalid_supply(self):
         for old, new in (("supplied=4", "supplied=3"), ("round=1", "round=2"), ("grids=4", "grids=2"),
