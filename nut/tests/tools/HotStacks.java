@@ -42,16 +42,24 @@ public final class HotStacks {
 
     private static final class Profile {
         final Table phase = new Table(), leaf = new Table(), frameType = new Table(),
-                inclusive = new Table(), route = new Table(), payload = new Table(), core = new Table();
+                inclusive = new Table(), route = new Table(), payload = new Table(), core = new Table(),
+                bci = new Table(), source = new Table();
         long samples;
 
         void record(List<String> stack, String bucket, RecordedFrame top, String object, long weight) {
             ++samples;
             phase.add(bucket, weight);
-            leaf.add(stack.get(0) + ":" + top.getLineNumber(), weight);
+            String site = stack.get(0) + ":" + top.getLineNumber();
+            leaf.add(site, weight);
+            // JFR uses the runtime method after all pack transforms. A sample
+            // can be attributed to a nearby safepoint, not the exact instruction.
+            bci.add(site + " bci=" + top.getBytecodeIndex() + " " + top.getType(), weight);
             frameType.add(top.getType(), weight);
             route.add(String.join(" <- ", stack.subList(0, Math.min(stack.size(), 5))), weight);
-            if (object != null) payload.add(object, weight);
+            if (object != null) {
+                payload.add(object, weight);
+                source.add(object + " at " + site, weight);
+            }
             Set<String> seen = new HashSet<>();
             boolean first = true;
             for (String m : stack) {
@@ -69,6 +77,8 @@ public final class HotStacks {
             payload.print(group + " allocated class", n);
             frameType.print(group + " frame type", n);
             leaf.print(group + " leaf", n);
+            bci.print(group + " bytecode", n);
+            source.print(group + " class and leaf", n);
             route.print(group + " paths", n);
             core.print(group + " first core frame", n);
             inclusive.print(group + " inclusive", n);
