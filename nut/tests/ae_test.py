@@ -31,8 +31,8 @@ class MeCheckpointTest(unittest.TestCase):
 
     def test_load_observed_before_first_sample(self):
         row = "NutProbe aeLoaded index=0 clock=100 energy=99.0,98.5"
-        args = SimpleNamespace(dimensions=1, ae_lines=2, ae_items=16384)
-        with patch("ae_check.registry"), patch("ae_check.snapshot"), \
+        args = SimpleNamespace(dimensions=1, ae_lines=2, ae_items=16384, ae_standard=False)
+        with patch("ae_check.registry", return_value=SimpleNamespace(capacity=16000000)), patch("ae_check.snapshot"), \
                 patch("ae_check.check_chunk", return_value=[99.0, 98.5]):
             ae_check.readback(Path("unused"), args, {"charge": 195.0}, row)
             for log in ("", row + "\n" + row, row.replace("99.0,98.5", "98.5,99.0"),
@@ -41,6 +41,27 @@ class MeCheckpointTest(unittest.TestCase):
                     ae_check.readback(Path("unused"), args, {"charge": 195.0}, log)
             with self.assertRaises(RuntimeError):
                 ae_check.readback(Path("unused"), args, {"charge": 198.0}, row)
+
+    def test_finite_cell_registry(self):
+        names = [b"\x01appliedenergistics2:tile." + name for name in
+                 (b"BlockDenseEnergyCell", b"BlockEnergyCell", b"BlockDrive", b"BlockIOPort", b"BlockCreativeEnergyCell")]
+        names.append(b"\x02appliedenergistics2:item.ItemAdvancedStorageCell.256k")
+        entries = [{b"K": key, b"V": i + 10} for i, key in enumerate(names)]
+        for standard, capacity in ((False, 16000000), (True, 200000)):
+            ids = ae_check.resolve_ids(entries, standard)
+            self.assertEqual(ids.blocks, (10 + int(standard), 12, 13))
+            self.assertEqual(ids.item, 15)
+            self.assertEqual(ids.capacity, capacity)
+            self.assertEqual(ids.power_tile, names[int(standard)].split(b".")[-1])
+            row = "NutProbe aeStored index=0 clock=100 energy="
+            self.assertEqual(ae_check.states(row + str(capacity), 1, 1, capacity)[0], (100, [capacity]))
+            for value in (0, -0.5, capacity + 0.5, "inf", "nan"):
+                with self.assertRaises(RuntimeError):
+                    ae_check.states(row + str(value), 1, 1, capacity)
+            with self.assertRaises(RuntimeError):
+                ae_check.resolve_ids(entries + [entries[int(standard)]], standard)
+            with self.assertRaises(RuntimeError):
+                ae_check.resolve_ids(entries[2:], standard)
 
     def test_invalid_supply(self):
         for old, new in (("supplied=4", "supplied=3"), ("round=1", "round=2"), ("grids=4", "grids=2"),

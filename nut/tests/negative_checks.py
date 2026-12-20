@@ -135,9 +135,9 @@ def check_ae(source):
     lines = int((source / ".ae-lines").read_text())
     batch = int((source / ".ae-items").read_text())
     dims = int((source / ".passed").read_text())
-    ids = ae_check.registry(source / "World")
+    ids = ae_check.registry(source / "World", (source / ".ae-standard").is_file())
     log = (source / "console.txt").read_text("utf8", errors="replace")
-    clock, values = ae_check.states(log, dims, lines)[0]
+    clock, values = ae_check.states(log, dims, lines, ids.capacity)[0]
     saved = source / "autosave"
     before = region_check.NBT(level_check.unpack(saved / "PERSONAL_DIM_1100.dat")).root()[b"Data"][b"Time"]
     world = source / "World"
@@ -151,11 +151,13 @@ def check_ae(source):
     edits = (
         ("stale ME clock", 0, (b"LastUpdate",), clock - 1),
         ("ME charge rollback", 1, (b"internalCurrentPower",), values[0] + 1),
+        ("wrong ME cell type", 1, (b"id",), b"BlockCreativeEnergyCell"),
+        ("overcharged ME cell", 1, (b"internalCurrentPower",), ids.capacity + 0.5),
         ("empty ME cell", 1, (b"internalCurrentPower",), 0.0),
         ("wrong ME item count", 2, (b"inv", b"item0", b"tag", b"#0", b"Cnt"), batch - 1),
         ("wrong ME capacity count", 2, (b"inv", b"item0", b"tag", b"ic"), batch + 1),
         ("wrong ME item", 2, (b"inv", b"item0", b"tag", b"#0", b"id"), 4),
-        ("duplicate ME input", 3, (b"inv", b"item0"), {b"id": ids[3], b"Count": 1}),
+        ("duplicate ME input", 3, (b"inv", b"item0"), {b"id": ids.item, b"Count": 1}),
         ("missing return cell", 3, (b"inv", b"item6"), {}),
         ("stale ME port mirror", 3, (b"cells",), {}),
         ("pending ME transfer", 3, (b"moveQueue",), b"\x01" + bytes(23)),

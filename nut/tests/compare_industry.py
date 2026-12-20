@@ -54,6 +54,9 @@ def metadata(folder):
     me = (int(networks.read_text()), int((folder / ".ae-items").read_text())) if networks.is_file() else (0, 0)
     if me != (0, 0) and not (1 <= me[0] <= 84 and me[0] * dims <= 512 and 1024 <= me[1] <= 1300000):
         raise ValueError("Invalid ME layout")
+    me += ((folder / ".ae-standard").is_file(),)
+    if me[2] and not me[0]:
+        raise ValueError("Missing ME networks")
     return (dims, lines, links, state, radio, (folder / "World/uid.dat").read_bytes(),
             (folder / ".unique").is_file(), (folder / ".span-industry").is_file(), me)
 
@@ -119,12 +122,13 @@ def me_context(folder, layout):
 
     count = int((folder / ".passed").read_text())
     text = (folder / "console.txt").read_text("utf8", errors="replace")
-    return ae_check.states(text, count, layout[0]), ae_check.registry(folder / "World")
+    ids = ae_check.registry(folder / "World", layout[2])
+    return ae_check.states(text, count, layout[0], ids.capacity), ids
 
 
 def me_checkpoint(folder, dim, final, layout, before, after, checkpoints):
     """Compare ME tiles at the common checkpoint, before shutdown ticks can consume more power."""
-    lines, batch = layout
+    lines, batch, _ = layout
     if not lines:
         return {}
     import ae_check

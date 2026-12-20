@@ -1,15 +1,19 @@
 """Validate independent, finite-power AE2 networks in disposable pack copies."""
 import math
 import re
+from dataclasses import dataclass
 
 from level_check import unpack
 from region_check import NBT, chunks
 from verify_blocks import block, sections
 
-NAMES = (b"\x01appliedenergistics2:tile.BlockDenseEnergyCell",
-         b"\x01appliedenergistics2:tile.BlockDrive",
-         b"\x01appliedenergistics2:tile.BlockIOPort",
-         b"\x02appliedenergistics2:item.ItemAdvancedStorageCell.256k")
+
+@dataclass(frozen=True)
+class NetworkIds:
+    blocks: tuple
+    item: int
+    power_tile: bytes
+    capacity: int
 
 
 def need(ok, what):
@@ -17,15 +21,22 @@ def need(ok, what):
         raise RuntimeError(what)
 
 
-def registry(world):
+def registry(world, standard):
     entries = NBT(unpack(world / "level.dat")).root()[b"FML"][b"ItemData"]
+    return resolve_ids(entries, standard)
+
+
+def resolve_ids(entries, standard):
+    power = b"BlockEnergyCell" if standard else b"BlockDenseEnergyCell"
+    names = (b"\x01appliedenergistics2:tile." + power, b"\x01appliedenergistics2:tile.BlockDrive",
+             b"\x01appliedenergistics2:tile.BlockIOPort", b"\x02appliedenergistics2:item.ItemAdvancedStorageCell.256k")
     mapping = []
-    for key in NAMES:
+    for key in names:
         matches = [r[b"V"] for r in entries if r[b"K"] == key]
-        need(len(matches) == 1 and 0 < matches[0] < (32768 if key == NAMES[-1] else 4096), key)
+        need(len(matches) == 1 and 0 < matches[0] < (32768 if key == names[-1] else 4096), key)
         mapping.append(matches[0])
-    need(len(set(mapping)) == len(NAMES), "ambiguous AE mapping")
-    return mapping
+    need(len(set(mapping)) == len(names), "ambiguous AE mapping")
+    return NetworkIds(tuple(mapping[:3]), mapping[3], power, 200000 if standard else 16000000)
 
 
 def snapshot(world, d):
@@ -44,7 +55,7 @@ def capture(folder, dimensions):
         copyfile(folder / "World" / path, out)
 
 
-def states(text, dimensions, lines, event="aeStored"):
+def states(text, dimensions, lines, capacity, event="aeStored"):
     result = {}
     for raw in text.splitlines():
         if "NutProbe " + event + " " not in raw:
@@ -53,7 +64,7 @@ def states(text, dimensions, lines, event="aeStored"):
         d = int(row["index"])
         values = list(map(float, row["energy"].split(",")))
         need(d not in result and 0 <= d < dimensions and len(values) == lines
-             and all(0 < v <= 16000000 for v in values), "bad saved ME event")
+             and all(0 < v <= capacity for v in values), "bad saved ME event")
         result[d] = int(row["clock"]), values
     need(len(result) == dimensions, "missing ME save events")
     return result
@@ -81,19 +92,19 @@ def check_chunk(tag, ids, d, lines, batch):
     charge = []
     for j in range(lines):
         x, y, z = position(j)
-        for k, kind in enumerate((b"BlockDenseEnergyCell", b"BlockDrive", b"BlockIOPort")):
+        for k, kind in enumerate((ids.power_tile, b"BlockDrive", b"BlockIOPort")):
             pos = x + k, y, z
             state, data = block(index, *pos)
-            need(state == ids[k] and (0 <= data <= 8 if not k else data == 0)
+            need(state == ids.blocks[k] and (0 <= data <= 8 if not k else data == 0)
                  and pos in tiles and tiles[pos][b"id"] == kind, ("missing ME fixture", d, pos))
         power, drive, port = (tiles[x + k, y, z] for k in range(3))
         value = power.get(b"internalCurrentPower", 0)
-        need(0 < value <= 16000000, "missing or empty ME power supply")
+        need(0 < value <= ids.capacity, "missing or empty ME power supply")
         charge.append(value)
         amount = batch - d * lines - j
         stone = {b"Craft": 0, b"Cnt": amount, b"id": 1, b"Count": 0, b"Damage": 0, b"Req": 0}
-        cell(drive, 10, 0, ids[3], {b"@0": amount, b"ic": amount, b"it": 1, b"#0": stone})
-        empty = cell(port, 12, 6, ids[3], {})
+        cell(drive, 10, 0, ids.item, {b"@0": amount, b"ic": amount, b"it": 1, b"#0": stone})
+        empty = cell(port, 12, 6, ids.item, {})
         need(port.get(b"cells") == {b"#6": empty} and not any(port[b"moveQueue"])
              and port[b"OPERATION_MODE"] == port[b"FULLNESS_MODE"] == b"EMPTY", "pending or duplicated ME input")
     return charge
@@ -124,9 +135,9 @@ def observations(text, args):
 
 def readback(base, args, initial, text):
     world = base / "World"
-    ids = registry(world)
+    ids = registry(world, args.ae_standard)
     expected = []
-    at_load = states(text, args.dimensions, args.ae_lines, "aeLoaded")
+    at_load = states(text, args.dimensions, args.ae_lines, ids.capacity, "aeLoaded")
     for d in range(args.dimensions):
         saved = snapshot(world, d)
         before = check_chunk(saved, ids, d, args.ae_lines, args.ae_items)
@@ -153,8 +164,8 @@ def verify(text, folder, args):
         readback(args.base, args, rows[0], text)
     world = folder / "World"
     auto = folder / "autosave"
-    ids = registry(world)
-    marks = states(text, args.dimensions, args.ae_lines)
+    ids = registry(world, args.ae_standard)
+    marks = states(text, args.dimensions, args.ae_lines, ids.capacity)
     charge = 0
     for d in range(args.dimensions):
         name = f"PERSONAL_DIM_{1100 + d}"

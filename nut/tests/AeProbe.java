@@ -24,6 +24,7 @@ final class AeProbe {
         if (!ok) throw new IllegalStateException(what);
     }
 
+    private static final boolean STANDARD = Boolean.getBoolean("nut.lab.aeStandard");
     private static final String API = "appeng.api.";
     private static final String STORAGE = API + "storage.";
     private static final String DEFS = API + "definitions.";
@@ -74,7 +75,7 @@ final class AeProbe {
         Class<?> app = type(API + "IAppEngApi");
         Object defs = app.getMethod("definitions").invoke(api);
         Object blocks = type(DEFS + "IDefinitions").getMethod("blocks").invoke(defs);
-        powerBlock = block(blocks, "energyCellDense");
+        powerBlock = block(blocks, STANDARD ? "energyCell" : "energyCellDense");
         driveBlock = block(blocks, "drive");
         portBlock = block(blocks, "iOPort");
         Object entries = type(DEFS + "IDefinitions").getMethod("items").invoke(defs);
@@ -186,6 +187,12 @@ final class AeProbe {
             for (int j = 0; j < lines; j++) {
                 int i = d * lines + j;
                 Object power = at(handle, x(j), y(j), z(j), powerBlock, create);
+                if (round == 0) {
+                    String type = STANDARD ? "TileEnergyCell" : "TileDenseEnergyCell";
+                    require(power.getClass().getName().equals("appeng.tile.networking." + type)
+                            && (Double) get(power, "getAEMaxPower") == (STANDARD ? 200000.0 : 16000000.0),
+                            "unexpected ME power cell " + i);
+                }
                 Object drive = at(handle, x(j) + 1, y(j), z(j), driveBlock, create);
                 Object port = at(handle, x(j) + 2, y(j), z(j), portBlock, create);
                 if (round == 0) {
