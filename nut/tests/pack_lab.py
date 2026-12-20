@@ -90,6 +90,8 @@ def setup(args):
         (folder / ".industrial-batch").write_text(str(args.industrial_batch))
         if args.supply_chests:
             (folder / ".supply-chests").touch()
+        if args.fork_industry:
+            (folder / ".fork-industry").touch()
         if args.large_industry:
             (folder / ".large-industry").touch()
         if args.span_industry:
@@ -174,6 +176,8 @@ def setup(args):
                 "different industrial workload")
         require((previous / ".span-industry").is_file() == (args.span_industry and not args.seed_industry),
                 "different industrial chunk layout")
+        require((previous / ".fork-industry").is_file() == (args.fork_industry and not args.seed_industry),
+                "different cable branch layout")
         require((previous / ".supply-chests").is_file() == (args.supply_chests and not args.seed_industry),
                 "different supply chest layout")
         require((previous / ".ticket-industry").is_file() == (args.ticket_industry and not args.seed_industry),
@@ -408,6 +412,8 @@ def launch(folder, args):
         flags.append("-Dnut.lab.industrialBatch=" + str(args.industrial_batch))
         if args.supply_chests:
             flags.append("-Dnut.lab.supplyChests=true")
+        if args.fork_industry:
+            flags.append("-Dnut.lab.forkIndustry=true")
         if args.span_industry:
             flags.append("-Dnut.lab.spanIndustry=true")
         if args.ticket_industry:
@@ -982,8 +988,8 @@ def launch(folder, args):
         industrial_check.verify(result, folder, args)
         if args.watch_moves:
             import move_check
-            moves = move_check.verify(result, args.dimensions * args.industrial_lines, args.industrial_batch,
-                                      args.rounds, args.hopper_owners)
+            machines = args.dimensions * args.industrial_lines * (2 if args.fork_industry else 1)
+            moves = move_check.verify(result, machines, args.industrial_batch, args.rounds, args.hopper_owners)
             print("verified chest transfer events", moves)
     if args.ae_lines:
         ae_check.verify(result, folder, args)
@@ -1039,6 +1045,7 @@ if __name__ == "__main__":
     parser.add_argument("--ae-lines", type=int, default=0, help="independent ME drive/port networks per world")
     parser.add_argument("--ae-items", type=int, default=16384, help="first network's stone count, subsequent grids decrease by one")
     parser.add_argument("--seed-ae", action="store_true", help="add new ME grids to a stopped fixture without them")
+    parser.add_argument("--fork-industry", action="store_true", help="two real LV furnaces sharing the last tin cable")
     parser.add_argument("--supply-chests", action="store_true", help="stock one ordinary source chest above each input hopper")
     parser.add_argument("--large-industry", action="store_true", help="explicit 1025..1920 powered lines on a compact seed")
     parser.add_argument("--industrial-lines", type=int, default=0, help="real steam, cable, hopper and blast lines per world")
@@ -1201,6 +1208,9 @@ if __name__ == "__main__":
     require(not args.wireless_links or (args.industrial_lines and args.dimensions % 2 == 0
             and 1 <= args.wireless_links <= 25 and (not args.build_industry or duration >= 6200)),
             "wireless probe needs even industrial dimensions and time for unmodified GT transfer cycles")
+    require(not args.fork_industry or args.ticket_industry and args.cpu_report and args.watch_io
+            and industrial_layout.valid_branch(args.dimensions, args.industrial_lines),
+            "branched circuits need tickets and at most 960 generators in 16 worlds")
     require(not args.watch_moves or args.supply_chests and args.build_industry and not args.tick_trial
             and args.industrial_batch <= 64, "move audit needs fresh stocked lines and no interleaved trial")
     require(not args.supply_chests or args.industrial_lines and args.ticket_industry and args.cpu_report

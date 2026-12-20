@@ -52,6 +52,30 @@ class IndustrialLayoutTest(unittest.TestCase):
                 self.assertNotIn((x + dx, y, z + dz), chests)
             self.assertIn(((x, y - 1, z), "hopper", 0, b"Hopper", None), base)
 
+    def test_two_load_topology(self):
+        for d, n, valid in ((16, 60, True), (16, 61, False), (8, 120, True), (17, 3, False), (16, 2, False)):
+            self.assertEqual(industrial_layout.valid_branch(d, n), valid)
+        self.assertEqual(industrial_layout.loads({}), 1)
+        self.assertEqual(industrial_layout.loads({"loads": "2"}), 2)
+        for k in ("0", "1", "3", "two"):
+            with self.assertRaises(ValueError):
+                industrial_layout.loads({"loads": k})
+        for stock in (False, True):
+            rows = list(fixture(0, lines=120, links=25, active=True, span=True, stock=stock, fork=True))
+            grid = {pos: (kind, machine) for pos, kind, _, _, machine in rows}
+            self.assertEqual(len(grid), len(rows))
+            self.assertTrue(all(0 <= z < 16 and x >> 4 in (-1, 0, 1) for x, _, z in grid))
+            for j in range(120):
+                x, y, z = industrial_layout.line(j, True)
+                self.assertEqual(grid[x + 2, y, z], ("gt", 1246))
+                self.assertEqual(grid[x + 3, y, z], ("gt", 261))
+                self.assertEqual(grid[x + 2, y, z + 1], ("gt", 261))
+                self.assertEqual(grid[x + 2, y + 1, z + 1], ("hopper", None))
+            for (x, y, z), (kind, _) in grid.items():
+                if kind == "chest":
+                    self.assertNotEqual(grid.get((x + 1, y, z)), ("chest", None))
+                    self.assertNotEqual(grid.get((x, y, z + 1)), ("chest", None))
+
     def test_positions(self):
         for span in (False, True):
             rows = list(fixture(0, lines=120, links=25, active=True, span=span))

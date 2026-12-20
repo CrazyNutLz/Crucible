@@ -15,6 +15,7 @@ import org.bukkit.inventory.ItemStack;
 /** Read-only, test-only observer of chest transfers in the stocked fixture. */
 public final class MoveProbe implements Listener {
     private final int worlds, lines, batch;
+    private static final int LOADS = Boolean.getBoolean("nut.lab.forkIndustry") ? 2 : 1;
     private final int[] pulls, pushes;
     private int read, written, invalid;
     private String reason = "none";
@@ -23,8 +24,8 @@ public final class MoveProbe implements Listener {
         this.worlds = worlds;
         this.lines = lines;
         this.batch = Integer.getInteger("nut.lab.industrialBatch", 4);
-        pulls = new int[lines * worlds];
-        pushes = new int[lines * worlds];
+        pulls = new int[lines * worlds * LOADS];
+        pushes = new int[lines * worlds * LOADS];
     }
 
     private static void need(boolean ok, String field) {
@@ -36,7 +37,9 @@ public final class MoveProbe implements Listener {
             int x = j % 3 == 0 ? 1 : j % 3 == 1 ? 15 - (j / 3 % 3) : -3;
             int y = 105 + 6 * (j / 15);
             int z = (j % 3 == 2 ? 2 : 1) + 3 * ((j / 3) % 5);
-            if (hopper.getX() == x + 3 && hopper.getY() == y + (pull ? 1 : -1) && hopper.getZ() == z) return j;
+            for (int k = 0; k < LOADS; ++k)
+                if (hopper.getX() == x + 3 - k && hopper.getY() == y + (pull ? 1 : -1) && hopper.getZ() == z + k)
+                    return j * LOADS + k;
         }
         return -1;
     }
@@ -72,7 +75,7 @@ public final class MoveProbe implements Listener {
             ItemStack item = event.getItem(), copy = event.getItem();
             need(item != copy && item.equals(copy) && item.getType() == (pull ? Material.COBBLESTONE : Material.STONE)
                     && item.getDurability() == 0 && item.getAmount() == 1, "item");
-            int index = dim * lines + j;
+            int index = dim * lines * LOADS + j;
             if (pull) {
                 ++read;
                 ++pulls[index];

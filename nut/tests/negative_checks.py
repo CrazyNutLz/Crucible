@@ -105,6 +105,10 @@ def check_industrial(source):
              ((2, 105, 1), b"mConnections", 16, "cable disconnected"),
              ((4, 106, 1), b"Items", [{b"Count": 1}], "hopper inventory"),
              ((4, 95, 4), b"id", b"wrong", "missing anchor")]
+    if industrial_layout.loads(state) == 2:
+        edits.extend([((3, 105, 1), b"mConnections", 48, "cable disconnected"),
+                      ((3, 105, 2), b"mStoredEnergy", energy - 1, "electric furnace state"),
+                      ((3, 103, 2), b"Items", [], "wrong stone delivery")])
     if "stock" in state:
         edits.append(((4, 107, 1), b"Items", [{b"Count": 1}], "nonempty source chest"))
         edits.append(((4, 107, 1), b"id", b"Hopper", "nonempty source chest"))

@@ -92,6 +92,8 @@ final class IndustrialProbe {
     private static final int STEAM = 21000;
     private static final int BATCH = Integer.getInteger("nut.lab.industrialBatch", 4);
     private static final boolean STOCK = Boolean.getBoolean("nut.lab.supplyChests");
+    private static final boolean FORK = Boolean.getBoolean("nut.lab.forkIndustry");
+    private static final int LOADS = FORK ? 2 : 1;
     private final int expectedAmps, budget;
     private final int[] supplied;
     private long deliveredSteam;
@@ -193,7 +195,7 @@ final class IndustrialProbe {
         require(Bukkit.isPrimaryThread(), "async industry setup");
         this.lines = lines;
         clocks = new long[dimensions];
-        timers = new long[dimensions * (lines * 4 + 1)];
+        timers = new long[dimensions * (lines * (3 + LOADS) + 1)];
         furnace = new Machine(entryStack("Machine_LV_E_Furnace"));
         input = (Integer) get(furnace.prototype, "getInputSlot");
         output = (Integer) get(furnace.prototype, "getOutputSlot");
@@ -212,12 +214,12 @@ final class IndustrialProbe {
 
         // Enough steam to finish exactly the configured batch and leave the
         // same tank reserve as the four-item control. No machine state edits.
-        expectedAmps = (BATCH * 512 + 2048 + 29) / 30;
+        expectedAmps = LOADS * ((BATCH * 512 + 2048 + 29) / 30);
         int target = 3072 + expectedAmps * 33;
         require(target % euPerUse == 0 && loss == 2 && BATCH >= 4 && BATCH <= (STOCK ? 1536 : 128),
                 "invalid line budget");
         budget = 3283 + target / euPerUse * fuelPerUse;
-        require(BATCH != 4 || budget == STEAM, "changed fuel recipe");
+        require(FORK || BATCH != 4 || budget == STEAM, "changed fuel recipe");
         supplied = new int[dimensions * lines];
 
         // Select the same ordinary two-input ingot recipe in every JVM.
@@ -409,15 +411,17 @@ final class IndustrialProbe {
         return true;
     }
 
-    private boolean connected(Object pipe, boolean build) throws Exception {
+    private boolean connected(Object pipe, boolean build, boolean branch) throws Exception {
         Object cable = get(pipe, "getMetaTileEntity");
         if (build) {
             Method connect = cable.getClass().getMethod("connect", side);
             connect.invoke(cable, east);
             connect.invoke(cable, west);
+            if (branch) connect.invoke(cable, south);
         }
         Method check = cable.getClass().getMethod("isConnectedAtSide", side);
-        return (Boolean) check.invoke(cable, east) && (Boolean) check.invoke(cable, west);
+        return (Boolean) check.invoke(cable, east) && (Boolean) check.invoke(cable, west)
+                && (!branch || (Boolean) check.invoke(cable, south));
     }
 
     String check(boolean build, int round, boolean finish) throws Exception {
@@ -431,7 +435,7 @@ final class IndustrialProbe {
             long elapsed = w.getFullTime() - clocks[d];
             if (started) require(elapsed > 0, "stationary world " + d);
             clocks[d] = w.getFullTime();
-            int index = d * (4 * lines + 1);
+            int index = d * ((3 + LOADS) * lines + 1);
             if (anchor(handle, build && !anchorsStaged)) anchors++;
             Object controller = blastAt(handle, build);
             timer(controller, index++, elapsed);
@@ -457,41 +461,62 @@ final class IndustrialProbe {
                     Object mte = get(smelter, "getMetaTileEntity");
                     mte.getClass().getMethod("setMainFacing", side).invoke(mte, field(side, "NORTH"));
                 }
+                Object sideLoad = null;
+                if (FORK) {
+                    sideLoad = furnace.at(handle, x + 2, y, z + 1, build, east);
+                    if (build) {
+                        Object mte = get(sideLoad, "getMetaTileEntity");
+                        mte.getClass().getMethod("setMainFacing", side).invoke(mte, west);
+                    }
+                }
                 Object first = tin.at(handle, x + 1, y, z, build, null);
                 Object second = tin.at(handle, x + 2, y, z, build, null);
-                boolean firstOK = connected(first, build), secondOK = connected(second, build);
+                boolean firstOK = connected(first, build, false), secondOK = connected(second, build, FORK);
                 if (firstOK && secondOK) connected++;
                 timer(gen, index++, elapsed);
                 timer(first, index++, elapsed);
                 timer(second, index++, elapsed);
                 timer(smelter, index++, elapsed);
 
-                Inventory box = inventory(w, x + 3, y - 2, z, Material.CHEST, build);
-                Inventory out = inventory(w, x + 3, y - 1, z, Material.HOPPER, build);
-                Inventory in = inventory(w, x + 3, y + 1, z, Material.HOPPER, build);
-                // The longer run uses one ordinary source chest above the input hopper.
-                // Stock it once. Every subsequent item enters via vanilla hopper pulls.
-                Inventory source = STOCK ? inventory(w, x + 3, y + 2, z, Material.CHEST, build) : in;
-                require(source.getSize() == (STOCK ? 27 : 5), "unexpected stock inventory");
-                if (build) for (int n = 0; n < BATCH; n += 64)
-                    source.setItem(n / 64, new ItemStack(Material.COBBLESTONE, Math.min(64, BATCH - n)));
-                int upstream = STOCK ? items(source, Material.COBBLESTONE) : 0;
-                stock += upstream;
-                int inputs = upstream + items(in, Material.COBBLESTONE) + count(smelter, input, 4);
-                int pending = items(out, Material.STONE) + count(smelter, output, 1);
-                int delivered = items(box, Material.STONE);
-                int max = (Integer) get(smelter, "getMaxProgress");
-                int progress = (Integer) get(smelter, "getProgress");
-                require((max == 0 || max == 128) && inputs + pending + delivered + (max > 0 ? 1 : 0) == BATCH,
-                        "material balance " + inputs + "/" + pending + "/" + delivered + " progress " + progress + "/" + max);
-                fed += inputs;
-                waiting += pending;
-                made += delivered;
-                if (max > 0) sent++;
+                if (FORK) timer(sideLoad, index++, elapsed);
+                long e = 0, used = 0;
+                for (int k = 0; k < LOADS; ++k) {
+                    Object load = k == 0 ? smelter : sideLoad;
+                    int cx = x + 3 - k, cz = z + k;
+                    Inventory box = inventory(w, cx, y - 2, cz, Material.CHEST, build);
+                    Inventory out = inventory(w, cx, y - 1, cz, Material.HOPPER, build);
+                    Inventory in = inventory(w, cx, y + 1, cz, Material.HOPPER, build);
+                    // The longer run uses one ordinary source chest above the input hopper.
+                    // Stock it once. Every subsequent item enters via vanilla hopper pulls.
+                    Inventory source = STOCK ? inventory(w, cx, y + 2, cz, Material.CHEST, build) : in;
+                    require(source.getSize() == (STOCK ? 27 : 5), "unexpected stock inventory");
+                    if (build) for (int n = 0; n < BATCH; n += 64)
+                        source.setItem(n / 64, new ItemStack(Material.COBBLESTONE, Math.min(64, BATCH - n)));
+                    int upstream = STOCK ? items(source, Material.COBBLESTONE) : 0;
+                    stock += upstream;
+                    int inputs = upstream + items(in, Material.COBBLESTONE) + count(load, input, 4);
+                    int pending = items(out, Material.STONE) + count(load, output, 1);
+                    int delivered = items(box, Material.STONE);
+                    int max = (Integer) get(load, "getMaxProgress");
+                    int progress = (Integer) get(load, "getProgress");
+                    require((max == 0 || max == 128) && inputs + pending + delivered + (max > 0 ? 1 : 0) == BATCH,
+                            "material balance " + inputs + "/" + pending + "/" + delivered + " progress " + progress + "/" + max);
+                    fed += inputs;
+                    waiting += pending;
+                    made += delivered;
+                    if (max > 0) sent++;
+                    long buffer = (Long) get(get(load, "getMetaTileEntity"), "getEUVar");
+                    long work = (pending + delivered) * 512L + 4L * progress;
+                    require(buffer >= 0 && (work + buffer) % 30 == 0, "non-integral branch packets " + work + "/" + buffer);
+                    if (finish) require(delivered == BATCH && buffer == 30L * (expectedAmps / LOADS) - BATCH * 512L,
+                            "final furnace " + j + "." + k + " delivered=" + delivered + " EU=" + buffer);
+                    e += buffer;
+                    used += work;
+                }
                 Object generator = get(gen, "getMetaTileEntity");
                 Object tank = read(generator, "mFluid");
                 int steamLeft = tank == null ? 0 : (Integer) read(tank, "amount");
-                long g = (Long) get(generator, "getEUVar"), e = (Long) get(get(smelter, "getMetaTileEntity"), "getEUVar");
+                long g = (Long) get(generator, "getEUVar");
                 int lane = d * lines + j;
                 if (!build && !started) {
                     // Only a completed furnace batch is eligible for a restart.
@@ -506,7 +531,6 @@ final class IndustrialProbe {
                 long voltage = (Long) get(gen, "getOutputVoltage");
                 require(voltage == 32, "unexpected LV voltage " + voltage);
                 long amps = (production - g) / (voltage + 1);
-                long used = (pending + delivered) * 512L + 4L * progress;
                 if (build) require(steamLeft == 0 && g == 0 && e == 0, "unexpected energy at setup");
                 if (!build) {
                     require(steamLeft >= 0 && steamLeft <= STEAM && consumed > 0 && consumed % fuelPerUse == 0
@@ -514,9 +538,9 @@ final class IndustrialProbe {
                             "line energy " + j + " generated=" + production + " kept=" + g + " amps=" + amps
                             + " loss=" + loss + " spent=" + used + " stored=" + e + " tank=" + steamLeft);
                 }
-                if (finish) require(delivered == BATCH && firstOK && secondOK && amps == expectedAmps
+                if (finish) require(firstOK && secondOK && amps == expectedAmps
                         && supplied[lane] == budget && steamLeft == 3283
-                        && g == 3072 && e == 30L * expectedAmps - BATCH * 512L, "line " + j + " delivered=" + delivered
+                        && g == 3072 && e == 30L * expectedAmps - LOADS * BATCH * 512L, "line " + j
                         + " connected=" + firstOK + "/" + secondOK + " tank=" + steamLeft + " EU=" + g + "/" + e);
                 overhead += amps;
                 generated += production;
@@ -534,6 +558,6 @@ final class IndustrialProbe {
                 + " delivered=" + made + " steam=" + left + " generated=" + generated
                 + " stored=" + stored + " emitterLoss=" + overhead + " cableLoss=" + transported
                 + " used=" + burned + " timer=" + timers[0] + " batch=" + BATCH + " supplied=" + deliveredSteam
-                + (STOCK ? " stock=" + stock : "");
+                + (STOCK ? " stock=" + stock : "") + (FORK ? " loads=" + LOADS : "");
     }
 }

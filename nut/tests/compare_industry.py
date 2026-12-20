@@ -26,10 +26,15 @@ def metadata(folder):
     batch = int(batch_file.read_text()) if batch_file.is_file() else 4
     last = json.loads((folder / ".industry.json").read_text("utf8"))
     stock = (folder / ".supply-chests").is_file()
+    loads = industrial_layout.loads(last)
+    if ((folder / ".fork-industry").is_file() != (loads == 2)
+            or loads == 2 and (not (folder / ".ticket-industry").is_file() or not industrial_layout.valid_branch(dims, lines))):
+        raise ValueError("Invalid cable branch marker")
     if stock != ("stock" in last) or stock and not (folder / ".ticket-industry").is_file():
         raise ValueError("Invalid source chest marker")
     if not (4 <= batch <= (1536 if stock else 128) and int(last["lines"]) == dims * lines and int(last.get("batch", 4)) == batch
-            and int(last["delivered"]) == dims * lines * batch and int(last["used"]) == dims * lines * batch * 512
+            and int(last["delivered"]) == dims * lines * batch * loads
+            and int(last["used"]) == dims * lines * batch * loads * 512
             and int(last["completed"]) in (0, dims) and (int(last["completed"]) == dims) == (int(last["blastStep"]) == 0)):
         raise ValueError("Wrong batch or incomplete delivery")
     # Timing comparisons have separate, stricter checks in compare_series.
@@ -70,7 +75,8 @@ def metadata(folder):
 def check_tiles(tiles, dim, meta):
     _, lines, links, state, radio, _, unique, span, me = meta
     # Marker chest, anchor, blast, LV lines with optional source chest, wireless and ME nodes.
-    if len(tiles) != 3 + lines * (8 if "stock" in state else 7) + links + (2 + me[3]) * me[0]:
+    per_line = 3 + industrial_layout.loads(state) * (5 if "stock" in state else 4)
+    if len(tiles) != 3 + lines * per_line + links + (2 + me[3]) * me[0]:
         raise ValueError(f"Unexpected tile count in {dim}")
     check_chunk(tiles, lines, state, span)
     check_chest(tiles, dim - 1099, unique)

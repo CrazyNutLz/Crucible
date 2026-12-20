@@ -481,9 +481,10 @@ public final class InventoryProbe extends JavaPlugin implements Listener, Runnab
                             e.printStackTrace();
                         }
                     };
-                    if (Integer.getInteger("nut.lab.industrialBatch", 4) == 4)
+                    boolean fork = Boolean.getBoolean("nut.lab.forkIndustry");
+                    if (!fork && Integer.getInteger("nut.lab.industrialBatch", 4) == 4)
                         Bukkit.getScheduler().runTaskLater(this, feed, 12L);
-                    else Bukkit.getScheduler().runTaskTimer(this, feed, 12L, 600L);
+                    else Bukkit.getScheduler().runTaskTimer(this, feed, 12L, fork ? 150L : 600L);
                 }
             }
             if (aeLines > 0 && (!ready || names.contains(Bukkit.getWorlds().get(0).getName()))) {

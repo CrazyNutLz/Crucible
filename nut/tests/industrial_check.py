@@ -34,19 +34,22 @@ def verify(text, folder, args):
             need(int(a["blastStep"]) + args.period >= 7200, "blast completed early")
     count = args.industrial_lines * args.dimensions
     last = checks[-1]
+    loads = 2 if getattr(args, "fork_industry", False) else 1
+    need((folder / ".fork-industry").is_file() == (loads == 2)
+         and all(industrial_layout.loads(row) == loads for row in checks), "branch layout changed")
     batch = int(last.get("batch", 4))
     need(batch == getattr(args, "industrial_batch", 4), "wrong batch")
     stock = getattr(args, "supply_chests", False)
     need((folder / ".supply-chests").is_file() == stock
          and all(("stock" in row) == stock for row in checks), "supply fixture mismatch")
     if stock:
-        check_stock(checks, count, batch, args.build_industry)
-    amps = (batch * 512 + 2048 + 29) // 30
+        check_stock(checks, count * loads, batch, args.build_industry)
+    amps = loads * ((batch * 512 + 2048 + 29) // 30)
     budget = 3283 + (3072 + amps * 33) // 3 * 7
     expected = {"lines": count, "anchors": args.dimensions, "formed": args.dimensions,
                 "completed": 0 if args.partial_blast else args.dimensions,
-                "connected": count, "inputs": 0, "running": 0, "waiting": 0, "delivered": count * batch,
-                "used": count * 512 * batch, "steam": count * 3283, "generated": count * (3072 + amps * 33)}
+                "connected": count, "inputs": 0, "running": 0, "waiting": 0, "delivered": count * batch * loads,
+                "used": count * 512 * batch * loads, "steam": count * 3283, "generated": count * (3072 + amps * 33)}
     need(all(int(last[k]) == v for k, v in expected.items()), last)
     need((0 < int(last["blastStep"]) < 7200) if args.partial_blast else last["blastStep"] == "0",
          "wrong blast state")
@@ -74,13 +77,13 @@ def verify(text, folder, args):
                 if key not in ("round", "timer", "formed", "connected", "anchors", "completed", "blastStep"):
                     need(data[key] == value, ("restart drift", key, value, data[key]))
     else:
-        need(int(checks[0]["inputs"]) == count * batch and int(checks[0]["delivered"]) == 0
+        need(int(checks[0]["inputs"]) == count * batch * loads and int(checks[0]["delivered"]) == 0
              and int(checks[0]["stored"]) == 0 and int(checks[0]["steam"]) == 0, "unexpected energy/items")
         if "supplied" in last:
             fills = [int(n) for n in re.findall(r"NutProbe steam supplied amount=(\d+)", text)]
             need(fills and fills[0] == 21000 * count and all(n > 0 for n in fills)
                  and sum(fills) == count * budget == int(last["supplied"]), ("supply budget", fills))
-            need((len(fills) > 1) == (batch > 4), "wrong number of fuel top-ups")
+            need((len(fills) > 1) == (batch > 4 or loads == 2), "wrong number of fuel top-ups")
         else:
             need(text.count("NutProbe steam supplied") == 1, "wrong number of steam loads")
         need(any(int(row["blastStep"]) > 0 for row in checks), "no multi-block progress observed")
@@ -100,8 +103,8 @@ def verify(text, folder, args):
     else:
         state.write_text(json.dumps(last, sort_keys=True))
     print("industrial", last)
-    print("verified", count, "steam lines,", count * 2, "cables,", count * 2,
-          "hoppers,", count * batch, "stone,", args.dimensions, "brick blast furnaces")
+    print("verified", count, "steam lines,", count * 2, "cables,", count * loads, "furnaces,", count * 2 * loads,
+          "hoppers,", count * loads * batch, "stone,", args.dimensions, "brick blast furnaces")
 
 
 def check_profile(text, args, last, wireless=None):
@@ -110,6 +113,8 @@ def check_profile(text, args, last, wireless=None):
         x, y, z = industrial_layout.line(j, args.span_industry)
         for i, label in enumerate(("turbine", "tin", "tin", "furnaces")):
             expected[x + i, y, z] = last[label]
+        if industrial_layout.loads(last) == 2:
+            expected[x + 2, y, z + 1] = last["furnaces"]
     observed, locations = set(), set()
     for head, dims, types, coords in report_profile.parse(text):
         for row in types + coords:
@@ -131,6 +136,7 @@ def check_profile(text, args, last, wireless=None):
 
 
 def check_chunk(tiles, count, last, span=False):
+    loads = industrial_layout.loads(last)
     batch = int(last.get("batch", 4))
     final_eu = 30 * ((batch * 512 + 2048 + 29) // 30) - batch * 512
     index = {(t[b"x"], t[b"y"], t[b"z"]): t for t in tiles}
@@ -164,22 +170,27 @@ def check_chunk(tiles, count, last, span=False):
             need(t[b"mID"] == int(last[key]), ("machine ID", key, t[b"mID"]))
         need(gen[b"mFacing"] == 5 and gen[b"mStoredEnergy"] == 3072 and not gen[b"Inventory"]
              and gen[b"mFluid"][b"FluidName"] == b"steam" and gen[b"mFluid"][b"Amount"] == 3283, "turbine state")
-        need(all(c[b"id"] == b"BaseMetaPipeEntity" and c[b"mConnections"] == 48 for c in (a, b)),
-             "cable disconnected")
-        need(furnace[b"mStoredEnergy"] == final_eu and (furnace[b"mMainFacing"], furnace[b"mFacing"]) == (2, 3),
-             "electric furnace state")
-        need(not furnace[b"Inventory"] and not furnace[b"mMaxProgresstime"]
-             and not furnace[b"mProgresstime"] and b"mOutputItem0" not in furnace, "incomplete furnace")
-        for dy in (1, -1):
-            hopper = index[x + 3, y + dy, z]
-            need(hopper[b"id"] == b"Hopper" and not hopper[b"Items"], "hopper inventory")
-        if "stock" in last:
-            source = index.get((x + 3, y + 2, z))
-            need(source and source[b"id"] == b"Chest" and not source[b"Items"] and int(last["stock"]) == 0,
-                 "missing or nonempty source chest")
-        box = index[x + 3, y - 2, z]
-        stacks = box[b"Items"]
-        need(box[b"id"] == b"Chest" and len({s[b"Slot"] for s in stacks}) == len(stacks)
-             and all(0 <= s[b"Slot"] < 27 and s[b"id"] == 1 and s[b"Damage"] == 0
-                     and 0 < s[b"Count"] <= 64 for s in stacks)
-             and sum(s[b"Count"] for s in stacks) == batch, "wrong stone delivery")
+        need(a[b"id"] == b[b"id"] == b"BaseMetaPipeEntity" and a[b"mConnections"] == 48
+             and b[b"mConnections"] == (56 if loads == 2 else 48), "cable disconnected")
+        for k in range(loads):
+            cx, cz = x + 3 - k, z + k
+            furnace = index[cx, y, cz]
+            need(furnace[b"id"] == b"BaseMetaTileEntity" and furnace[b"mID"] == int(last["furnaces"]),
+                 "wrong furnace branch")
+            need(furnace[b"mStoredEnergy"] == final_eu and (furnace[b"mMainFacing"], furnace[b"mFacing"]) == ((2, 3) if k == 0 else (4, 5)),
+                 "electric furnace state")
+            need(not furnace[b"Inventory"] and not furnace[b"mMaxProgresstime"]
+                 and not furnace[b"mProgresstime"] and b"mOutputItem0" not in furnace, "incomplete furnace")
+            for dy in (1, -1):
+                hopper = index[cx, y + dy, cz]
+                need(hopper[b"id"] == b"Hopper" and not hopper[b"Items"], "hopper inventory")
+            if "stock" in last:
+                source = index.get((cx, y + 2, cz))
+                need(source and source[b"id"] == b"Chest" and not source[b"Items"] and int(last["stock"]) == 0,
+                     "missing or nonempty source chest")
+            box = index[cx, y - 2, cz]
+            stacks = box[b"Items"]
+            need(box[b"id"] == b"Chest" and len({s[b"Slot"] for s in stacks}) == len(stacks)
+                 and all(0 <= s[b"Slot"] < 27 and s[b"id"] == 1 and s[b"Damage"] == 0
+                         and 0 < s[b"Count"] <= 64 for s in stacks)
+                 and sum(s[b"Count"] for s in stacks) == batch, "wrong stone delivery")

@@ -11,6 +11,18 @@ def valid_size(dimensions, lines, large):
     return count <= 1024
 
 
+def valid_branch(dimensions, lines):
+    return valid_size(dimensions, lines, False) and dimensions <= 16 and lines >= 3 and dimensions * lines <= 960
+
+
+def loads(row):
+    if "loads" not in row:
+        return 1
+    if row["loads"] != "2":
+        raise ValueError("Invalid branch count")
+    return 2
+
+
 def valid_stock(batch, duration, period, building):
     # A single chest feeds another single chest. Leave three slots free.
     # Longer experiments still observe at most 180 automatic checkpoints.
