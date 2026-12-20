@@ -36,7 +36,7 @@ def resolve_ids(entries, standard):
         need(len(matches) == 1 and 0 < matches[0] < (32768 if key == names[-1] else 4096), key)
         mapping.append(matches[0])
     need(len(set(mapping)) == len(names), "ambiguous AE mapping")
-    return NetworkIds(tuple(mapping[:3]), mapping[3], power, 200000 if standard else 16000000)
+    return NetworkIds(tuple(mapping[:3]), mapping[3], power, 2000000 if standard else 16000000)
 
 
 def snapshot(world, d):

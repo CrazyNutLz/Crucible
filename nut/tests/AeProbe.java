@@ -189,9 +189,11 @@ final class AeProbe {
                 Object power = at(handle, x(j), y(j), z(j), powerBlock, create);
                 if (round == 0) {
                     String type = STANDARD ? "TileEnergyCell" : "TileDenseEnergyCell";
+                    // This pack multiplies the base capacities by UsageMultiplier=10.
+                    double capacity = (Double) get(power, "getAEMaxPower");
                     require(power.getClass().getName().equals("appeng.tile.networking." + type)
-                            && (Double) get(power, "getAEMaxPower") == (STANDARD ? 200000.0 : 16000000.0),
-                            "unexpected ME power cell " + i);
+                            && capacity == (STANDARD ? 2000000.0 : 16000000.0),
+                            "unexpected ME power cell " + i + " " + power.getClass().getName() + " capacity=" + capacity);
                 }
                 Object drive = at(handle, x(j) + 1, y(j), z(j), driveBlock, create);
                 Object port = at(handle, x(j) + 2, y(j), z(j), portBlock, create);

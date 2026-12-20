@@ -47,7 +47,7 @@ class MeCheckpointTest(unittest.TestCase):
                  (b"BlockDenseEnergyCell", b"BlockEnergyCell", b"BlockDrive", b"BlockIOPort", b"BlockCreativeEnergyCell")]
         names.append(b"\x02appliedenergistics2:item.ItemAdvancedStorageCell.256k")
         entries = [{b"K": key, b"V": i + 10} for i, key in enumerate(names)]
-        for standard, capacity in ((False, 16000000), (True, 200000)):
+        for standard, capacity in ((False, 16000000), (True, 2000000)):
             ids = ae_check.resolve_ids(entries, standard)
             self.assertEqual(ids.blocks, (10 + int(standard), 12, 13))
             self.assertEqual(ids.item, 15)
