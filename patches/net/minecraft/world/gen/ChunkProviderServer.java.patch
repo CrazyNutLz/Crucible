@@ -285,7 +285,7 @@
          }
  
          return chunk;
-@@ -195,11 +303,45 @@
+@@ -195,11 +303,54 @@
  
      public Chunk provideChunk(int p_73154_1_, int p_73154_2_)
      {
@@ -303,7 +303,7 @@
 +        
 +        if (chunk == null)
 +        {
-+        	logger.error("Provided chunk is null for (" +p_73154_1_ + ", " + p_73154_2_+") !");
++            logger.error(nutChunkProblem(null, p_73154_1_, p_73154_2_));
 +        	return null;
 +        }
 +        
@@ -318,7 +318,7 @@
 +        
 +        if ((p_73154_1_ != chunk.xPosition || p_73154_2_ != chunk.zPosition) && !worldObj.isProfilingWorld())
 +        {
-+            logger.error("Chunk (" + chunk.xPosition + ", " + chunk.zPosition + ") stored at  (" + p_73154_1_ + ", " + p_73154_2_ + ") in world '" + worldObj.getWorld().getName() + "'");
++            logger.error(nutChunkProblem(chunk, p_73154_1_, p_73154_2_));
 +            logger.error(chunk.getClass().getName());
 +            Throwable ex = new Throwable();
 +            ex.fillInStackTrace();
@@ -327,6 +327,15 @@
 +        chunk.lastAccessedTick = MinecraftServer.getServer().getTickCounter(); // Cauldron
 +        return chunk;
 +        // CraftBukkit end
++    }
++
++    // Keep diagnostic string building outside the hot chunk path. The
++    // decision, error logging and stack capture still happen at the caller.
++    private String nutChunkProblem(Chunk chunk, int x, int z)
++    {
++        if (chunk == null) return "Provided chunk is null for (" + x + ", " + z + ") !";
++        return "Chunk (" + chunk.xPosition + ", " + chunk.zPosition + ") stored at  (" + x + ", " + z
++                + ") in world '" + worldObj.getWorld().getName() + "'";
      }
  
 -    private Chunk safeLoadChunk(int p_73239_1_, int p_73239_2_)
@@ -334,7 +343,7 @@
      {
          if (this.currentChunkLoader == null)
          {
-@@ -209,6 +351,7 @@
+@@ -209,6 +360,7 @@
          {
              try
              {
@@ -342,7 +351,7 @@
                  Chunk chunk = this.currentChunkLoader.loadChunk(this.worldObj, p_73239_1_, p_73239_2_);
  
                  if (chunk != null)
-@@ -217,8 +360,11 @@
+@@ -217,8 +369,11 @@
  
                      if (this.currentChunkProvider != null)
                      {
@@ -354,7 +363,7 @@
                  }
  
                  return chunk;
-@@ -231,7 +377,7 @@
+@@ -231,7 +386,7 @@
          }
      }
  
@@ -363,7 +372,7 @@
      {
          if (this.currentChunkLoader != null)
          {
-@@ -246,7 +392,7 @@
+@@ -246,7 +401,7 @@
          }
      }
  
@@ -372,7 +381,7 @@
      {
          if (this.currentChunkLoader != null)
          {
-@@ -254,15 +400,18 @@
+@@ -254,15 +409,18 @@
              {
                  p_73242_1_.lastSaveTime = this.worldObj.getTotalWorldTime();
                  this.currentChunkLoader.saveChunk(this.worldObj, p_73242_1_);
@@ -392,7 +401,7 @@
          }
      }
  
-@@ -276,21 +425,56 @@
+@@ -276,21 +434,56 @@
  
              if (this.currentChunkProvider != null)
              {
@@ -452,7 +461,7 @@
  
              if (p_73151_1_)
              {
-@@ -300,4 +484,8 @@
+@@ -300,4 +493,8 @@
 -            if (chunk.needsSaving(p_73151_1_))
 +            if (chunk.needsSaving(p_73151_1_)
 +                    || (io.github.crucible.nut.EnergyCellSave.ENABLED && p_73151_1_
@@ -462,7 +471,7 @@
              {
                  this.safeSaveChunk(chunk);
                  chunk.isModified = false;
-@@ -309,7 +497,7 @@
+@@ -309,7 +506,7 @@
                  }
              }
          }
@@ -471,7 +480,7 @@
          return true;
      }
  
-@@ -325,36 +513,74 @@
+@@ -325,36 +522,74 @@
      {
          if (!this.worldObj.levelSaving)
          {
@@ -564,7 +573,7 @@
              if (this.currentChunkLoader != null)
              {
                  this.currentChunkLoader.chunkTick();
-@@ -371,7 +597,7 @@
+@@ -371,7 +606,7 @@
  
      public String makeString()
      {
@@ -573,7 +582,7 @@
      }
  
      public List getPossibleCreatures(EnumCreatureType p_73155_1_, int p_73155_2_, int p_73155_3_, int p_73155_4_)
-@@ -386,8 +612,33 @@
+@@ -386,8 +621,33 @@
  
      public int getLoadedChunkCount()
      {

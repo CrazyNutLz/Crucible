@@ -20,9 +20,18 @@ with tempfile.TemporaryDirectory() as temp:
     template = (root / "nut/tests/tools/TileCursorTest.java.in").read_text("utf8")
     cursor = Path(temp, "TileCursorTest.java")
     cursor.write_text(template.replace("        // WORLD_LOOP\n", world[begin:end]), encoding="utf8")
+    provider = (root / "eclipse/cauldron/src/main/java/net/minecraft/world/gen/ChunkProviderServer.java").read_text("utf8")
+    a = world.index("    public TileEntity getTileEntity(int ")
+    b = world.index("    public void setTileEntity(int ", a)
+    c = provider.index("    public Chunk provideChunk(int ")
+    d = provider.index("    public Chunk safeLoadChunk(int ", c)
+    template = (root / "nut/tests/tools/TileLookupTest.java.in").read_text("utf8")
+    lookup = Path(temp, "TileLookupTest.java")
+    lookup.write_text(template.replace("    // WORLD_LOOKUP\n", world[a:b])
+                      .replace("    // PROVIDER_LOOKUP\n", provider[c:d]), encoding="utf8")
     subprocess.run(["javac", "--release", "8", "-Xlint:-options", "-proc:none", "-cp", cp, "-d", temp,
                     root / "src/main/java/net/minecraftforge/cauldron/configuration/WorldSaveBatch.java",
-                    *sorted((root / "nut/tests").glob("*Test.java")), cursor, root / "nut/tests/YamlBench.java"],
+                    *sorted((root / "nut/tests").glob("*Test.java")), cursor, lookup, root / "nut/tests/YamlBench.java"],
                    cwd=temp, check=True)
     def run_test(target, *args, flags=(), classpath=cp):
         subprocess.run(["java", "-Xmx384M", "-XX:ActiveProcessorCount=3", *flags, "-cp", classpath, target, *args],
@@ -31,6 +40,7 @@ with tempfile.TemporaryDirectory() as temp:
     run_test("HashedIteratorTest")
     run_test("HashedViewTest")
     run_test("nut.tests.TileCursorTest")
+    run_test("nut.tests.TileLookupTest")
     run_test("io.github.crucible.nut.SharedChecksumTest")
     run_test("io.github.crucible.nut.TickProfileTest")
     run_test("io.github.crucible.nut.TickWindowTest")

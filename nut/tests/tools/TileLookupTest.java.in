@@ -1,0 +1,167 @@
+package nut.tests;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+
+/** Exercise the merged World and provider methods without booting a game. */
+public final class TileLookupTest {
+    private static void need(boolean ok) {
+        if (!ok) throw new AssertionError();
+    }
+
+    private final class TileEntity {
+        int xCoord = -17, yCoord = 255, zCoord = 32;
+        boolean invalid;
+        Runnable callback;
+        int visits;
+
+        boolean isInvalid() {
+            ++visits;
+            if (callback != null) callback.run();
+            return invalid;
+        }
+    }
+
+    private static final class WorldProvider { int dimensionId; }
+    private final WorldProvider provider = new WorldProvider();
+    private final class Capture {
+        boolean on;
+        int probes;
+        TileEntity captured;
+        boolean isCapturing() { ++probes; return on; }
+        boolean isCaptured(int x, int y, int z) { return x == -17 && y == 255 && z == 32; }
+        TileEntity getTileEntity(int x, int y, int z) { return captured; }
+    }
+    private final Capture worldChangeHolder = new Capture();
+    private List<?> addedTileEntityList = new ArrayList<>();
+    private boolean field_147481_N;
+
+    private final class Chunk {
+        Runnable lookup;
+        TileEntity result;
+        int xPosition = -2, zPosition = 2;
+        long lastAccessedTick = -1;
+        TileEntity func_150806_e(int x, int y, int z) {
+            need(x == 15 && y == 255 && z == 0);
+            if (lookup != null) lookup.run();
+            return result;
+        }
+    }
+    private int calls;
+    private Chunk chunk = new Chunk();
+    private Chunk getChunkFromChunkCoords(int x, int z) {
+        ++calls;
+        need(x == -2 && z == 2);
+        return chunk;
+    }
+
+    // WORLD_LOOKUP
+
+    private TileEntity lookup() { return getTileEntity(-17, 255, 32); }
+
+    private void tiles() {
+        TileEntity a = new TileEntity(), b = new TileEntity(), c = new TileEntity();
+        addedTileEntityList = Arrays.asList(a, b, c);
+        chunk.result = c;
+        need(getTileEntity(-17, -1, 32) == null && getTileEntity(-17, 256, 32) == null);
+        need(calls == 0 && worldChangeHolder.probes == 0);
+        field_147481_N = true;
+        worldChangeHolder.on = true;
+        need(lookup() == null);
+        worldChangeHolder.captured = b;
+        need(lookup() == b && calls == 0 && a.visits == 0);
+        worldChangeHolder.on = false;
+        need(lookup() == a && calls == 0 && b.visits == 0);
+        a.invalid = true;
+        need(lookup() == b && calls == 0 && b.visits == 1);
+        // Replacing the list in isInvalid must affect the very next iteration.
+        a.callback = () -> addedTileEntityList = Arrays.asList(b, c);
+        need(lookup() == c && c.visits == 1 && calls == 0);
+        a.callback = null;
+        addedTileEntityList = Arrays.asList(a, b, c);
+        b.xCoord++;
+        c.invalid = true;
+        need(lookup() == c && calls == 1 && c.visits == 2);
+        chunk.result = null;
+        chunk.lookup = () -> { b.xCoord--; addedTileEntityList = Arrays.asList(b); };
+        need(lookup() == b && calls == 2);
+        field_147481_N = false;
+        chunk.result = c;
+        chunk.lookup = null;
+        int before = b.visits;
+        need(lookup() == c && calls == 3 && b.visits == before);
+        chunk = null;
+        need(lookup() == b && calls == 4 && b.visits == before + 1);
+        b.callback = () -> { throw new IllegalStateException("propagated"); };
+        try { lookup(); throw new AssertionError(); }
+        catch (IllegalStateException expected) { need("propagated".equals(expected.getMessage())); }
+        field_147481_N = true;
+        addedTileEntityList = Arrays.asList(new Object());
+        try { lookup(); throw new AssertionError(); }
+        catch (ClassCastException expected) { need(calls == 5); }
+        addedTileEntityList = Arrays.asList((TileEntity) null);
+        try { lookup(); throw new AssertionError(); }
+        catch (NullPointerException expected) { need(calls == 5); }
+        b.callback = () -> {
+            b.callback = null;
+            addedTileEntityList = Arrays.asList(a);
+            need(lookup() == null);
+        };
+        addedTileEntityList = Arrays.asList(b);
+        need(lookup() == b && calls == 6);
+    }
+
+    private static final class MinecraftServer {
+        static MinecraftServer getServer() { return new MinecraftServer(); }
+        int getTickCounter() { return 49; }
+    }
+    private static final class Stub {
+        boolean crash, profile;
+        int calls;
+        boolean isProfilingWorld() {
+            ++calls;
+            if (crash) throw new IllegalStateException();
+            return profile;
+        }
+        Stub getWorld() { return this; }
+        String getName() { return "test"; }
+    }
+    private static final class Logger {
+        String error;
+        void error(String message) { need(error == null); error = message; }
+    }
+    private final Stub worldObj = new Stub();
+    private final Logger logger = new Logger();
+    private final Chunk defaultEmptyChunk = new Chunk();
+    private final TileLookupTest loadedChunkHashMap_KC = this;
+    private TileLookupTest rawThermos() { return this; }
+    private Chunk get(int x, int z) { return chunk; }
+    private boolean load;
+    private boolean shouldLoadChunk() { return load; }
+    private Chunk loadChunk(int x, int z) { ++calls; return chunk; }
+
+    // PROVIDER_LOOKUP
+
+    private void provider() {
+        need(provideChunk(-2, 2) == chunk && chunk.lastAccessedTick == 49 && calls == 0);
+        chunk.lastAccessedTick = -1;
+        worldObj.crash = true;
+        need(provideChunk(-2, 2) == chunk && chunk.lastAccessedTick == -1 && worldObj.calls == 2);
+        worldObj.crash = false;
+        worldObj.profile = true;
+        need(provideChunk(3, 5) == chunk && worldObj.calls == 4 && logger.error == null);
+        need(nutChunkProblem(chunk, 3, 5).equals("Chunk (-2, 2) stored at  (3, 5) in world 'test'"));
+        chunk = null;
+        need(provideChunk(3, 5) == defaultEmptyChunk && defaultEmptyChunk.lastAccessedTick == -1 && calls == 0);
+        load = true;
+        need(provideChunk(3, 5) == null && calls == 1 && worldObj.calls == 4);
+        need("Provided chunk is null for (3, 5) !".equals(logger.error));
+    }
+
+    public static void main(String[] args) {
+        new TileLookupTest().tiles();
+        new TileLookupTest().provider();
+        System.out.println("PASS: live pending tile callbacks, recursive lookup, capture, chunk fallback and diagnostics");
+    }
+}
