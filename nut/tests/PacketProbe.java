@@ -40,13 +40,21 @@ final class PacketProbe implements Runnable {
     }
 
     PacketProbe(JavaPlugin plugin) throws Exception {
+        this(plugin, null);
+    }
+
+    private PacketProbe(JavaPlugin plugin, List<Object> repeat) throws Exception {
         this.plugin = plugin;
         check(Bukkit.isPrimaryThread(), "async packet capture");
-        World w = Bukkit.getWorlds().get(0);
-        for (Chunk chunk : w.getLoadedChunks()) {
-            if (!chunk.isLoaded()) continue;
-            chunks.add(chunk.getClass().getMethod("getHandle").invoke(chunk));
-            if (chunks.size() == 8) break;
+        if (repeat == null) {
+            World w = Bukkit.getWorlds().get(0);
+            for (Chunk chunk : w.getLoadedChunks()) {
+                if (!chunk.isLoaded()) continue;
+                chunks.add(chunk.getClass().getMethod("getHandle").invoke(chunk));
+                if (chunks.size() == 8) break;
+            }
+        } else {
+            chunks.addAll(repeat);
         }
         check(chunks.size() == 8, "eight loaded chunks required for bulk packet");
         original = packet.getConstructor(List.class).newInstance(chunks);
@@ -201,8 +209,29 @@ final class PacketProbe implements Runnable {
             Object stats = type("io.github.crucible.nut.PacketCompression").getMethod("stats").invoke(null);
             plugin.getLogger().info("NutProbe packet chunks=" + chunks.size() + " bytes=" + input.length
                     + " original=" + first + " edited=" + second + " " + stats);
-            if (Boolean.getBoolean("nut.lab.singleProbe"))
+            if (Boolean.getBoolean("nut.packetInputs")) {
+                PacketProbe again = new PacketProbe(plugin, chunks);
+                check(again.input.length == input.length, "different bulk size");
+                Bukkit.getScheduler().runTaskLater(plugin, () -> {
+                    try {
+                        check(Bukkit.isPrimaryThread(), "async repeat packet verification");
+                        int a = again.validate(again.original, again.input);
+                        int b = again.validate(again.changed, again.replacement);
+                        check(validate(original, input) == first && validate(changed, replacement) == second,
+                                "published bytes changed after input reuse");
+                        Object after = type("io.github.crucible.nut.PacketCompression").getMethod("stats").invoke(null);
+                        plugin.getLogger().info("NutProbe repeated bytes=" + input.length
+                                + " original=" + a + " edited=" + b + " " + after);
+                        if (Boolean.getBoolean("nut.lab.singleProbe"))
+                            Bukkit.getScheduler().runTaskLater(plugin, new Singles(), 10L);
+                    } catch (Throwable t) {
+                        plugin.getLogger().severe("NutProbe FAILED repeated packet " + t);
+                        t.printStackTrace();
+                    }
+                }, 10L);
+            } else if (Boolean.getBoolean("nut.lab.singleProbe")) {
                 Bukkit.getScheduler().runTaskLater(plugin, new Singles(), 10L);
+            }
         } catch (Throwable t) {
             plugin.getLogger().severe("NutProbe FAILED bulk packet " + t);
             t.printStackTrace();

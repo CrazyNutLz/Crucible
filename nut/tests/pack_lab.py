@@ -430,6 +430,8 @@ def launch(folder, args):
             flags.append("-Dnut.packetSingles=true")
         if args.packet_buffers:
             flags.append("-Dnut.packetBuffers=true")
+        if args.packet_inputs:
+            flags.append("-Dnut.packetInputs=true")
     if args.listener_stride:
         flags.append("-Dnut.listenerStride=" + str(args.listener_stride))
     if args.profile_parallel:
@@ -505,6 +507,8 @@ def launch(folder, args):
         flags.append("-Dnut.worldListeners=true")
     if args.tick_series:
         flags.append("-Dnut.lab.tickSeries=true")
+    if args.tick_pacing:
+        flags.append("-Dnut.lab.tickPacing=true")
     if args.tick_trial:
         flags.extend(["-Dnut.lab.trial=" + args.tick_trial, "-Dnut.lab.trialSeed=" + str(args.trial_seed)])
         if args.trial_allocations:
@@ -650,6 +654,17 @@ def launch(folder, args):
         for key in ("packetHits", "packetChanged"):
             require(int(packet[key]) == int(bool(args.packet_workers)), (key, packet))
         print("verified in-memory ChunkAPI bulk packet", packet)
+        if args.packet_inputs:
+            repeated, = [dict(re.findall(r"(\w+)=(\d+)", line)) for line in result.splitlines()
+                         if "NutProbe repeated bytes=" in line]
+            require(repeated["bytes"] == packet["bytes"] and int(repeated["packetWorkers"]) == args.packet_workers
+                    and int(repeated["original"]) > 0 and int(repeated["edited"]) > 0
+                    and repeated["packetSubmitted"] == "4" and repeated["packetHits"] == "2"
+                    and repeated["packetChanged"] == "2" and repeated["packetErrors"] == "0"
+                    and repeated["packetInputReuse"] == "2" and repeated["packetInputBusy"] == "0"
+                    and int(repeated["packetInputBytes"]) == 2 * int(repeated["bytes"]), repeated)
+            packet = repeated
+            print("verified reused packet inputs", repeated)
         if args.packet_single_probe or args.packet_singles:
             single, = [dict(re.findall(r"(\w+)=(\d+)", line)) for line in result.splitlines()
                        if "NutProbe single mask=" in line]
@@ -911,6 +926,10 @@ def launch(folder, args):
         from report_series import verify as verify_series
         series = verify_series(sample, args.period, args.rounds)
         print("verified exact tick samples", args.period * args.rounds)
+        if args.tick_pacing:
+            from report_pacing import verify as verify_pacing
+            verify_pacing(sample, series)
+            print("verified consecutive tick intervals", args.period * args.rounds - 1)
     if args.tick_trial:
         from report_trial import verify
         trials = verify(sample, args.tick_trial, args.trial_seed, args.period, args.rounds, args.trial_allocations)
@@ -1075,6 +1094,7 @@ if __name__ == "__main__":
     parser.add_argument("--industrial-lines", type=int, default=0, help="real steam, cable, hopper and blast lines per world")
     parser.add_argument("--packet-single-probe", action="store_true", help="also check a real S21 on an industrial chunk")
     parser.add_argument("--packet-singles", action="store_true", help="enable S21 worker snapshots and the S21 check")
+    parser.add_argument("--packet-inputs", action="store_true", help="reuse exact-length isolated packet snapshots")
     parser.add_argument("--packet-buffers", action="store_true", help="reuse worker-local packet deflaters and buffers")
     parser.add_argument("--packet-workers", type=int, choices=(0, 1, 2), help="in-memory GTNH bulk packet test")
     parser.add_argument("--listener-stride", type=int, default=0, help="sample admitted FML world tick handlers")
@@ -1113,6 +1133,7 @@ if __name__ == "__main__":
     parser.add_argument("--small-entity-queries", action="store_true", help="defer one-block hopper result arrays")
     parser.add_argument("--lab-collector", choices=("g1", "parallel"),
                         help="isolated JVM comparison only, explicit GC flag with verified log")
+    parser.add_argument("--tick-pacing", action="store_true", help="measure start gaps including time outside tick bodies")
     parser.add_argument("--tick-series", action="store_true", help="ordered tick durations in the local lab log")
     parser.add_argument("--trial-allocations", action="store_true", help="ordinary tick allocation counters by trial arm")
     parser.add_argument("--tick-trial", choices=("control", "worldListeners", "chunkSlots",
@@ -1139,7 +1160,7 @@ if __name__ == "__main__":
             "deadline pacing needs both an active scheduler and an unload budget")
     require(not args.listener_stride or (args.profile_phases and 1 <= args.listener_stride <= 65536
             and not (args.listener_stride & (args.listener_stride - 1))), "invalid listener sampling")
-    require(not (args.packet_buffers or args.packet_singles) or args.packet_workers,
+    require(not (args.packet_buffers or args.packet_singles or args.packet_inputs) or args.packet_workers,
             "packet buffer reuse and single snapshots need at least one packet worker")
     require(not (args.packet_single_probe or args.packet_singles)
             or args.packet_workers is not None and args.industrial_lines and args.base and args.period >= 100,
@@ -1177,6 +1198,7 @@ if __name__ == "__main__":
             and not args.normal_process and not args.tick_trial and not args.watch_moves
             and not args.record_ticks and not args.profile_stride,
             "collector study requires fresh industrial workload at reduced priority with only tick series")
+    require(not args.tick_pacing or args.tick_series, "pacing requires a tick series")
     require(not args.tick_series or args.watch_io and args.cpu_report and 100 <= args.period <= 12000,
             "tick series needs CPU, writer and tick counters")
     require(not args.trial_allocations or args.tick_trial, "allocation accounting needs an isolated tick trial")
