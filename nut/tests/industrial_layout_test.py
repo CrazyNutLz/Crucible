@@ -3,6 +3,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import industrial_layout
+from industrial_check import check_stock
 from verify_blocks import fixture
 
 
@@ -17,6 +18,39 @@ class IndustrialLayoutTest(unittest.TestCase):
         for dims, lines in ((0, 120), (1, 121), (16, 0), (17, 120), (17, 65), (33, 1)):
             for mode in (False, True):
                 self.assertFalse(industrial_layout.valid_size(dims, lines, mode))
+
+    def test_stock_limits(self):
+        for batch, duration, period in ((4, 1000, 100), (128, 18000, 600), (1536, 198000, 3000)):
+            self.assertTrue(industrial_layout.valid_stock(batch, duration, period, True))
+        for batch, duration, period in ((3, 1000, 100), (1537, 198000, 3000), (128, 16000, 800),
+                                        (4, 7200, 600), (4, 1000, 99), (4, 210000, 6000),
+                                        (320, 42000, 200)):
+            self.assertFalse(industrial_layout.valid_stock(batch, duration, period, True))
+        self.assertTrue(industrial_layout.valid_stock(1536, 1200, 300, False))
+
+    def test_stock_progress(self):
+        rows = [dict(stock="40", inputs="40"), dict(stock="30", inputs="35"), dict(stock="0", inputs="0")]
+        check_stock(rows, 10, 4, True)
+        check_stock([rows[-1]] * 3, 10, 4, False)
+        for series in (rows[1:], rows[:-1], [rows[0], rows[2], rows[1], rows[2]],
+                       [rows[0], dict(stock="5", inputs="4"), rows[2]]):
+            with self.assertRaises(RuntimeError):
+                check_stock(series, 10, 4, True)
+
+    def test_stock_positions(self):
+        base = set(fixture(0, lines=120, links=25, active=True, span=True))
+        stocked = list(fixture(0, lines=120, links=25, active=True, span=True, stock=True))
+        self.assertEqual(len(stocked), len({r[0] for r in stocked}))
+        self.assertTrue(base <= set(stocked))
+        extra = set(stocked) - base
+        self.assertEqual(len(extra), 120)
+        chests = {pos for pos, kind, *_ in stocked if kind == "chest"}
+        for row in extra:
+            (x, y, z), name, *_ = row
+            self.assertEqual(name, "chest")
+            for dx, dz in ((1, 0), (0, 1), (-1, 0), (0, -1)):
+                self.assertNotIn((x + dx, y, z + dz), chests)
+            self.assertIn(((x, y - 1, z), "hopper", 0, b"Hopper", None), base)
 
     def test_positions(self):
         for span in (False, True):

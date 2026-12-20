@@ -25,7 +25,10 @@ def metadata(folder):
     batch_file = folder / ".industrial-batch"
     batch = int(batch_file.read_text()) if batch_file.is_file() else 4
     last = json.loads((folder / ".industry.json").read_text("utf8"))
-    if not (4 <= batch <= 128 and int(last["lines"]) == dims * lines and int(last.get("batch", 4)) == batch
+    stock = (folder / ".supply-chests").is_file()
+    if stock != ("stock" in last) or stock and not (folder / ".ticket-industry").is_file():
+        raise ValueError("Invalid source chest marker")
+    if not (4 <= batch <= (1536 if stock else 128) and int(last["lines"]) == dims * lines and int(last.get("batch", 4)) == batch
             and int(last["delivered"]) == dims * lines * batch and int(last["used"]) == dims * lines * batch * 512
             and int(last["completed"]) in (0, dims) and (int(last["completed"]) == dims) == (int(last["blastStep"]) == 0)):
         raise ValueError("Wrong batch or incomplete delivery")
@@ -66,8 +69,8 @@ def metadata(folder):
 
 def check_tiles(tiles, dim, meta):
     _, lines, links, state, radio, _, unique, span, me = meta
-    # Marker chest, admin anchor, blast controller, seven tiles per LV line and wireless endpoints.
-    if len(tiles) != 3 + lines * 7 + links + (2 + me[3]) * me[0]:
+    # Marker chest, anchor, blast, LV lines with optional source chest, wireless and ME nodes.
+    if len(tiles) != 3 + lines * (8 if "stock" in state else 7) + links + (2 + me[3]) * me[0]:
         raise ValueError(f"Unexpected tile count in {dim}")
     check_chunk(tiles, lines, state, span)
     check_chest(tiles, dim - 1099, unique)

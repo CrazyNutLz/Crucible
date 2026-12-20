@@ -11,6 +11,14 @@ def valid_size(dimensions, lines, large):
     return count <= 1024
 
 
+def valid_stock(batch, duration, period, building):
+    # A single chest feeds another single chest. Leave three slots free.
+    # Longer experiments still observe at most 180 automatic checkpoints.
+    return (4 <= batch <= 1536 and 100 <= period <= 6000 and duration <= 180 * period
+            and (1000 <= duration <= 6500 or 7400 <= duration <= 202000)
+            and (not building or duration >= 128 * batch + 300))
+
+
 def line(j, span):
     lane = j % 3
     x = (1, 15 - j // 3 % 3, -3)[lane] if span else 1 + 5 * lane

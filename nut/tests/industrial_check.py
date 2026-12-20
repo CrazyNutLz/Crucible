@@ -12,6 +12,15 @@ def need(ok, what):
         raise RuntimeError(what)
 
 
+def check_stock(checks, lines, batch, building):
+    start = lines * batch if building else 0
+    values = [int(row["stock"]) for row in checks]
+    need(values[0] == start and values[-1] == 0 and all(a >= b for a, b in zip(values, values[1:])),
+         "invalid stock progression")
+    for stock, row in zip(values, checks):
+        need(0 <= stock <= int(row["inputs"]) <= lines * batch, "wrong upstream count")
+
+
 def verify(text, folder, args):
     checks = [dict(re.findall(r"(\w+)=(\S+)", line)) for line in text.splitlines()
               if "NutProbe industrial round=" in line]
@@ -27,6 +36,11 @@ def verify(text, folder, args):
     last = checks[-1]
     batch = int(last.get("batch", 4))
     need(batch == getattr(args, "industrial_batch", 4), "wrong batch")
+    stock = getattr(args, "supply_chests", False)
+    need((folder / ".supply-chests").is_file() == stock
+         and all(("stock" in row) == stock for row in checks), "supply fixture mismatch")
+    if stock:
+        check_stock(checks, count, batch, args.build_industry)
     amps = (batch * 512 + 2048 + 29) // 30
     budget = 3283 + (3072 + amps * 33) // 3 * 7
     expected = {"lines": count, "anchors": args.dimensions, "formed": args.dimensions,
@@ -159,6 +173,10 @@ def check_chunk(tiles, count, last, span=False):
         for dy in (1, -1):
             hopper = index[x + 3, y + dy, z]
             need(hopper[b"id"] == b"Hopper" and not hopper[b"Items"], "hopper inventory")
+        if "stock" in last:
+            source = index.get((x + 3, y + 2, z))
+            need(source and source[b"id"] == b"Chest" and not source[b"Items"] and int(last["stock"]) == 0,
+                 "missing or nonempty source chest")
         box = index[x + 3, y - 2, z]
         stacks = box[b"Items"]
         need(box[b"id"] == b"Chest" and len({s[b"Slot"] for s in stacks}) == len(stacks)

@@ -59,7 +59,7 @@ def block(index, x, y, z):
     return part[b"Blocks"][i] | (high << 8), (part[b"Data"][i >> 1] >> shift) & 15
 
 
-def fixture(d, machines=0, lines=0, links=0, active=False, span=False):
+def fixture(d, machines=0, lines=0, links=0, active=False, span=False, stock=False):
     """The layout is chosen before looking at any tile or section in this dimension."""
     need(0 <= machines <= 2048 and 0 <= lines <= 120 and 0 <= links <= 25
          and not (machines and lines) and (lines or not links) and (not span or lines >= 3), "unknown fixture layout")
@@ -89,6 +89,8 @@ def fixture(d, machines=0, lines=0, links=0, active=False, span=False):
         for offset in (1, -1):
             yield (x + 3, y + offset, z), "hopper", 0, b"Hopper", None
         yield (x + 3, y - 2, z), "chest", 3, b"Chest", None
+        if stock:
+            yield (x + 3, y + 2, z), "chest", 3, b"Chest", None
     for j in range(links):
         sender = j % 2 == d % 2
         yield (1 + j % 5 * 3, 165, 1 + j // 5 * 3), "gt", 3 if sender else 1, MACHINE, 15040 if sender else 207
@@ -122,8 +124,11 @@ def verify(folder, cycles=False):
     span = (root / ".span-industry").is_file()
     need(not (cycles and span), "cross-chunk fixture does not support reload cycles")
     active = False
+    stock = (root / ".supply-chests").is_file()
+    need(not stock or span and lines and (root / ".ticket-industry").is_file(), "invalid supply chest marker")
     if lines:
         result = json.loads((root / ".industry.json").read_text("utf8"))
+        need(("stock" in result) == stock, "stocked layout mismatch")
         active = int(result["completed"]) == 0
         need((active and 0 < int(result["blastStep"]) < 7200) or
              (int(result["completed"]) == dims and int(result["blastStep"]) == 0), "ambiguous blast progress")
@@ -134,7 +139,7 @@ def verify(folder, cycles=False):
     for d in range(dims):
         name = f"PERSONAL_DIM_{1100 + d}"
         parts = industrial_layout.read_chunks(world / name / "region", span)
-        expected = list(fixture(d, machines, lines, links, active, span))
+        expected = list(fixture(d, machines, lines, links, active, span, stock))
         observed = {}
         for cx, tag in parts.items():
             group = [row for row in expected if row[0][0] >> 4 == cx]

@@ -91,9 +91,10 @@ final class IndustrialProbe {
     private final String recipe;
     private static final int STEAM = 21000;
     private static final int BATCH = Integer.getInteger("nut.lab.industrialBatch", 4);
+    private static final boolean STOCK = Boolean.getBoolean("nut.lab.supplyChests");
     private final int expectedAmps, budget;
     private final int[] supplied;
-    private int deliveredSteam;
+    private long deliveredSteam;
     private boolean started;
 
     private Object entryStack(String name) throws Exception {
@@ -213,7 +214,8 @@ final class IndustrialProbe {
         // same tank reserve as the four-item control. No machine state edits.
         expectedAmps = (BATCH * 512 + 2048 + 29) / 30;
         int target = 3072 + expectedAmps * 33;
-        require(target % euPerUse == 0 && loss == 2 && BATCH >= 4 && BATCH <= 128, "invalid line budget");
+        require(target % euPerUse == 0 && loss == 2 && BATCH >= 4 && BATCH <= (STOCK ? 1536 : 128),
+                "invalid line budget");
         budget = 3283 + target / euPerUse * fuelPerUse;
         require(BATCH != 4 || budget == STEAM, "changed fuel recipe");
         supplied = new int[dimensions * lines];
@@ -295,8 +297,8 @@ final class IndustrialProbe {
 
     int fill() throws Exception {
         require(Bukkit.isPrimaryThread(), "async fuel");
-        if (deliveredSteam == budget * supplied.length) return 0;
-        int before = deliveredSteam;
+        if (deliveredSteam == (long) budget * supplied.length) return 0;
+        long before = deliveredSteam;
         for (int d = 0; d < clocks.length; d++) {
             Object handle = get(Bukkit.getWorld("PERSONAL_DIM_" + (1100 + d)), "getHandle");
             for (int j = 0; j < lines; j++) {
@@ -314,7 +316,7 @@ final class IndustrialProbe {
                 supplied[index] += filled;
             }
         }
-        return deliveredSteam - before;
+        return Math.toIntExact(deliveredSteam - before);
     }
 
     private void timer(Object tile, int index, long elapsed) throws Exception {
@@ -422,6 +424,7 @@ final class IndustrialProbe {
         require(Bukkit.isPrimaryThread(), "async industry observation");
         int anchors = 0, formed = 0, finished = 0, maxStep = 0, fed = 0, sent = 0, waiting = 0, made = 0, connected = 0;
         long generated = 0, left = 0, stored = 0, transported = 0, burned = 0, overhead = 0;
+        int stock = 0;
         for (int d = 0; d < clocks.length; d++) {
             World w = Bukkit.getWorld("PERSONAL_DIM_" + (1100 + d));
             Object handle = get(w, "getHandle");
@@ -466,9 +469,15 @@ final class IndustrialProbe {
                 Inventory box = inventory(w, x + 3, y - 2, z, Material.CHEST, build);
                 Inventory out = inventory(w, x + 3, y - 1, z, Material.HOPPER, build);
                 Inventory in = inventory(w, x + 3, y + 1, z, Material.HOPPER, build);
+                // The longer run uses one ordinary source chest above the input hopper.
+                // Stock it once. Every subsequent item enters via vanilla hopper pulls.
+                Inventory source = STOCK ? inventory(w, x + 3, y + 2, z, Material.CHEST, build) : in;
+                require(source.getSize() == (STOCK ? 27 : 5), "unexpected stock inventory");
                 if (build) for (int n = 0; n < BATCH; n += 64)
-                    in.setItem(n / 64, new ItemStack(Material.COBBLESTONE, Math.min(64, BATCH - n)));
-                int inputs = items(in, Material.COBBLESTONE) + count(smelter, input, 4);
+                    source.setItem(n / 64, new ItemStack(Material.COBBLESTONE, Math.min(64, BATCH - n)));
+                int upstream = STOCK ? items(source, Material.COBBLESTONE) : 0;
+                stock += upstream;
+                int inputs = upstream + items(in, Material.COBBLESTONE) + count(smelter, input, 4);
                 int pending = items(out, Material.STONE) + count(smelter, output, 1);
                 int delivered = items(box, Material.STONE);
                 int max = (Integer) get(smelter, "getMaxProgress");
@@ -524,6 +533,7 @@ final class IndustrialProbe {
                 + " connected=" + connected + " inputs=" + fed + " running=" + sent + " waiting=" + waiting
                 + " delivered=" + made + " steam=" + left + " generated=" + generated
                 + " stored=" + stored + " emitterLoss=" + overhead + " cableLoss=" + transported
-                + " used=" + burned + " timer=" + timers[0] + " batch=" + BATCH + " supplied=" + deliveredSteam;
+                + " used=" + burned + " timer=" + timers[0] + " batch=" + BATCH + " supplied=" + deliveredSteam
+                + (STOCK ? " stock=" + stock : "");
     }
 }
