@@ -46,9 +46,9 @@ public final class ParallelGzip extends OutputStream {
     private static final byte[] ZLIB = {0x78, (byte) 0x9c};
     private static final AtomicLong parallelFiles = new AtomicLong();
     private static final AtomicLong completed = new AtomicLong();
-    private static final AtomicLong fallbacks = new AtomicLong();
+    private static final Fallbacks fallbacks = new Fallbacks();
     private static final AtomicLong regionBlocks = new AtomicLong();
-    private static final AtomicLong regionFallbacks = new AtomicLong();
+    private static final Fallbacks regionFallbacks = new Fallbacks();
     private static final AtomicLong sharedWrites = new AtomicLong();
     private static final AtomicLong sharedJobs = new AtomicLong();
     private static final AtomicLong sharedCrcBytes = new AtomicLong();
@@ -59,6 +59,26 @@ public final class ParallelGzip extends OutputStream {
     private static final AtomicLong gatheredFiles = new AtomicLong();
     private static final AtomicLong avoidedWrites = new AtomicLong();
     private static final AtomicLong busyFiles = new AtomicLong();
+
+    // Count only blocks actually retried by the writer. A refused shared
+    // payload may instead use the ordinary stream and is not such a retry.
+    private static final class Fallbacks {
+        final AtomicLong rejected = new AtomicLong();
+        final AtomicLong interrupted = new AtomicLong();
+        final AtomicLong timeout = new AtomicLong();
+        final AtomicLong failed = new AtomicLong();
+
+        String stats(String prefix) {
+            // Derive the legacy total from these same reads, even if another
+            // writer is progressing. No queue sampling or extra log messages.
+            long r = rejected.get(), i = interrupted.get(), t = timeout.get(), f = failed.get();
+            long total = r + i + t + f;
+            String counts = " " + prefix + "FallbacksTotal=" + total;
+            if (total == 0) return counts;
+            return counts + " " + prefix + "RejectedTotal=" + r + " " + prefix + "InterruptedTotal=" + i
+                    + " " + prefix + "TimeoutTotal=" + t + " " + prefix + "WorkerFailureTotal=" + f;
+        }
+    }
 
     private static final class Pool {
         static final AtomicInteger ids = new AtomicInteger();
@@ -88,11 +108,11 @@ public final class ParallelGzip extends OutputStream {
         return "gzipWorkers=" + WORKERS + " gzipFilesTotal=" + parallelFiles.get()
                 + " gzipBlocksTotal=" + completed.get() + " gzipSharedJobsTotal=" + sharedJobs.get()
                 + " gzipSharedWritesTotal=" + sharedWrites.get() + " " + ChunkDeflater.stats()
-                + " zlibBlocksTotal=" + regionBlocks.get() + " zlibFallbacksTotal=" + regionFallbacks.get()
+                + " zlibBlocksTotal=" + regionBlocks.get() + regionFallbacks.stats("zlib")
                 + (CHECKSUMS ? " gzipCrcBytesTotal=" + sharedCrcBytes.get() : "")
                 + (GATHER == null ? "" : " gzipGatherFilesTotal=" + gatheredFiles.get()
                         + " gzipAvoidedWritesTotal=" + avoidedWrites.get() + " gzipGatherBusyTotal=" + busyFiles.get())
-                + " gzipFallbacksTotal=" + fallbacks.get() + (ACTIVITY == null ? "" : ACTIVITY.stats());
+                + fallbacks.stats("gzip") + (ACTIVITY == null ? "" : ACTIVITY.stats());
     }
 
     @FunctionalInterface
@@ -345,6 +365,7 @@ public final class ParallelGzip extends OutputStream {
 
         byte[] bytes(boolean region) throws IOException {
             if (stored != null) return stored;
+            AtomicLong reason;
             if (future != null) {
                 boolean waiting = ACTIVITY != null && !future.isDone();
                 long start = waiting ? System.nanoTime() : 0;
@@ -356,14 +377,19 @@ public final class ParallelGzip extends OutputStream {
                     return bytes;
                 } catch (InterruptedException interrupted) {
                     Thread.currentThread().interrupt();
+                    reason = (region ? regionFallbacks : fallbacks).interrupted;
                 } catch (TimeoutException | ExecutionException failed) {
                     if (failed.getCause() instanceof Error) throw (Error) failed.getCause();
+                    Fallbacks counts = region ? regionFallbacks : fallbacks;
+                    reason = failed instanceof TimeoutException ? counts.timeout : counts.failed;
                 } finally {
                     if (waiting) ACTIVITY.waited(System.nanoTime() - start);
                 }
                 cancel();
+            } else {
+                reason = (region ? regionFallbacks : fallbacks).rejected;
             }
-            (region ? regionFallbacks : fallbacks).incrementAndGet();
+            reason.incrementAndGet();
             return deflate(buf, offset, length, false);
         }
     }

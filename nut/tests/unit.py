@@ -107,6 +107,9 @@ with tempfile.TemporaryDirectory() as temp:
                         "io.github.crucible.nut.ActiveChunkTrialTest"], cwd=sandbox, check=True, timeout=60)
     for workers in (0, 1, 2, 4):
         run_test("io.github.crucible.nut.GzipTest", flags=["-Dnut.gzipWorkers=" + str(workers)])
+    for mode in ("false", "true"):
+        run_test("io.github.crucible.nut.CompressionFallbackTest", flags=["-Dnut.gzipWorkers=1",
+                 "-Dnut.workerTimings=" + mode, "-Dnut.sharedListBlocks=" + mode, "-Dnut.reuseDeflaters=" + mode])
     for workers, switch in [(0, "true"), (2, "false"), (1, "true"), (2, "true"), (3, "true"), (4, "true")]:
         run_test("io.github.crucible.nut.ChunkDeflaterTest",
                  flags=["-Dnut.gzipWorkers=" + str(workers), "-Dnut.parallelChunks=" + switch])
