@@ -44,13 +44,15 @@ def line(index, lane, target):
           and items[0][b"Damage"] == 0 and items[0][b"Count"] == target, "incorrect stone inventory")
 
 
-def dimension(folder, target):
+def dimension(folder, target, observer=None):
     ticket_check.verify_file((folder / "forcedchunks.dat").read_bytes(), True)
     tiles, seen = {}, set()
     for file in (folder / "region").glob("*.mca"):
         for x, z, chunk in region_check.chunks(file):
             check((x, z) not in seen, "duplicate chunk")
             seen.add((x, z))
+            if observer is not None:
+                observer.observe(int(folder.name.rsplit("_", 1)[-1]), x, z, chunk)
             for tile in chunk[b"TileEntities"]:
                 pos = tile[b"x"], tile[b"y"], tile[b"z"]
                 check((pos[0] >> 4, pos[2] >> 4) == (x, z) and pos not in tiles, "misplaced or duplicate tile")
@@ -103,7 +105,7 @@ def metadata(seed, stopped, snapshot):
     return len(files)
 
 
-def verify(seed, stopped, snapshot, status):
+def verify(seed, stopped, snapshot, status, observer=None):
     check(stopped.resolve() == stopped and stopped.parent.name.startswith("nut-pack-")
           and (stopped.parent / ".isolated").read_text() == "256", "not a matrix lab")
     outcome = json.loads(Path(status).read_text())
@@ -115,7 +117,7 @@ def verify(seed, stopped, snapshot, status):
     chunks = 0
     for i, target in enumerate(targets):
         try:
-            chunks += dimension(stopped / f"PERSONAL_DIM_{1100+i}", target)
+            chunks += dimension(stopped / f"PERSONAL_DIM_{1100+i}", target, observer)
         except Exception as exc:
             raise ValueError(f"matrix dimension {1100+i}") from exc
     auxiliary = sum(dimension(stopped / f"PERSONAL_DIM_{d}", 16) for d in (1380, 1381))
