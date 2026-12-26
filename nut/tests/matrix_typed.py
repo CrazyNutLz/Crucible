@@ -46,7 +46,7 @@ def records(node):
     return node[2]
 
 
-def read_chunk(raw, x, z, anchors):
+def decode_chunk(raw, x, z, anchors):
     root = WireNBT(raw).root()
     level = compound(compound(root)[b"Level"])
     check(integer(level[b"xPos"], 3) == x and integer(level[b"zPos"], 3) == z, "wrong chunk")
@@ -55,7 +55,6 @@ def read_chunk(raw, x, z, anchors):
         clocks.append(integer(level[key], 4))
         level[key] = (4, bytes(8))
     tiles = records(level[b"TileEntities"])
-    sections = records(level[b"Sections"])
     for tag in tiles:
         tile = compound(tag)
         if tile[b"id"] != ANCHOR_TAG:
@@ -67,14 +66,26 @@ def read_chunk(raw, x, z, anchors):
         anchors.add(identifier)
         for k in parts:
             parts[k] = (4, bytes(8))
+    return root, clocks
+
+
+def signatures(root):
+    level = compound(compound(root)[b"Level"])
+    sections = records(level[b"Sections"])
+    tiles = records(level[b"TileEntities"])
     # Preserve actual order first. Then separate a changed list order from changed contents.
     ordered = matrix_equivalence.digest(root)
     sections.sort(key=lambda n: integer(compound(n)[b"Y"], 1))
     tiles.sort(key=lambda n: tuple(integer(compound(n)[k], 3) for k in (b"x", b"y", b"z")))
-    return ordered, matrix_equivalence.digest(root), *clocks
+    return ordered, matrix_equivalence.digest(root)
 
 
-def read_dimension(folder, d, anchors):
+def read_chunk(raw, x, z, anchors):
+    root, clocks = decode_chunk(raw, x, z, anchors)
+    return (*signatures(root), *clocks)
+
+
+def read_dimension(folder, d, anchors, reader=read_chunk):
     data = (folder / "forcedchunks.dat").read_bytes()
     ticket_check.verify_file(data, True)
     ticket = matrix_equivalence.digest(WireNBT(data).root())
@@ -89,7 +100,7 @@ def read_dimension(folder, d, anchors):
             raw = region_check.inflate(memoryview(data)[start + 4:start + 4 + size], region, i)
             x, z = rx * 32 + i % 32, rz * 32 + i // 32
             check((d, x, z) not in chunks, "duplicate chunk")
-            chunks[d, x, z] = read_chunk(raw, x, z, anchors)
+            chunks[d, x, z] = reader(raw, x, z, anchors)
     check(all((d, x, z) in chunks for x in range(-1, 2) for z in range(-1, 2)), "missing forced chunk")
     return ticket, chunks
 

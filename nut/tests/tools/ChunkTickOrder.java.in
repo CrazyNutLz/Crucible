@@ -1,0 +1,208 @@
+package nut.tests;
+
+import java.util.Random;
+
+import gnu.trove.map.hash.TLongShortHashMap;
+import io.github.crucible.nut.ActiveChunkMap;
+import thermos.thermite.ThermiteRandom;
+
+/**
+ * Exercise the exact merged WorldServer active-chunk method on two isolated inputs.
+ * No reflection into a server and no live RNG changes. Providers and blocks just log
+ * callbacks. This tests the dispatch sequence, not vanilla grass growth or MOD code.
+ */
+public final class ChunkTickOrder {
+    private static class World {
+        protected void func_147456_g() {}
+
+        // COORDINATES
+    }
+
+    private static final class Driver extends World {
+        final TLongShortHashMap activeChunkSet_CB;
+        final Driver activeChunkSet = this, theProfiler = this, theChunkProviderServer = this,
+                chunksToUnload = this, provider = this;
+        final ThermiteRandom rand;
+        final int[] trace = new int[150000];
+        final Chunk chunk = new Chunk();
+        final Block block = new Block();
+        final BiomeGenBase biome = new BiomeGenBase();
+        int tick, pos, updateLCG, growthOdds, modifiedOdds = 31;
+        int randomCalls, blocks, removed, weather, thunder, forms, playerCallbacks;
+        boolean clearChunksOnTick;
+
+        Driver(boolean adaptive, long seed) {
+            activeChunkSet_CB = adaptive ? new ActiveChunkMap(650 * 5) :
+                    new TLongShortHashMap(650 * 5, .7f, Long.MIN_VALUE, Short.MIN_VALUE);
+            activeChunkSet_CB.setAutoCompactionFactor(0);
+            require(activeChunkSet_CB.capacity() == 4831);
+            rand = new ThermiteRandom(seed);
+            updateLCG = rand.nextInt();
+        }
+
+        void emit(int type, int x, int y, int z) {
+            trace[pos++] = type;
+            trace[pos++] = x;
+            trace[pos++] = y;
+            trace[pos++] = z;
+        }
+
+        void prepare(int round, int count, int dx, int dz) {
+            pos = 0;
+            tick = round;
+            clearChunksOnTick = round >= 28 && round < 39;
+            activeChunkSet_CB.clear();
+            for (int k = 0; k < count; ++k) {
+                int x = dx + (k % 18) - 1, z = dz + (k / 18) - 1;
+                if (count == 9) { x = dx + k % 3 - 1; z = dz + k / 3 - 1; }
+                long key = chunkToKey(x, z);
+                require(keyToX(key) == x && keyToZ(key) == z);
+                activeChunkSet_CB.put(key, (short) 0);
+                if (tick >= 19) {
+                    if (k % 11 == 3) activeChunkSet_CB.put(key, (short) 2);
+                    if (k % 13 == 1) activeChunkSet_CB.put(key, (short) -1);
+                }
+            }
+            require(activeChunkSet_CB.size() == count);
+        }
+
+        boolean chunkExists(int x, int z) {
+            emit(1, x, tick, z);
+            return tick < 19 || ((x * 17 + z) & 63) != 3;
+        }
+        boolean contains(int x, int z) { return tick >= 21 && ((x - z * 29) & 127) == 5; }
+        void remove(ChunkCoordIntPair ignored) { ++removed; }
+        void clear() {}
+        Driver getSpigotConfig() { return this; }
+        void startSection(String ignored) {}
+        void endStartSection(String ignored) {}
+        void endSection() {}
+        Chunk getChunkFromChunkCoords(int x, int z) {
+            emit(2, x, updateLCG, z);
+            return chunk;
+        }
+        void func_147467_a(int x, int z, Chunk c) {
+            if (((x ^ z) & 32) != 0) rand.nextInt(73);
+        }
+        boolean canDoLightning(Chunk c) { return true; }
+        boolean isRaining() { return true; }
+        boolean isThundering() { return true; }
+        boolean canDoRainSnowIce(Chunk c) { return true; }
+        boolean canLightningStrikeAt(int x, int y, int z) { return true; }
+        boolean isBlockFreezableNaturally(int x, int y, int z) { return (x & 1) != 0; }
+        boolean func_147478_e(int x, int y, int z, boolean flag) { return (z & 1) == 0; }
+        int getPrecipitationHeight(int x, int z) {
+            emit(3, x, updateLCG, z);
+            ++weather;
+            return 71;
+        }
+        Driver getWorld() { return this; }
+        Driver getServer() { return this; }
+        Driver getPluginManager() { return this; }
+        BlockState getBlockAt(int x, int y, int z) {
+            emit(4, x, y, z);
+            return new BlockState();
+        }
+        void callEvent(BlockFormEvent event) { ++forms; }
+        void addWeatherEffect(EntityLightningBolt bolt) { ++thunder; }
+        Block getBlock(int x, int y, int z) { return block; }
+        BiomeGenBase getBiomeGenForCoords(int x, int y) { return biome; }
+
+        private final class EntityLightningBolt {
+            EntityLightningBolt(Driver d, double x, double y, double z) { emit(5, (int) x, (int) y, (int) z); }
+        }
+        private final class Chunk {
+            final ExtendedBlockStorage[] stores = {
+                new ExtendedBlockStorage(0), null, new ExtendedBlockStorage(2), new ExtendedBlockStorage(3)
+            };
+            void func_150804_b(boolean ignored) {}
+            ExtendedBlockStorage[] getBlockStorageArray() { return stores; }
+        }
+        private final class ExtendedBlockStorage {
+            final int y;
+            ExtendedBlockStorage(int section) { y = section * 16; }
+            boolean getNeedsRandomTick() { return y != 32; }
+            int getYLocation() { return y; }
+            Block getBlockByExtId(int x, int h, int z) {
+                emit(6, x, y + h, z);
+                ++randomCalls;
+                block.random = ((x ^ h ^ z) & 3) != 0;
+                return block;
+            }
+        }
+
+        // ACTIVE_TICK
+    }
+
+    private static final class ChunkCoordIntPair {
+        ChunkCoordIntPair(int x, int z) {}
+    }
+    private static final class Blocks { static final Block ice = new Block(), snow_layer = new Block(); }
+    private static final class BiomeGenBase { boolean canSpawnLightningBolt() { return true; } }
+    private static final class Block {
+        boolean random;
+        boolean getTickRandomly() { return random; }
+        static int getIdFromBlock(Block b) { return b == Blocks.ice ? 4 : 5; }
+        void updateTick(Driver w, int x, int y, int z, Random random) {
+            w.emit(7, x, y, z);
+            w.emit(8, random.nextInt(401), w.updateLCG, w.growthOdds);
+            if (w.growthOdds == 100) ++w.playerCallbacks;
+            ++w.blocks;
+        }
+        void fillWithRain(Driver w, int x, int y, int z) { w.emit(9, x, y, z); }
+    }
+    private static final class BlockState {
+        int type;
+        BlockState getState() { return this; }
+        void setTypeId(int id) { type = id; }
+        Block getBlock() { return Blocks.ice; }
+        void update(boolean force) {}
+    }
+    private static final class BlockFormEvent {
+        final boolean cancelled;
+        BlockFormEvent(Block b, BlockState state) { cancelled = state.type == 4; }
+        boolean isCancelled() { return cancelled; }
+    }
+    static void require(boolean ok) { if (!ok) throw new AssertionError("active chunk dispatch"); }
+
+    static void same(Driver a, Driver b) {
+        require(a.pos == b.pos && a.updateLCG == b.updateLCG && a.rand.getSeed() == b.rand.getSeed());
+        require(a.activeChunkSet_CB.size() == b.activeChunkSet_CB.size());
+        for (int i = 0; i < a.pos; i++)
+            if (a.trace[i] != b.trace[i]) throw new AssertionError("callback order at round " + a.tick);
+    }
+
+    public static void main(String[] args) {
+        int[] sizes = {0, 9, 9, 9, 301, 302, 301, 302, 324, 324, 324, 324, 324, 324, 324, 9, 9, 0, 9,
+            302, 302, 650, 650, 650, 650, 650, 650, 9, 0, 324, 324, 324, 324, 324, 324, 324,
+            9, 0, 9, 1600, 1600, 9, 1600, 9, 0, 9};
+        long draws = 0, updates = 0, rain = 0, removed = 0, forms = 0, thunder = 0, players = 0, visits = 0;
+        for (int d = 0; d < 256; ++d) {
+            long seed = 0x6789ABCDL ^ ((long) d * 31337);
+            Driver a = new Driver(false, seed), b = new Driver(true, seed);
+            for (int tick = 0; tick < sizes.length; ++tick) {
+                int dx = d == 0 ? 0 : (d - 111) * 6173;
+                int dz = d == 0 ? 0 : (99 - d) * 523;
+                a.prepare(tick, sizes[tick], dx, dz);
+                b.prepare(tick, sizes[tick], dx, dz);
+                a.func_147456_g();
+                b.func_147456_g();
+                same(a, b);
+                visits += sizes[tick];
+            }
+            draws += a.randomCalls;
+            updates += a.blocks;
+            rain += a.weather;
+            forms += a.forms;
+            removed += a.removed;
+            thunder += a.thunder;
+            players += a.playerCallbacks;
+        }
+        require(draws == (visits - removed) * 6 && updates > 0 && updates < draws && players > 0);
+        require(removed > 0 && rain > 0 && forms > 0 && thunder > 0);
+        System.out.println("PASS identical chunk dispatch: rounds=" + (256 * sizes.length)
+                + " visited=" + visits + " removed=" + removed + " randomPositions=" + draws
+                + " callbacks=" + updates + " playerWeight=" + players + " weather=" + rain
+                + " forms=" + forms + " thunder=" + thunder);
+    }
+}

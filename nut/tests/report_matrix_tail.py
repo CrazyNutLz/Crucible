@@ -188,7 +188,7 @@ def releases(label, text, pace, profile):
         output.append(r)
     return output
 
-def inspect(folder, output, label, gc_text):
+def inspect(folder, output, label, gc_text, *, quarantine_end=False):
     check(label.isalnum(), "invalid label")
     text = (folder / (label + ".log")).read_text("utf8", errors="replace")
     clean_run(text)
@@ -197,7 +197,7 @@ def inspect(folder, output, label, gc_text):
     profile = "-Dnut.profileTicks=400" in args
     check("-Dnut.unloadTimings=true" in args and ("-Dnut.flushTimings=true" in args) == profile,
           "unexpected flush instrumentation")
-    _, frames = analyze(folder, label)
+    _, frames = analyze(folder, label, quarantine_end=quarantine_end)
     _, _, pace = trace(text)
     gc = pauses(gc_text) if gc_text else []
     check(gc, "missing G1 pause log")
@@ -211,7 +211,7 @@ def inspect(folder, output, label, gc_text):
         with (folder / (label + ".cycles.csv")).open() as src:
             cycles = [tuple(map(int, row)) for row in csv.reader(src)]
         tails = after_save(label, pace, frames, cycles, gc)
-        check(len(tails) == 4 * len(stages()), "missing follow-up windows")
+        check(len(tails) == 4 * (len(stages()) - int(quarantine_end)), "missing follow-up windows")
     output.mkdir(exist_ok=True, parents=True)
     write(output / (label + "-barriers.csv"), barriers)
     write(output / (label + "-gc.csv"), effects)
@@ -226,5 +226,7 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path)
     parser.add_argument("label")
     parser.add_argument("--gc", type=Path, required=True, help="G1 log of this stopped matrix arm")
+    parser.add_argument("--quarantine-end", action="store_true",
+                        help="separate a verified startup End unload from a supplemental run")
     args = parser.parse_args()
-    inspect(args.folder, args.output, args.label, args.gc.read_text("utf8"))
+    inspect(args.folder, args.output, args.label, args.gc.read_text("utf8"), quarantine_end=args.quarantine_end)

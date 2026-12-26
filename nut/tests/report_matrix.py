@@ -160,7 +160,36 @@ def audit(census, before, after, m, table, issued):
     return issued
 
 
-def analyze(folder, label, partial=False):
+def end_transition(text, before, after, pair, meter, table, saves):
+    """Quarantine a startup measurement spanning one natural End unload. Fail on anything else."""
+    check(meter["stage"] == "early.256" and int(meter["first"]) == PERIOD + 1
+          and int(meter["ticks"]) == 2 * PERIOD and int(meter["tick"]) == 3 * PERIOD + 1, "bad startup range")
+    check(len(pair) == 2 and len(saves) >= 3, "incomplete startup records")
+    a, b = json.loads(before["background"]), json.loads(after["background"])
+    check(len(set(b)) == len(b) and 1 not in b and a == sorted(b + [1]), "unexpected background change")
+    for c, v, edge, count, tick in zip(pair, (before, after), ("before", "after"),
+                                       (len(a), len(b)), (PERIOD - 4, 3 * PERIOD + 1)):
+        check(v["stage"] == meter["stage"] and v["edge"] == edge and int(v["tick"]) == int(c["tick"]) == tick,
+              "unexpected probe edges")
+        check(int(c["worlds"]) == int(v["allWorlds"]) == 256 + count and c["table"] == table
+              and int(c["first"]) == 1100 and int(c["n"]) == int(meter["n"]) == 256, "startup footprint")
+        check(all(int(c[k]) == 0 for k in ("tickets", "dense", "active", "forced", "pairs", "loaded", "tiles",
+                                          "entities", "scheduled")) and all(int(v[k]) == 0 for k in
+                                          ("lines", "issued", "forced", "output")), "nonempty startup fixture")
+    worlds = [int(s["worlds"]) for s in saves[:3]]
+    check(worlds == [256 + len(a), 256 + len(b), 256 + len(b)]
+          and int(meter["saveEvents"]) == sum(worlds[1:]) + 1, "unaccounted startup saves")
+    parts = text.split("[NutClock] window=")
+    check(len(parts) >= 4 and parts[1].startswith("1 "), "missing startup clock")
+    window = parts[1].split("[NutSave] merged=")[0]
+    releases = rows(window, "[NutUnload] dim=")
+    check(len([r for r in releases if "flushMs" in r and r["dim"] == "1"]) == 1
+          and len([r for r in releases if r.get("action") == "unload" and r["dim"] == "1"]) == 1
+          and all(r.get("dim") == "1" for r in releases), "ambiguous End unload")
+    per_meter(meter)
+
+
+def analyze(folder, label, partial=False, *, quarantine_end=False):
     check(label.isalnum(), "invalid run label")
     raw = (folder / (label + ".log")).read_text("utf8", errors="replace")
     args = (folder / (label + ".args")).read_text("utf8").splitlines()
@@ -196,6 +225,13 @@ def analyze(folder, label, partial=False):
         stage = m["stage"]
         pair = census[2*i:2*i+2]
         before, after = verify[2*i:2*i+2]
+        if i == 0 and quarantine_end:
+            check(not profile, "cannot quarantine a profile window")
+            end_transition(text, before, after, pair, m, table, saves)
+            # Keep the affected 800 ticks in the full trace as setup. They may
+            # never contribute to a measured arm or matched-stage comparison.
+            prev = 3
+            continue
         issued = audit(pair, before, after, m, table, issued)
         first = (int(m["first"]) - 1) // PERIOD
         end = (int(m["tick"]) - 1) // PERIOD

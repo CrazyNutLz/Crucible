@@ -18,6 +18,8 @@ with tempfile.TemporaryDirectory() as temp:
     begin = world.index("        int tilesThisCycle = 0;")
     end = world.index("            io.github.crucible.nut.TickProfile.visitingTile();", begin)
     template = (root / "nut/tests/tools/TileCursorTest.java.in").read_text("utf8")
+    from order_fixture import order_fixture
+    order = order_fixture(root, temp)
     from tracker_fixture import tracker_test
     tracker = tracker_test((root / "eclipse/cauldron/src/main/java/net/minecraft/entity/EntityTracker.java")
                            .read_text("utf8"), temp)
@@ -45,7 +47,7 @@ with tempfile.TemporaryDirectory() as temp:
                       .replace("    // PROVIDER_LOOKUP\n", provider[c:d]), encoding="utf8")
     subprocess.run(["javac", "--release", "8", "-Xlint:-options", "-proc:none", "-cp", cp, "-d", temp,
                     root / "src/main/java/net/minecraftforge/cauldron/configuration/WorldSaveBatch.java",
-                    *sorted((root / "nut/tests").glob("*Test.java")), tracker, cursor, lookup, save, root / "nut/tests/YamlBench.java"],
+                    *sorted((root / "nut/tests").glob("*Test.java")), tracker, cursor, lookup, save, order, root / "nut/tests/YamlBench.java"],
                    cwd=temp, check=True)
     def run_test(target, *args, flags=(), classpath=cp):
         subprocess.run(["java", "-Xmx384M", "-XX:ActiveProcessorCount=3", *flags, "-cp", classpath, target, *args],
@@ -97,6 +99,7 @@ with tempfile.TemporaryDirectory() as temp:
                  flags=["-Dnut.packetWorkers=" + str(workers), "-Dnut.packetInputs=true",
                         "-Dnut.packetSingles=true", "-Dnut.packetBuffers=" + buffers])
     run_test("EmptyWorldUnloadsTest")
+    run_test("nut.tests.ChunkTickOrder")
     run_test("ChunkMapTest", flags=["-Dnut.sparseChunks=false"])
     run_test("ChunkMapTest", flags=["-Dnut.sparseChunks=true"])
     run_test("ChunkMapTest", *(["bench"] if len(sys.argv) > 3 else []))

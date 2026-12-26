@@ -16,6 +16,32 @@ class MatrixTest(unittest.TestCase):
             self.assertEqual(m.zone("anchor." + str(n)), (n, n, 0))
             self.assertEqual(m.zone("scaledIdle." + str(n)), (n, n, n * 8))
 
+    def test_quarantine_one_natural_end_release_only(self):
+        s = "early.256"
+        early = dict(stage=s, n=256, first=401, tick=1201, ticks=800, wallNs=5, processNs=1,
+                     bytes=4, saveBytes=1, saveCpuNs=0, cpuNs=1, worldNs=4, first32Ns=1, gcCount=0, gcMs=0,
+                     heapStart=0, heapEnd=0, heapPeak=0, committed=0, topNs=1, saveEvents=515)
+        c = dict(n=256, first=1100, tickets=0, dense=0, active=0, forced=0, pairs=0, loaded=0, tiles=0,
+                 entities=0, scheduled=0, table="original")
+        pair = [dict(c, tick=396, worlds=258), dict(c, tick=1201, worlds=257)]
+        data = dict(stage=s, lines=0, forced=0, issued=0, output=0)
+        left = dict(data, tick=396, allWorlds=258, edge="before", background="[0,1]")
+        right = dict(data, tick=1201, allWorlds=257, edge="after", background="[0]")
+        text = ("[NutClock] window=1 tick=400\n[NutUnload] dim=1 saveMs=1 flushMs=1\n"
+                "[NutUnload] dim=1 action=unload\n[NutSave] merged=true\n"
+                "[NutClock] window=2 tick=800\n[NutClock] window=3 tick=1200")
+        saves = [dict(worlds=n) for n in (258, 257, 257)]
+        m.end_transition(text, left, right, pair, early, "original", saves)
+        with self.assertRaises(ValueError):
+            m.audit(pair, left, right, early, "original", 0)
+        for bad in (text.replace("dim=1", "dim=2"), text.replace("action=unload", "action=defer"),
+                    text.replace("flushMs=1", "nothing=1")):
+            with self.assertRaises(ValueError):
+                m.end_transition(bad, left, right, pair, early, "original", saves)
+        for bad in (dict(early, tick=1200), dict(early, saveEvents=514), dict(early, stage="empty.256")):
+            with self.assertRaises(ValueError):
+                m.end_transition(text, left, right, pair, bad, "original", saves)
+
     def test_distribution(self):
         r = m.summary([50_000_000] * 99 + [100_000_000])
         self.assertEqual(r["over50"], 1)
