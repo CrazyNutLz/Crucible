@@ -52,6 +52,26 @@ class TestTails(unittest.TestCase):
         self.assertEqual(data[-1]["last"], 399)
         self.assertEqual(tail.after_save("lab", p, [*pair[:1], {"stage": "setup"}], [], []), [])
 
+    def test_overshoot_and_partial_recovery(self):
+        p = clock()
+        frames = [{"stage": "empty.32"}] * 2
+        p.work[399] = 170_000_000
+        for k in range(1, 401):
+            p.starts[399 + k] += max(25, 120 - 35 * (k - 1)) * 1_000_000
+        row, = tail.save_latency("lab", p, frames)
+        self.assertEqual(row["tick"], 400)
+        self.assertEqual((row["saveTickMs"], row["nextStartMs"], row["firstOffsetMs"]), (170, 170, 120))
+        self.assertEqual((row["offset20Ms"], row["offset400Ms"]), (25, 25))
+        self.assertEqual((row["shortFirst19"], row["firstWithinTick"]), (2, 3))
+        for i in range(400, 800):
+            p.starts[i] += 60_000_000
+        row, = tail.save_latency("lab", p, frames)
+        self.assertIsNone(row["firstWithinTick"])
+        self.assertEqual(tail.save_latency("lab", p, [frames[0], {"stage": "setup"}]), [])
+        p.starts[411] = p.starts[410]
+        with self.assertRaises(ValueError):
+            tail.save_latency("lab", p, frames)
+
     def test_gc_overlap_nested_and_unknown(self):
         p = clock()
         p.work[799] = 600_000_000

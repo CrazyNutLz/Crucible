@@ -68,6 +68,29 @@ def after_save(label, pace, windows, samples, gc):
     return output
 
 
+def save_latency(label, pace, windows):
+    """Offsets from a 20 TPS reference, never a claim about exact scheduler debt."""
+    check(len(windows) * PERIOD == len(pace.starts) == len(pace.work), "bad tick coverage")
+    out, seen = [], set()
+    for k in range(1, len(windows)):
+        stage = windows[k]["stage"]
+        if stage == "setup" or windows[k - 1]["stage"] != stage:
+            continue
+        check(stage not in seen, "more than two measurement windows")
+        seen.add(stage)
+        i = k * PERIOD - 1
+        elapsed = [pace.starts[j] - pace.starts[i] for j in range(i, i + PERIOD + 1)]
+        intervals = [b - a for a, b in zip(elapsed, elapsed[1:])]
+        check(all(x > 0 for x in intervals), "nonmonotone starts")
+        delta = [n - k * 50_000_000 for k, n in enumerate(elapsed)]
+        out.append(dict(label=label, stage=stage, tick=i + 1, saveTickMs=pace.work[i] / 1e6,
+                        nextStartMs=elapsed[1] / 1e6, firstOffsetMs=delta[1] / 1e6,
+                        offset20Ms=delta[20] / 1e6, offset400Ms=delta[400] / 1e6,
+                        shortFirst19=sum(d < 25_000_000 for d in intervals[1:20]),
+                        firstWithinTick=next((j for j in range(1, 21) if delta[j] <= 50_000_000), None)))
+    return out
+
+
 def gc_effects(label, pace, windows, gc):
     """Wall-aligned overlap, including both sides of the tick boundary. Keep unknowns separate."""
     ranges = merged(gc)
@@ -217,6 +240,7 @@ def inspect(folder, output, label, gc_text, *, quarantine_end=False):
     write(output / (label + "-gc.csv"), effects)
     if tails:
         write(output / (label + "-tails.csv"), tails)
+        write(output / (label + "-latency.csv"), save_latency(label, pace, frames))
     print("PASS", label, sum(x["releases"] for x in barriers), "release records,", len(tails), "post-save bands")
 
 
