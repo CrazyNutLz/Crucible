@@ -473,7 +473,15 @@
              this.prevPosX = this.lastTickPosX = this.posX = nbttaglist.func_150309_d(0);
              this.prevPosY = this.lastTickPosY = this.posY = nbttaglist.func_150309_d(1);
              this.prevPosZ = this.lastTickPosZ = this.posZ = nbttaglist.func_150309_d(2);
-@@ -1436,6 +1675,76 @@
+@@ -1430,12 +1669,82 @@
+             {
+                 this.entityUniqueID = new UUID(p_70020_1_.getLong("PersistentIDMSB"), p_70020_1_.getLong("PersistentIDLSB"));
+             }
+-            this.readEntityFromNBT(p_70020_1_);
++            this.readEntityFromNBT(io.github.crucible.nut.ChargeRead.ENABLED && this.worldObj != null && !this.worldObj.isRemote
++                    ? io.github.crucible.nut.ChargeRead.input(getClass(), p_70020_1_) : p_70020_1_);
+-
+             if (this.shouldSetPosAfterLoading())
              {
                  this.setPosition(this.posX, this.posY, this.posZ);
              }

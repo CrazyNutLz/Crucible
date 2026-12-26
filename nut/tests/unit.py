@@ -18,6 +18,9 @@ with tempfile.TemporaryDirectory() as temp:
     begin = world.index("        int tilesThisCycle = 0;")
     end = world.index("            io.github.crucible.nut.TickProfile.visitingTile();", begin)
     template = (root / "nut/tests/tools/TileCursorTest.java.in").read_text("utf8")
+    from tracker_fixture import tracker_test
+    tracker = tracker_test((root / "eclipse/cauldron/src/main/java/net/minecraft/entity/EntityTracker.java")
+                           .read_text("utf8"), temp)
     cursor = Path(temp, "TileCursorTest.java")
     cursor.write_text(template.replace("        // WORLD_LOOP\n", world[begin:end]), encoding="utf8")
     provider = (root / "eclipse/cauldron/src/main/java/net/minecraft/world/gen/ChunkProviderServer.java").read_text("utf8")
@@ -42,7 +45,7 @@ with tempfile.TemporaryDirectory() as temp:
                       .replace("    // PROVIDER_LOOKUP\n", provider[c:d]), encoding="utf8")
     subprocess.run(["javac", "--release", "8", "-Xlint:-options", "-proc:none", "-cp", cp, "-d", temp,
                     root / "src/main/java/net/minecraftforge/cauldron/configuration/WorldSaveBatch.java",
-                    *sorted((root / "nut/tests").glob("*Test.java")), cursor, lookup, save, root / "nut/tests/YamlBench.java"],
+                    *sorted((root / "nut/tests").glob("*Test.java")), tracker, cursor, lookup, save, root / "nut/tests/YamlBench.java"],
                    cwd=temp, check=True)
     def run_test(target, *args, flags=(), classpath=cp):
         subprocess.run(["java", "-Xmx384M", "-XX:ActiveProcessorCount=3", *flags, "-cp", classpath, target, *args],
@@ -51,6 +54,7 @@ with tempfile.TemporaryDirectory() as temp:
     run_test("HashedIteratorTest")
     run_test("HashedViewTest")
     run_test("nut.tests.TileCursorTest")
+    run_test("nut.tests.TrackerTest")
     run_test("nut.tests.TileLookupTest")
     run_test("io.github.crucible.nut.SharedChecksumTest")
     run_test("io.github.crucible.nut.TickProfileTest")
@@ -94,6 +98,13 @@ with tempfile.TemporaryDirectory() as temp:
     run_test("ChunkMapTest", flags=["-Dnut.sparseChunks=false"])
     run_test("ChunkMapTest", flags=["-Dnut.sparseChunks=true"])
     run_test("ChunkMapTest", *(["bench"] if len(sys.argv) > 3 else []))
+    with tempfile.TemporaryDirectory(dir=temp, prefix="nut-pack-") as sandbox:
+        Path(sandbox, ".isolated").touch()
+        Path(sandbox, "server.properties").write_text("server-ip=127.0.0.1\nserver-port=35978\n"
+                "white-list=true\nenable-query=false\nenable-rcon=false\n", encoding="ascii")
+        subprocess.run(["java", "-Xmx256M", "-XX:ActiveProcessorCount=2", "-Dnut.tickReport=160",
+                        "-Dnut.lab.trial=sparseChunks", "-Dnut.lab.root=" + sandbox, "-cp", cp,
+                        "io.github.crucible.nut.ActiveChunkTrialTest"], cwd=sandbox, check=True, timeout=60)
     for workers in (0, 1, 2, 4):
         run_test("io.github.crucible.nut.GzipTest", flags=["-Dnut.gzipWorkers=" + str(workers)])
     for workers, switch in [(0, "true"), (2, "false"), (1, "true"), (2, "true"), (3, "true"), (4, "true")]:
@@ -183,6 +194,7 @@ final class WorldQueryFixture {
         run_test("net.minecraft.nbt.NbtWriteTest", *(["bench"] if len(sys.argv) > 3 else []),
                  flags=["-Dnut.reserveTileTags=" + mode, "-Dnut.directTagWrite=" + mode], classpath=dev_cp)
         run_test("net.minecraftforge.cauldron.IntervalTest", flags=["-Dnut.fastIntervals=" + mode], classpath=dev_cp)
+        run_test("io.github.crucible.nut.ChargeReadTest", flags=["-Dnut.enderZooChargeRead=" + mode], classpath=dev_cp)
         run_test("ChunkIndexTest", *(["bench"] if len(sys.argv) > 3 else []),
                  flags=["-Dnut.compactChunkIndex=" + mode], classpath=dev_cp)
         run_test("ChunkIndexTest", flags=["-Dnut.compactChunkIndex=" + mode, "-Dnut.chunkSlots=true"],
