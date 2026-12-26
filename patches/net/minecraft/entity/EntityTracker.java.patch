@@ -8,7 +8,7 @@
  import java.util.Set;
  import java.util.concurrent.Callable;
  import net.minecraft.crash.CrashReport;
-@@ -38,322 +39,372 @@
+@@ -38,322 +39,408 @@
  import net.minecraft.world.chunk.Chunk;
  import org.apache.logging.log4j.LogManager;
  import org.apache.logging.log4j.Logger;
@@ -57,27 +57,14 @@
 -            Iterator iterator = this.trackedEntities.iterator();
 +	public void waitForLock()
 +	{
-+		int counter = 0;
-+		while(this.trackerLock.isLocked())
-+		{
-+			try
-+			{
-+				counter += 1;
-+				if(counter >= 100)
-+				{
-+					unlock();
-+					break;
-+				}
-+				Thread.sleep(100L);
-+			}
-+			catch(Exception e)
-+			{
++		// External compatibility entry point. Never sleep on or drop an outer hold.
++		if (!this.trackerLock.isLocked() || this.trackerLock.isHeldByCurrentThread()) return;
++		this.trackerLock.lock();
++		this.trackerLock.unlock();
  
 -            while (iterator.hasNext())
 -            {
 -                EntityTrackerEntry entitytrackerentry = (EntityTrackerEntry)iterator.next();
-+			}
-+		}
 +	}
 +	public void lock()
 +	{
@@ -214,8 +201,9 @@
 -        {
 -            p_72785_2_ = this.entityViewDistance;
 -        }
-+			waitForLock(); // Themrmos Tracker Crash Prevention
-+			lock(); // TTCP
++			lock();
++			try
++			{
  
 -        try
 -        {
@@ -223,13 +211,13 @@
 -            {
 -                throw new IllegalStateException("Entity is already tracked!");
 -            }
-+			for(EntityTrackerEntry entitytrackerentry  : this.trackedEntities)
-+			{
-+				if (entitytrackerentry != null && entitytrackerentry.myEntity != entityplayermp)
++				for(EntityTrackerEntry entitytrackerentry  : this.trackedEntities)
 +				{
-+					entitytrackerentry.tryStartWachingThis(entityplayermp);
++					if (entitytrackerentry != null && entitytrackerentry.myEntity != entityplayermp)
++					{
++						entitytrackerentry.tryStartWachingThis(entityplayermp);
++					}
 +				}
-+			}
  
 -            EntityTrackerEntry entitytrackerentry = new EntityTrackerEntry(p_72785_1_, p_72785_2_, p_72785_3_, p_72785_4_);
 -            this.trackedEntities.add(entitytrackerentry);
@@ -247,7 +235,11 @@
 -                public String call()
 -                {
 -                    String s = "Once per " + p_72785_3_ + " ticks";
-+			unlock();// TTCP
++			}
++			finally
++			{
++				unlock();
++			}
 +		}
 +		else if (p_72786_1_ instanceof EntityFishHook)
 +		{
@@ -398,9 +390,15 @@
 -        {
 -            EntityPlayerMP entityplayermp = (EntityPlayerMP)p_72790_1_;
 -            Iterator iterator = this.trackedEntities.iterator();
-+			waitForLock(); lock();// TTCP
-+			this.trackedEntities.add(entitytrackerentry);
-+			unlock();// TTCP
++			lock();
++			try
++			{
++				this.trackedEntities.add(entitytrackerentry);
++			}
++			finally
++			{
++				unlock();
++			}
  
 -            while (iterator.hasNext())
 -            {
@@ -422,7 +420,6 @@
 +		}
 +		catch (Throwable throwable)
 +		{
-+			unlock(); // TTCP
  
 -    public void updateTrackedEntities()
 -    {
@@ -484,13 +481,19 @@
 +		if (p_72790_1_ instanceof EntityPlayerMP)
 +		{
 +			EntityPlayerMP entityplayermp = (EntityPlayerMP)p_72790_1_;
-+			waitForLock();lock();// TTCP
-+			for(EntityTrackerEntry entitytrackerentry : this.trackedEntities )
++			lock();
++			try
 +			{
-+				if (entitytrackerentry != null)
-+					entitytrackerentry.removeFromWatchingList(entityplayermp);
++				for(EntityTrackerEntry entitytrackerentry : this.trackedEntities )
++				{
++					if (entitytrackerentry != null)
++						entitytrackerentry.removeFromWatchingList(entityplayermp);
++				}
 +			}
-+			unlock();// TTCP
++			finally
++			{
++				unlock();
++			}
 +		}
  
 -                if (entitytrackerentry1.myEntity != entityplayermp)
@@ -507,9 +510,15 @@
 -        EntityTrackerEntry entitytrackerentry = (EntityTrackerEntry)this.trackedEntityIDs.lookup(p_151247_1_.getEntityId());
 +		if (entitytrackerentry1 != null)
 +		{
-+			waitForLock();lock();// TTCP
-+			this.trackedEntities.remove(entitytrackerentry1);
-+			unlock();// TTCP
++			lock();
++			try
++			{
++				this.trackedEntities.remove(entitytrackerentry1);
++			}
++			finally
++			{
++				unlock();
++			}
 +			entitytrackerentry1.informAllAssociatedPlayersOfItemDestruction();
 +		}
 +	}
@@ -521,45 +530,60 @@
 -    }
 +	public void updateTrackedEntities()
 +	{
-+		waitForLock();lock();// TTCP
-+		ArrayList arraylist = new ArrayList((int)(this.trackedEntities.size() *1.5) + 1);
-+		for (EntityTrackerEntry entitytrackerentry : this.trackedEntities)
++		// The second pass visits only moved players, regardless of the number of tracked mobs.
++		ArrayList arraylist = null;
++		lock();
++		try
 +		{
-+			if (entitytrackerentry != null) {
-+				entitytrackerentry.sendLocationToAllClients(this.theWorld.playerEntities);
++			for (EntityTrackerEntry entitytrackerentry : this.trackedEntities)
++			{
++				if (entitytrackerentry != null) {
++					entitytrackerentry.sendLocationToAllClients(this.theWorld.playerEntities);
  
 -    public void func_151248_b(Entity p_151248_1_, Packet p_151248_2_)
 -    {
 -        EntityTrackerEntry entitytrackerentry = (EntityTrackerEntry)this.trackedEntityIDs.lookup(p_151248_1_.getEntityId());
-+				if (entitytrackerentry.playerEntitiesUpdated && entitytrackerentry.myEntity instanceof EntityPlayerMP)
-+				{
-+					arraylist.add(entitytrackerentry.myEntity);
++					if (entitytrackerentry.playerEntitiesUpdated && entitytrackerentry.myEntity instanceof EntityPlayerMP)
++					{
++						if (arraylist == null) arraylist = new ArrayList();
++						arraylist.add(entitytrackerentry.myEntity);
++					}
 +				}
 +			}
 +		}
-+		unlock();
++		finally
++		{
++			unlock();
++		}
  
 -        if (entitytrackerentry != null)
 -        {
 -            entitytrackerentry.func_151261_b(p_151248_2_);
 -        }
 -    }
++		if (arraylist == null) return;
 +		for (int i = 0; i < arraylist.size(); ++i)
 +		{
 +			EntityPlayerMP entityplayermp = (EntityPlayerMP)arraylist.get(i);
-+			waitForLock(); lock();// TTCP
-+			for(EntityTrackerEntry entitytrackerentry1 : this.trackedEntities)
++			lock();
++			try
 +			{
++				for(EntityTrackerEntry entitytrackerentry1 : this.trackedEntities)
++				{
  
 -    public void removePlayerFromTrackers(EntityPlayerMP p_72787_1_)
 -    {
 -        Iterator iterator = this.trackedEntities.iterator();
-+				if (entitytrackerentry1 != null && entitytrackerentry1.myEntity != entityplayermp)
-+				{
-+					entitytrackerentry1.tryStartWachingThis(entityplayermp);
++					if (entitytrackerentry1 != null && entitytrackerentry1.myEntity != entityplayermp)
++					{
++						entitytrackerentry1.tryStartWachingThis(entityplayermp);
++					}
 +				}
 +			}
-+			unlock();// TTCP
++			finally
++			{
++				unlock();
++			}
 +		}
 +	}
  
@@ -622,26 +646,38 @@
 +
 +	public void removePlayerFromTrackers(EntityPlayerMP p_72787_1_)
 +	{
-+		waitForLock(); lock(); // TTCP
-+		for (EntityTrackerEntry entitytrackerentry: this.trackedEntities)
++		lock();
++		try
 +		{
-+			if (entitytrackerentry != null)
-+				entitytrackerentry.removePlayerFromTracker(p_72787_1_);
++			for (EntityTrackerEntry entitytrackerentry: this.trackedEntities)
++			{
++				if (entitytrackerentry != null)
++					entitytrackerentry.removePlayerFromTracker(p_72787_1_);
++			}
 +		}
-+		unlock();// TTCP
++		finally
++		{
++			unlock();
++		}
 +	}
 +
 +	public void func_85172_a(EntityPlayerMP p_85172_1_, Chunk p_85172_2_)
 +	{
-+		waitForLock();lock();// TTCP
-+		for (EntityTrackerEntry entitytrackerentry : this.trackedEntities)
++		lock();
++		try
 +		{
-+			if (entitytrackerentry != null && entitytrackerentry.myEntity != p_85172_1_ && entitytrackerentry.myEntity.chunkCoordX == p_85172_2_.xPosition && entitytrackerentry.myEntity.chunkCoordZ == p_85172_2_.zPosition)
++			for (EntityTrackerEntry entitytrackerentry : this.trackedEntities)
 +			{
-+				entitytrackerentry.tryStartWachingThis(p_85172_1_);
++				if (entitytrackerentry != null && entitytrackerentry.myEntity != p_85172_1_ && entitytrackerentry.myEntity.chunkCoordX == p_85172_2_.xPosition && entitytrackerentry.myEntity.chunkCoordZ == p_85172_2_.zPosition)
++				{
++					entitytrackerentry.tryStartWachingThis(p_85172_1_);
++				}
 +			}
 +		}
-+		unlock();// TTCP
++		finally
++		{
++			unlock();
++		}
 +	}
 +
 +	/* ======================================== FORGE START =====================================*/

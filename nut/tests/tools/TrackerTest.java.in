@@ -1,0 +1,156 @@
+package nut.tests;
+
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.locks.ReentrantLock;
+
+/** Uses the merged tracker methods with synthetic entries. Never creates a socket or world. */
+@SuppressWarnings({"unchecked", "rawtypes"})
+public final class TrackerTest {
+    private final ReentrantLock trackerLock = new ReentrantLock();
+    private final Set<EntityTrackerEntry> trackedEntities = new LinkedHashSet<>();
+    private final TrackerTest theWorld = this;
+    private final List<Object> playerEntities = new ArrayList<>();
+    private final Ids trackedEntityIDs = new Ids();
+    private StringBuilder trace = new StringBuilder();
+    private final Error fault = new AssertionError("synthetic encoder");
+    private char fail;
+    private boolean nested;
+    private long visits;
+
+    static class Entity {
+        int id, chunkCoordX, chunkCoordZ;
+        int getEntityId() { return id; }
+    }
+    static final class EntityPlayerMP extends Entity {}
+    static final class Chunk { int xPosition, zPosition; }
+    final class Ids extends HashMap<Integer, EntityTrackerEntry> {
+        EntityTrackerEntry removeObject(int id) { return remove(id); }
+    }
+    final class EntityTrackerEntry {
+        Entity myEntity;
+        boolean playerEntitiesUpdated;
+        EntityTrackerEntry(Entity e, int id, boolean changed) {
+            myEntity = e;
+            e.id = id;
+            playerEntitiesUpdated = changed;
+            trackedEntities.add(this);
+            trackedEntityIDs.put(id, this);
+        }
+        void hit(char kind, EntityPlayerMP who) {
+            if (kind != 'D' && !trackerLock.isHeldByCurrentThread()) throw new AssertionError("not locked");
+            visits++;
+            if (trace != null) trace.append(kind).append(myEntity.id).append(who == null ? 0 : who.id);
+            if (fail == kind) throw fault;
+            if (nested && kind == 'L') {
+                int depth = trackerLock.getHoldCount();
+                waitForLock();
+                removePlayerFromTrackers(new EntityPlayerMP());
+                if (trackerLock.getHoldCount() != depth) throw new AssertionError("lost outer hold");
+            }
+        }
+        void sendLocationToAllClients(List<Object> players) {
+            if (players != playerEntities) throw new AssertionError("wrong players");
+            hit('L', null);
+        }
+        void tryStartWachingThis(EntityPlayerMP p) { hit('W', p); }
+        void removeFromWatchingList(EntityPlayerMP p) { hit('R', p); }
+        void removePlayerFromTracker(EntityPlayerMP p) { hit('P', p); }
+        void informAllAssociatedPlayersOfItemDestruction() { hit('D', null); }
+    }
+
+    // MERGED_TRACKER
+
+    private void throwing(char kind, Runnable call) {
+        fail = kind;
+        try {
+            call.run();
+            throw new AssertionError("lost " + kind + " exception");
+        } catch (Error e) {
+            if (e != fault || trackerLock.isLocked()) throw new AssertionError("failed cleanup " + kind, e);
+        } finally {
+            fail = 0;
+        }
+    }
+
+    private void verify(boolean old) throws Exception {
+        EntityPlayerMP a = new EntityPlayerMP(), b = new EntityPlayerMP();
+        new EntityTrackerEntry(a, 1, true);
+        new EntityTrackerEntry(new Entity(), 2, true);
+        new EntityTrackerEntry(b, 3, true);
+        trackedEntities.add(null);
+        new EntityTrackerEntry(new EntityPlayerMP(), 4, false);
+        updateTrackedEntities();
+        if (!trace.toString().equals("L10L20L30L40W21W31W41W13W23W43")) throw new AssertionError(trace);
+        trace.setLength(0);
+        if (old) {
+            fail = 'L';
+            try {
+                updateTrackedEntities();
+                throw new AssertionError("expected fault");
+            } catch (Error e) {
+                if (e != fault || trackerLock.getHoldCount() != 1) throw new AssertionError(e);
+                unlock();
+            }
+            System.out.println("PASS: old tracker leaks a lock on an entry exception");
+            return;
+        }
+        throwing('L', this::updateTrackedEntities);
+        throwing('W', this::updateTrackedEntities);
+        throwing('R', () -> removeEntityFromAllTrackingPlayers(a));
+        throwing('P', () -> removePlayerFromTrackers(a));
+        throwing('W', () -> func_85172_a(a, new Chunk()));
+        throwing('W', () -> watchOnJoin(a));
+        nested = true;
+        updateTrackedEntities();
+        nested = false;
+        if (trackerLock.isLocked()) throw new AssertionError("reentrant lock leaked");
+        CountDownLatch entered = new CountDownLatch(1);
+        lock();
+        FutureTask<Boolean> contender = new FutureTask<>(() -> {
+            entered.countDown();
+            waitForLock();
+            lock();
+            try { return trackerLock.getHoldCount() == 1; }
+            finally { unlock(); }
+        });
+        Thread other = new Thread(contender);
+        other.setDaemon(true);
+        other.start();
+        try {
+            if (!entered.await(2, TimeUnit.SECONDS)) throw new AssertionError("no contender");
+            try {
+                contender.get(120, TimeUnit.MILLISECONDS);
+                throw new AssertionError("foreign owner bypassed");
+            } catch (TimeoutException expected) {}
+            if (trackerLock.getHoldCount() != 1) throw new AssertionError("stolen lock");
+        } finally {
+            unlock();
+        }
+        if (!contender.get(3, TimeUnit.SECONDS)) throw new AssertionError("wrong depth");
+        trace.setLength(0);
+        removeEntityFromAllTrackingPlayers(a);
+        if (!trace.toString().equals("R11R21R31R41D10")) throw new AssertionError(trace);
+        System.out.println("PASS: both tracker passes, callback order, six failures, re-entry and competing writer");
+    }
+
+    private void bench(int size) {
+        trace = null;
+        for (int i = 0; i < size; i++) new EntityTrackerEntry(new Entity(), i, false);
+        com.sun.management.ThreadMXBean mx = (com.sun.management.ThreadMXBean)
+                java.lang.management.ManagementFactory.getThreadMXBean();
+        long id = Thread.currentThread().getId();
+        for (int i = 0; i < 500; i++) updateTrackedEntities();
+        long start = mx.getThreadAllocatedBytes(id);
+        for (int i = 0; i < 500; i++) updateTrackedEntities();
+        long bytes = mx.getThreadAllocatedBytes(id) - start;
+        if (visits != 1000L * size || bytes < 0) throw new AssertionError("bad count");
+        System.out.println("tracked=" + size + " bytes/tick=" + bytes / 500 + " callbacks=" + visits);
+    }
+
+    public static void main(String[] args) throws Exception {
+        new TrackerTest().verify(Arrays.asList(args).contains("negative-control"));
+        if (Arrays.asList(args).contains("bench"))
+            for (int size : new int[]{0, 1000, 10000}) new TrackerTest().bench(size);
+    }
+}
