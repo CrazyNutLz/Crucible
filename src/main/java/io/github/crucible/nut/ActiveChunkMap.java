@@ -23,6 +23,12 @@ public final class ActiveChunkMap extends TLongShortHashMap {
     // Include tombstones: clear must restore FREE for those slots too.
     private final transient BitSet touched = new BitSet();
 
+    // Tracking always costs a write, even when a dense table will use Trove's
+    // bulk methods. After several dense rebuilds skip tracking until a sparse
+    // clear. An untracked rebuild must ALWAYS be scanned and cleared in full.
+    private static final int DENSE_LIMIT = 4;
+    private transient int denseRuns;
+
     public static TLongShortHashMap create(int capacity) {
         return ENABLED || TRIAL ? new ActiveChunkMap(capacity)
                 : new TLongShortHashMap(capacity, 0.7f, Long.MIN_VALUE, Short.MIN_VALUE);
@@ -40,6 +46,7 @@ public final class ActiveChunkMap extends TLongShortHashMap {
     protected int setUp(int capacity) {
         // readExternal can replace the table on a previously used instance.
         // Trove also calls this from its constructor before field initialization.
+        denseRuns = 0;
         if (touched != null) touched.clear();
         return super.setUp(capacity);
     }
@@ -47,7 +54,7 @@ public final class ActiveChunkMap extends TLongShortHashMap {
     @Override
     protected int insertKey(long key) {
         int slot = super.insertKey(key);
-        if (slot >= 0) touched.set(slot);
+        if (slot >= 0 && denseRuns < DENSE_LIMIT) touched.set(slot);
         return slot;
     }
 
@@ -57,13 +64,19 @@ public final class ActiveChunkMap extends TLongShortHashMap {
         super.rehash(capacity); // Trove 3.0.3 reinserts live keys through insertKey
     }
 
+    private boolean dense() {
+        return capacity() - _free > capacity() / 16;
+    }
+
     private boolean bulk() {
-        return (TRIAL && !TickTrial.enabled("sparseChunks", false))
-                || capacity() - _free > capacity() / 16;
+        return denseRuns >= DENSE_LIMIT || (TRIAL && !TickTrial.enabled("sparseChunks", false)) || dense();
     }
 
     @Override
     public void clear() {
+        // Keep both trial arms tracking the same writes. Only switch modes
+        // after clearing the entire previous table, never while it is live.
+        int next = !TRIAL && dense() ? Math.min(DENSE_LIMIT, denseRuns + 1) : 0;
         if (bulk()) {
             super.clear();
         } else {
@@ -76,6 +89,7 @@ public final class ActiveChunkMap extends TLongShortHashMap {
             _free = capacity();
         }
         touched.clear();
+        denseRuns = next;
     }
 
     @Override

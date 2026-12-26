@@ -43,14 +43,13 @@ public final class ChunkMapTest {
         if (actual.hasNext() || !Arrays.equals(a._states, b._states)) throw new AssertionError("state");
     }
 
-    static void resetExternal() throws Exception {
+    static void resetExternal(TLongShortHashMap a, TLongShortHashMap b) throws Exception {
         // Re-read a smaller table into a logically empty object with a high tombstone.
         TLongShortHashMap fixture = map(false, 1);
         java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
         try (java.io.ObjectOutputStream out = new java.io.ObjectOutputStream(bytes)) {
             fixture.writeExternal(out);
         }
-        TLongShortHashMap a = map(false, 3250), b = map(true, 3250);
         for (TLongShortHashMap m : new TLongShortHashMap[]{a, b}) {
             m.put(1737L, (short) 1);
             m.remove(1737L);
@@ -62,7 +61,84 @@ public final class ChunkMapTest {
             m.put(-1737L, (short) 9);
         }
         compare(a, b, false);
-        System.out.println("PASS: smaller external Trove table drops previous tombstones");
+    }
+
+    private static void enterDenseMode(TLongShortHashMap a, TLongShortHashMap b) {
+        for (int round = 0; round < 4; round++) {
+            int size = a.capacity() / 16 + 2;
+            for (int i = 0; i < size; i++) {
+                long key = (i - 150) * 0x10001L;
+                same(a.put(key, (short) i), b.put(key, (short) i));
+            }
+            compare(a, b, true);
+            a.clear();
+            b.clear();
+            compare(a, b, false);
+        }
+    }
+
+    static void densityTransitions() throws Exception {
+        java.lang.reflect.Field bits = ActiveChunkMap.class.getDeclaredField("touched");
+        bits.setAccessible(true);
+        for (int caseId = 0; caseId < 5; caseId++) {
+            TLongShortHashMap a = map(false, 3250), b = map(true, 3250);
+            enterDenseMode(a, b);
+            java.util.BitSet touched = (java.util.BitSet)bits.get(b);
+            if (caseId == 4) {
+                // A new table, even if still logically empty, needs a fresh policy.
+                resetExternal(a, b);
+                if (touched.isEmpty()) throw new AssertionError("tracking not reset on readExternal");
+                continue;
+            }
+            for (int i = 1; i <= 9; i++) same(a.put(i * 177L, (short) i), b.put(i * 177L, (short) i));
+            if (!touched.isEmpty()) throw new AssertionError("still recording after consecutive dense clears");
+            if (caseId == 1) {
+                a.ensureCapacity(12000);
+                b.ensureCapacity(12000);
+            } else if (caseId == 2) {
+                a.compact();
+                b.compact();
+            } else if (caseId == 3) {
+                RuntimeException fault = new RuntimeException("planned callback failure");
+                for (TLongShortHashMap m : new TLongShortHashMap[]{a, b}) {
+                    try {
+                        m.forEachEntry((key, value) -> { throw fault; });
+                        throw new AssertionError("missing callback");
+                    } catch (RuntimeException e) {
+                        if (e != fault) throw e;
+                    }
+                }
+            }
+            compare(a, b, true);
+            compare(a, b, false);
+            a.clear();
+            b.clear();
+            compare(a, b, false);
+            // compact may itself produce a dense table. One empty clear restores tracking.
+            if (caseId == 2) { a.clear(); b.clear(); }
+            same(a.put(19L, (short) 1), b.put(19L, (short) 1));
+            if (touched.isEmpty()) throw new AssertionError("tracking not restored");
+            compare(a, b, false);
+        }
+        // Sweep both sides of the real 1/16 cutoff. Long runs and short bursts
+        // have different transitions, including dense slots that became tombstones.
+        TLongShortHashMap a = map(false, 3250), b = map(true, 3250);
+        Random rng = new Random(88143);
+        for (int t = 0; t < 1024; t++) {
+            int limit = a.capacity() / 16;
+            int n = (t % 16 < 7) ? limit + 40 : rng.nextInt(2 * limit);
+            for (int i = 0; i < n; i++) {
+                long key = rng.nextLong();
+                same(a.adjustOrPutValue(key, (short) 1, (short) i), b.adjustOrPutValue(key, (short) 1, (short) i));
+                if (i % 9 == 0) same(a.remove(key), b.remove(key));
+            }
+            compare(a, b, true);
+            compare(a, b, false);
+            a.clear();
+            b.clear();
+            compare(a, b, false);
+        }
+        System.out.println("PASS: 1024 mixed-density rounds, first sparse iteration, growth, compact, callback failure and readExternal");
     }
 
     static void verify() {
@@ -153,7 +229,9 @@ public final class ChunkMapTest {
 
     public static void main(String[] args) throws Exception {
         verify();
-        resetExternal();
+        resetExternal(map(false, 3250), map(true, 3250));
+        System.out.println("PASS: smaller external Trove table drops previous tombstones");
+        densityTransitions();
         if (args.length > 0) benchmark();
     }
 }
