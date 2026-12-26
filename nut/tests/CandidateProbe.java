@@ -182,6 +182,18 @@ public final class CandidateProbe extends JavaPlugin implements Runnable, Listen
                 + " input=" + added + " minSaves=" + low + " maxSaves=" + high);
     }
 
+    // CraftWorld.save() calls WorldServer directly. It does not issue the
+    // server-wide Bukkit WorldSaveEvent. Sample the same scheduler phase as
+    // the isolated local backup without forcing a save or changing any grid.
+    private void localBackupWindow() throws Exception {
+        if (pass == 1 || tick < 6650 || tick > 7900) return;
+        for (int d = 0; d < NETWORKS; ++d) {
+            String row = ae.checkpoint(world(d), false);
+            need(row != null, "missing scheduler sample");
+            getLogger().info(row.replace("NutProbe aeStored ", "NutProbe aeScheduler "));
+        }
+    }
+
     private void step() throws Exception {
         if (tick == 20) {
             gt = new IndustrialProbe(NETWORKS, LINES);
@@ -198,6 +210,8 @@ public final class CandidateProbe extends JavaPlugin implements Runnable, Listen
                 sites[d] = gt.new Site(w);
                 sites[d].resume(before(d));
                 clocks[d] = w.getFullTime() - tick;
+                log("clock dim=" + id(d) + " day=" + w.getFullTime()
+                        + " total=" + get(get(w, "getHandle"), "func_82737_E"));
                 total += before(d) * LINES;
             }
         }
@@ -220,6 +234,7 @@ public final class CandidateProbe extends JavaPlugin implements Runnable, Listen
         // Exercise hot -> dense -> cold using the already generated matrix region.
         int index = tick - (tick < 1130 ? 419 : 1139);
         if (index >= 1 && index <= 35) sites[0].anchorAt(3 * (index / 6), 3 * (index % 6), tick < 1130);
+        localBackupWindow();
         if (tick >= 700 && tick % 400 == 300) {
             int round = (tick - 300) / 400;
             audit(tick >= 1900, tick < 1130);

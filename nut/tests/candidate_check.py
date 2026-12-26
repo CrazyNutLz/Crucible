@@ -228,7 +228,12 @@ def personal(base, world, items):
 
 
 def check_world(prior, folder, step):
-    """Compare only explicit previous and current stopped lab clones."""
+    """The normal stopped-save path requires every clock, weather and setting to match."""
+    return inspect_assets(prior, folder, step, personal)
+
+
+def inspect_assets(prior, folder, step, inspect_clocks):
+    """Use a separate clock audit for online captures. Report stale sidecars explicitly."""
     for root in (prior, folder):
         check(isinstance(root, Path) and root.resolve() == root and root.name.startswith("nut-pack-")
               and (root / ".isolated").read_text() == "256", "not an isolated fixture")
@@ -247,7 +252,7 @@ def check_world(prior, folder, step):
     for i, target in layout(step).items():
         path = world / f"PERSONAL_DIM_{i}"
         try:
-            elapsed.append(personal(base / path.name, path, items))
+            elapsed.append(inspect_clocks(base / path.name, path, items))
             check((path / "level.dat_old").is_file(), "no prior level")
             matrix_storage.dimension(path, target)
         except Exception as exc:
@@ -257,6 +262,6 @@ def check_world(prior, folder, step):
     for file in files:
         count += sum(1 for _ in region_check.chunks(file))
     check(count == len(region_check.occupied(world)), "chunk count discrepancy")
-    print("PASS storage", step, meta, len(files), "regions", count, "saved chunks", inventory(step), "stone")
+    print("PASS asset layout", step, meta, len(files), "regions", count, "saved chunks", inventory(step), "stone")
     return dict(**meta, regions=len(files), chunks=count, items=inventory(step),
                 minClock=min(elapsed), maxClock=max(elapsed))
