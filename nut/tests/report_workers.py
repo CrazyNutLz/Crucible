@@ -14,7 +14,7 @@ SWITCHES = ("bulkRegionHeaders", "reuseChunkBytes", "carryRegistry", "directRegi
             "directTagWrite", "sharedListBlocks", "packUnloadLists", "sharedChecksums", "compactGzipBuffers",
             "streamSaveLists", "stageRegionWrites", "compareEmptyTickets", "coalesceGzipWrites",
             "guardRegionCache", "tileCursor", "tileLookahead", "worldListeners", "saveEnergyCells", "chunkSlots",
-            "smallEntityQueries", "hopperOwners")
+            "smallEntityQueries", "hopperOwners", "sparseChunks")
 
 
 def switch(settings, key):
@@ -61,6 +61,35 @@ def activity_row(start, end, workers):
             f" bothMs={both / 1e6:.2f} overlapPctOfBusy={100 * a['overlapNs'] / busy:.2f}"
             f" meanQueueUs={a['queuedNs'] / (1000 * jobs):.2f}"
             f" waits={a['compressionWaits']} waitMs={a['waitNs'] / 1e6:.2f}")
+
+
+def fallback_details(start, end):
+    """Preserve unknown causes in older samples instead of guessing a queue rejection."""
+    labels = ("Rejected", "Interrupted", "Timeout", "WorkerFailure")
+
+    def counts(row, prefix):
+        total = int(row[prefix + "FallbacksTotal"])
+        keys = [prefix + part + "Total" for part in labels]
+        if total < 0:
+            raise ValueError("negative fallback count")
+        if not any(k in row for k in keys):
+            return [0] * len(keys) + [total]
+        if not all(k in row for k in keys):
+            raise ValueError("incomplete fallback reasons")
+        values = [int(row[k]) for k in keys]
+        if min(values) < 0 or sum(values) != total:
+            raise ValueError("invalid fallback accounting")
+        return values + [0]
+
+    result = ""
+    for prefix in ("gzip", "zlib"):
+        a, b = counts(start, prefix), counts(end, prefix)
+        for label, old, new in zip(labels + ("Unclassified",), a, b):
+            if new < old:
+                raise ValueError("fallback counters reset within run")
+            if new > old:
+                result += f"  {prefix}{label}={new - old}"
+    return result
 
 
 def sample(folder, skip, compression=False, toggle=None):
@@ -146,7 +175,7 @@ def sample(folder, skip, compression=False, toggle=None):
             row += f"  reused={delta('zlibReuseTotal')} unjoined={delta('zlibUnjoinedTotal')}"
     if "-Dnut.workerTimings=true" in settings:
         row += activity_row(start, end, workers)
-    return (identity, record), row
+    return (identity, record), row + fallback_details(start, end)
 
 
 if __name__ == "__main__":

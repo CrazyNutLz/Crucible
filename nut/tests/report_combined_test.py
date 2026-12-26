@@ -1,6 +1,7 @@
 import unittest
 
 from report_combined import sparse_observation, verify_compat, verify_saves
+from pack_lab import table_flags
 
 # Short synthetic transcripts only. Never check in server console captures.
 COMPAT = """Forge Mod Loader has successfully loaded 301 mods
@@ -36,6 +37,19 @@ Stopping server
 
 
 class CombinedTest(unittest.TestCase):
+    def test_one_switch_only(self):
+        for stock, value in [(True, "false"), (False, "true")]:
+            self.assertEqual(table_flags(stock, None, None),
+                             ("-Dnut.sparseChunks=" + value, "-Dnut.rangeChecks=" + value))
+            for setting in ["on", "off"]:
+                sparse, ranges = table_flags(stock, setting, None)
+                self.assertEqual(sparse, "-Dnut.sparseChunks=" + str(setting == "on").lower())
+                self.assertEqual(ranges, "-Dnut.rangeChecks=" + value)
+        self.assertEqual(table_flags(True, None, "sparseChunks"), table_flags(True, None, None))
+        for stock, setting in ((False, None), (True, "on"), (True, "off")):
+            with self.assertRaises(RuntimeError):
+                table_flags(stock, setting, "sparseChunks")
+
     def test_all_probes(self):
         verify_compat(COMPAT)
         self.assertEqual(verify_saves(RUN, 2), {"rounds": 2, "hits": 168, "shutdownRequests": 258, "shutdownAttempts": 3})

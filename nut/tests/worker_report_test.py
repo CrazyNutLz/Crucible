@@ -1,6 +1,6 @@
 """Cross-check exact worker overlap identities in stopped lab reports."""
 import unittest
-from report_workers import activity, activity_row
+from report_workers import activity, activity_row, fallback_details
 
 
 def snapshots(workers=2):
@@ -14,6 +14,21 @@ def snapshots(workers=2):
 
 
 class WorkerReportTest(unittest.TestCase):
+    def test_fallback_reasons(self):
+        start = dict(gzipFallbacksTotal=0, zlibFallbacksTotal=0)
+        self.assertEqual(fallback_details(start, start), "")
+        old = dict(start, gzipFallbacksTotal=34)
+        self.assertEqual(fallback_details(start, old), "  gzipUnclassified=34")
+        new = dict(start, zlibFallbacksTotal=3, zlibRejectedTotal=0, zlibTimeoutTotal=1,
+                   zlibInterruptedTotal=2, zlibWorkerFailureTotal=0)
+        self.assertEqual(fallback_details(start, new), "  zlibInterrupted=2  zlibTimeout=1")
+        self.assertEqual(fallback_details(new, dict(new, zlibFallbacksTotal=4, zlibWorkerFailureTotal=1)),
+                         "  zlibWorkerFailure=1")
+        for a, b in [(old, start), (new, start), (start, dict(new, zlibInterruptedTotal=-1)),
+                     (start, dict(new, zlibFallbacksTotal=4)), (start, dict(old, gzipRejectedTotal=34))]:
+            with self.assertRaises(ValueError):
+                fallback_details(a, b)
+
     def test_intervals(self):
         for n in (1, 2, 3, 4):
             a, b = snapshots(n)

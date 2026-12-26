@@ -60,6 +60,16 @@ def require(ok, message):
         raise RuntimeError(message)
 
 
+def table_flags(stock_tables, fixed_sparse, trial):
+    # Keep historical presets intact. A fixed comparison may change only the
+    # active-chunk implementation while leaving the range-query switch alone.
+    require(fixed_sparse in (None, "on", "off"), "invalid sparse mode")
+    if trial == "sparseChunks":
+        require(stock_tables and fixed_sparse is None, "sparse trial needs --stock-tables without a fixed override")
+    sparse = not stock_tables if fixed_sparse is None else fixed_sparse == "on"
+    return ("-Dnut.sparseChunks=" + str(sparse).lower(), "-Dnut.rangeChecks=" + str(not stock_tables).lower())
+
+
 def sha(path):
     with path.open("rb") as stream:
         h = hashlib.sha256()
@@ -394,8 +404,7 @@ def launch(folder, args):
              "-Dnut.lab.sustain=" + str(args.sustain).lower(), "-Dnut.lab.refilled=" + str(args.refilled).lower(),
              "-Dnut.parallelChunks=" + str(args.parallel_chunks).lower(),
              "-Dnut.lab.unique=" + str((folder / ".unique").is_file()).lower(),
-             "-Dnut.sparseChunks=" + str(not args.stock_tables).lower(),
-             "-Dnut.rangeChecks=" + str(not args.stock_tables).lower(),
+             *args.table_flags,
              "-Dnut.tickReport=" + str(args.period),
              "-Dnut.notifyIO=" + str(not args.poll_io).lower(),
              "-Dnut.lab.compact=" + str(args.compact).lower(),
@@ -1063,6 +1072,8 @@ if __name__ == "__main__":
     parser.add_argument("--rounds", type=int, default=6)
     parser.add_argument("--period", type=int, default=120)
     parser.add_argument("--stock-tables", action="store_true")
+    parser.add_argument("--fixed-sparse", choices=("on", "off"),
+                        help="override only the sparse active-chunk table, preserving the range-query preset")
     parser.add_argument("--poll-io", action="store_true")
     parser.add_argument("--pack-items", action="store_true")
     parser.add_argument("--seed-industry", action="store_true", help="build new lines on a passed marker-only base")
@@ -1188,10 +1199,10 @@ if __name__ == "__main__":
     require(not args.tick_pacing or args.tick_series, "pacing requires a tick series")
     require(not args.tick_series or args.watch_io and args.cpu_report and 100 <= args.period <= 12000,
             "tick series needs CPU, writer and tick counters")
+    args.table_flags = table_flags(args.stock_tables, args.fixed_sparse, args.tick_trial)
     require(not args.trial_allocations or args.tick_trial, "allocation accounting needs an isolated tick trial")
     require(not args.tick_trial or args.watch_io and args.cpu_report and 100 <= args.period <= 12000
             and 0 < abs(args.trial_seed) <= 2147483647 and not args.record_ticks and not args.profile_stride
-            and not (args.tick_trial == "sparseChunks" and not args.stock_tables)
             and not (args.tick_trial == "worldListeners" and args.world_listeners)
             and not (args.tick_trial == "hopperOwners" and args.hopper_owners)
             and not (args.tick_trial == "smallEntityQueries" and args.small_entity_queries)
