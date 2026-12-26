@@ -1,3 +1,4 @@
+import io.github.crucible.nut.RegionHeader;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
@@ -139,6 +140,31 @@ public final class RegionHeaderTest {
         }
     }
 
+    private static void everySlot() throws Exception {
+        byte[] image = new byte[(2 + 1024) * SECTOR];
+        ByteBuffer buffer = ByteBuffer.wrap(image);
+        byte[] payload = encode(OLD);
+        Random random = new Random(1172);
+        for (int i = 0; i < 1024; ++i) {
+            int sector = 2 + ((i * 997) & 1023);
+            buffer.putInt(i * 4, (sector << 8) | 1);
+            buffer.putInt(SECTOR + i * 4, random.nextInt());
+            buffer.position(sector * SECTOR);
+            buffer.putInt(payload.length + 1).put((byte) 2).put(payload);
+        }
+        Path path = file(image);
+        RegionFile region = new RegionFile(path.toFile());
+        try {
+            int[] times = timestamps(region);
+            for (int i = 0; i < 1024; ++i) {
+                check(region.getOffset(i & 31, i >>> 5) == buffer.getInt(i * 4));
+                check(times[i] == buffer.getInt(SECTOR + i * 4));
+            }
+            for (int slot : new int[]{0, 31, 32, 511, 512, 1023}) read(region, slot & 31, slot >>> 5, OLD);
+        } finally { region.close(); }
+        check(Arrays.equals(image, Files.readAllBytes(path)));
+    }
+
     private static void bench() throws Exception {
         byte[] bytes = one(SECTOR * 3);
         Path path = file(bytes);
@@ -155,11 +181,13 @@ public final class RegionHeaderTest {
         }
         Arrays.sort(times);
         check(Arrays.equals(bytes, Files.readAllBytes(path)));
-        System.out.println("Anvil bulk=" + Boolean.getBoolean("nut.bulkRegionHeaders")
+        System.out.println("Anvil bulk=" + RegionHeader.BULK
                 + " medianOpenCloseNs=" + times[4]);
     }
 
     public static void main(String[] args) throws Exception {
+        check(RegionHeader.BULK == Boolean.parseBoolean(System.getProperty("nut.bulkRegionHeaders", "true")));
+        everySlot();
         Path empty = file(new byte[0]);
         RegionFile r = new RegionFile(empty.toFile());
         try {

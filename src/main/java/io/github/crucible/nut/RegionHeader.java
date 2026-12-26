@@ -8,7 +8,9 @@ import java.util.BitSet;
 
 /** Anvil header operations. Always owned by the RegionFile opening or writing the file. */
 public final class RegionHeader {
-    public static final boolean BULK = Boolean.getBoolean("nut.bulkRegionHeaders");
+    // Reading both tables together avoids 2,048 readInt calls on every cache miss.
+    // The opt-out does not bypass span validation on partial or staged regions.
+    public static final boolean BULK = Boolean.parseBoolean(System.getProperty("nut.bulkRegionHeaders", "true"));
     public static final boolean TIMINGS = Boolean.getBoolean("nut.regionTimings");
     private static long opens, bulkReads, created, partials, openTime, peak;
     private static final int SECTOR = 4096;

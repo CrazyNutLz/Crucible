@@ -488,8 +488,8 @@ def launch(folder, args):
         flags.append("-Dnut.paceExpiredUnloads=true")
     if args.region_timings:
         flags.append("-Dnut.regionTimings=true")
-    if args.bulk_region_headers:
-        flags.append("-Dnut.bulkRegionHeaders=true")
+    # Historical lab baselines require the old path independently of release defaults.
+    flags.append("-Dnut.bulkRegionHeaders=" + str(args.bulk_region_headers).lower())
     if args.stage_regions:
         flags.append("-Dnut.stageRegionWrites=true")
     if args.stage_failure:
