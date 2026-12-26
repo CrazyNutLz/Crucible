@@ -3,7 +3,7 @@ from struct import pack
 
 from matrix_typed import WireNBT
 from matrix_typed_test import compound, tag, fixture, listtag, string
-from matrix_variation import ground, sample, compare
+from matrix_variation import ground, sample, compare, node_clock
 
 
 def section(ids, y=0, add=0, extra=b""):
@@ -48,6 +48,19 @@ class VariationTest(unittest.TestCase):
         for bad in (dict(cooldown=0), dict(cooldown=9), dict(active=20), dict(active=9)):
             with self.assertRaises(ValueError):
                 dynamic(**bad)
+
+    def test_only_short_lived_pale_node_before_first_recharge(self):
+        def invoke(stamp, modifier=1, duration=800, is_target=True, node_type=0):
+            fields = {b"lastActive": (4, pack(">q", stamp)), b"modifier": (1, pack(">b", modifier)),
+                      b"type": (1, pack(">b", node_type))}
+            return node_clock(fields, (11, 31), duration, is_target)
+        self.assertEqual(invoke(0), 0)
+        self.assertEqual(invoke(13, -1), 13)
+        self.assertEqual(invoke(19, duration=1200), 19)
+        for args in [(0, 1, None), (0, 1, 1200), (0, -1), (0, 1, 801), (14,), (0, 1, 800, False),
+                     (0, 1, 800, True, 2), (0, 2), (-1,), (35, -1), (7, -1), (10, 1, 1200)]:
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                invoke(*args)
 
     def test_grass_change_accounting(self):
         a, b = dynamic(), dynamic()

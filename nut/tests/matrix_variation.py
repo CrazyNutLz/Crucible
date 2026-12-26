@@ -35,7 +35,25 @@ def ground(sections):
     return mask
 
 
-def sample(raw, x, z, anchors, span_ms):
+def node_clock(data, span_ms, dense_ticks=None, target=False):
+    """Check the actual fixture lifetime before accepting any uninitialized clock.
+    TileNode starts at 0. A normal unmodified node recharges every 600 updates,
+    a PALE one every 900. Only the diagnostic dense phase holds tickets for 800.
+    Production clocks and the original positive-timestamp check are unchanged.
+    """
+    stamp = integer(data[b"lastActive"], 4)
+    if dense_ticks is not None:
+        check(target and dense_ticks in (800, 1200), "not a known dense fixture")
+        modifier = integer(data[b"modifier"], 1)
+        check(integer(data[b"type"], 1) == 0 and modifier in (-1, 1), "unknown synthetic node")
+        if modifier == 1 and dense_ticks == 800:
+            check(stamp == 0, "PALE node initialized before first recharge")
+            return stamp
+    check(0 < span_ms[0] <= stamp <= span_ms[1], "node time outside isolated run")
+    return stamp
+
+
+def sample(raw, x, z, anchors, span_ms, *, dense_ticks=None, dimension=None):
     # All transformations are on a fresh in-memory parse of a stopped fixture.
     root, (last, inhabited) = decode_chunk(raw, x, z, anchors)
     level = compound(compound(root)[b"Level"])
@@ -57,19 +75,19 @@ def sample(raw, x, z, anchors, span_ms):
             hoppers.append((key, delay, phase))
             data[b"TransferCooldown"] = (3, pack(">i", phase))
         else:
-            stamp = integer(data[b"lastActive"], 4)
-            check(span_ms[0] <= stamp <= span_ms[1], "node time outside isolated run")
+            extra = dimension == 1100 and (x > 1 or z > 1) and -1 <= x <= 16 and -1 <= z <= 16
+            stamp = node_clock(data, span_ms, dense_ticks, extra)
             nodes.append((key, stamp))
             data[b"lastActive"] = (4, bytes(8))
     ordered, sorted_hash = signatures(root)
     return dict(ordered=ordered, sorted=sorted_hash, grass=mask, hoppers=sorted(hoppers), nodes=sorted(nodes))
 
 
-def audit(world, span_ms):
+def audit(world, span_ms, *, dense_ticks=None):
     anchors, output = set(), {}
 
     def read(raw, x, z, seen):
-        return sample(raw, x, z, seen, span_ms)
+        return sample(raw, x, z, seen, span_ms, dense_ticks=dense_ticks, dimension=d)
 
     for d in range(1100, 1356):
         count = len(anchors)
@@ -77,6 +95,11 @@ def audit(world, span_ms):
         check(len(anchors) == count + 1, "anchor count")
         output.update(chunks)
     check(len(output) == 2619, "fixture size")
+    if dense_ticks is not None:
+        mode = (world.parent / ".matrix").read_text("utf8")
+        check((mode, dense_ticks) in (("profile", 800), ("matrix", 1200)), "incorrect probe schedule")
+        times = [ts for obs in output.values() for _, ts in obs["nodes"]]
+        check(len(times) == 9 and times.count(0) == (2 if dense_ticks == 800 else 0), "node count mismatch")
     return output
 
 
