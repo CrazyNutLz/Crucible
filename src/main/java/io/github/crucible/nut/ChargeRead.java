@@ -2,6 +2,7 @@ package io.github.crucible.nut;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.lang.reflect.Method;
 import java.math.BigInteger;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -45,12 +46,17 @@ public final class ChargeRead {
             Class<?> registry = Class.forName(PACKAGE + "ChargeRegister", false, type.getClassLoader());
             Object instance = registry.getField("instance").get(null);
             if (instance == null) return false;
-            Object charge = registry.getMethod("getCharge", int.class).invoke(instance, id);
+            Method lookup = registry.getMethod("getCharge", int.class);
+            Object charge = lookup.invoke(instance, id);
             if (charge == null) return false;
             String name = charge.getClass().getName();
             if (!(name.equals(PACKAGE + "BlockConcussionCharge") || name.equals(PACKAGE + "BlockConfusingCharge")
                     || name.equals(PACKAGE + "BlockEnderCharge"))) return false;
-            return Integer.valueOf(id).equals(charge.getClass().getMethod("getID").invoke(charge));
+            // Resolving methods on a block implementation can load client-only
+            // particle or renderer classes. Use the same interface as the entity.
+            Class<?> api = lookup.getReturnType();
+            return api.getName().equals(PACKAGE + "ICharge")
+                    && Integer.valueOf(id).equals(api.getMethod("getID").invoke(charge));
         } catch (ReflectiveOperationException | SecurityException | LinkageError error) {
             return false;
         }
@@ -65,9 +71,11 @@ public final class ChargeRead {
     public static NBTTagCompound input(Class<?> type, NBTTagCompound data) {
         if (!ENABLED || !TYPE.equals(type.getName()) || !eligible(data)) return data;
         int id = data.getInteger("chargeID");
-        if (!KNOWN.get(type) || !registered(type, id)) {
+        boolean known = KNOWN.get(type);
+        if (!known || !registered(type, id)) {
             if (REJECTED.compareAndSet(false, true))
-                LogManager.getLogger("NutCharge").warn("[NutCharge] Unverified reader or charge ID, using original input");
+                LogManager.getLogger("NutCharge").warn("[NutCharge] Unverified "
+                        + (known ? "charge registration" : "reader class") + ", using original input");
             return data;
         }
         NBTTagCompound copy = (NBTTagCompound) data.copy();
