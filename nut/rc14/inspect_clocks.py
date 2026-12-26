@@ -121,13 +121,21 @@ def local(path, limit):
     return data
 
 
+def dimension_id(name):
+    found = DIRECTORY.fullmatch(name)
+    require(found)
+    value = int(found[1])
+    # Never pair a config from one directory with another directory's level.
+    require(-(2 ** 31) <= value < 2 ** 31 and str(value) == found[1])
+    return value
+
+
 def folders(root):
     for sub in direct(root).iterdir():
         if not sub.name.upper().startswith("PERSONAL_DIM_"):
             continue
-        found = DIRECTORY.fullmatch(sub.name)
-        require(found and direct(sub).is_dir())
-        yield int(found[1]), local(sub / CONFIG, 1024 * 1024), local(sub / "level.dat", MAX)
+        require(direct(sub).is_dir())
+        yield dimension_id(sub.name), local(sub / CONFIG, 1024 * 1024), local(sub / "level.dat", MAX)
 
 
 def archives(copy):
@@ -137,8 +145,8 @@ def archives(copy):
             parts = file.filename.replace("\\", "/").split("/")
             if len(parts) < 2 or not parts[1].upper().startswith("PERSONAL_DIM_"):
                 continue
-            require(parts[0] == "World" and DIRECTORY.fullmatch(parts[1]))
-            group = entries.setdefault(int(DIRECTORY.fullmatch(parts[1])[1]), {})
+            require(parts[0] == "World")
+            group = entries.setdefault(dimension_id(parts[1]), {})
             if len(parts) == 3 and parts[-1] in (CONFIG, "level.dat"):
                 require(parts[-1] not in group and file.file_size <= (MAX if parts[-1] == "level.dat" else 1024 * 1024))
                 group[parts[-1]] = file

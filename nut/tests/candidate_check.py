@@ -142,6 +142,21 @@ def observed_saves(console):
     return positions
 
 
+def check_stop_charge(samples, d, clock, cells):
+    """Cross-check this constant-load fixture, without calling a prediction an exact observation."""
+    clocks = sorted(t for i, t in samples if i == d)
+    check(len(clocks) >= 3, "insufficient settled AE saves")
+    a, b, c = clocks[-3:]
+    check(c - b == b - a == 400 and 0 < clock - c < 400, "missing save or stale shutdown")
+    older, before, recent = (samples[d, x] for x in (a, b, c))
+    check(len(older) == len(before) == len(recent) == len(cells) == LINES, "incomplete energy sample")
+    # WorldSaveEvent follows the world tick. LastUpdate at shutdown corresponds
+    # to the next scheduler phase. This offset is specific to the lab fixture.
+    for start, prev, last, charge in zip(older, before, recent, cells):
+        check(start - prev == prev - last == 400 * 87.34375, "non-steady ME port")
+        check(0 < charge == last - (clock - c + 1) * 87.34375, "wrong final ME charge")
+
+
 def grids(folder, console, backup):
     world = folder / "World"
     ids = ae_check.registry(world, False)
@@ -159,12 +174,11 @@ def grids(folder, console, backup):
             exact += LINES
         else:
             check(not backup, f"missing backup save checkpoint {d} at {clock}")
-            previous = max(t for (idx, t) in positions if idx == d)
-            check(clock > previous and all(v < old for v, old in zip(values, positions[d, previous])),
-                  f"stale shutdown grid {d}")
+            check_stop_charge(positions, d, clock, values)
         total += sum(values)
     wireless_check.validate_map(world, 32)
-    return dict(energy=total, exactCellsAtSave=exact, savedEvents=len(positions))
+    return dict(energy=total, exactCellsAtSave=exact, predictedOnly=NETWORKS * LINES - exact,
+                savedEvents=len(positions))
 
 
 def level_files(base, world):

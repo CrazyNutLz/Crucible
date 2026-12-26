@@ -37,6 +37,23 @@ class FixtureTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 c.observed_saves(row + row.replace("=3,", "=" + damaged + ","))
 
+    def test_steady_charge_on_stop(self):
+        def sample(t):
+            return [13000000 - 160 * i - t * 87.34375 for i in range(8)]
+
+        snapshots = {(3, t): sample(t) for t in (100, 500, 900)}
+        cells = sample(1234)
+        c.check_stop_charge(snapshots, 3, 1233, cells)
+        broken = {**snapshots, (3, 100): sample(99)}
+        for data, t, values in [(snapshots, 1232, cells), (snapshots, 900, sample(901)),
+                                (snapshots, 1300, sample(1301)), (broken, 1233, cells),
+                                (snapshots, 1233, cells[:-1]), (snapshots, 1233, cells[::-1]),
+                                (snapshots, 1233, [cells[0] + 0.03125] + cells[1:])]:
+            with self.assertRaises(ValueError):
+                c.check_stop_charge(data, 3, t, values)
+        with self.assertRaises(ValueError):
+            c.check_stop_charge(snapshots, 1, 1233, cells)
+
     def test_radio_windows(self):
         def trace(step):
             def portion(tick):

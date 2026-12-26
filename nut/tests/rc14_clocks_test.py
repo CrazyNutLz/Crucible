@@ -83,6 +83,21 @@ class ClockAudit(unittest.TestCase):
             self.assertEqual((1, {}, {}), reader.inspect(reader.archives(target)))
             self.assertEqual(before, target.read_bytes())
 
+    def test_conflicting_dimension_paths(self):
+        self.assertEqual(-1100, reader.dimension_id("PERSONAL_DIM_-1100"))
+        self.assertEqual(0, reader.dimension_id("PERSONAL_DIM_0"))
+        for name in ("01100", "-0", "2147483648", "-2147483649", "+1100", "1100 "):
+            with self.assertRaises(ValueError):
+                reader.dimension_id("PERSONAL_DIM_" + name)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp).resolve() / "mixed.zip"
+            cfg, level = fixture()
+            with zipfile.ZipFile(path, "x") as z:
+                z.writestr("World/PERSONAL_DIM_1100/" + reader.CONFIG, cfg)
+                z.writestr("World/PERSONAL_DIM_01100/level.dat", level)
+            with self.assertRaises(ValueError):
+                reader.inspect(reader.archives(path))
+
     def test_actual_vs_predicted(self):
         events = {(0, 100): [200000.] * 8, (0, 500): [200000. - 400 * 87.34375] * 8}
         cells = [200000. - 201 * 87.34375] * 8
