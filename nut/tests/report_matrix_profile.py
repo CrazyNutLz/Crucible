@@ -176,8 +176,51 @@ def entity_cadence(path, frames, times, pace):
     return data
 
 
+def save_coverage(path, stages, frames, times):
+    """Match every measured autosave to the actual WorldServer canSave result."""
+    import json
+    expected = {r["stage"]: r for r in stages}
+    calls = {(r["window"], r["phase"]): r["calls"] for r in times if r["thread"] == "main"}
+    data = {}
+    with path.open(encoding="utf8") as inp:
+        for row in csv.DictReader(inp):
+            w, dim, entry, allow, deny, post = (int(row[k]) for k in
+                    ("window", "dimension", "entered", "allowed", "declined", "posted"))
+            check(0 < w <= len(frames), "missing provider or unrecognized window")
+            if frames[w - 1]["stage"] == "setup":
+                continue
+            current = data.setdefault(w, {})
+            check(dim not in current and entry == 1 and (allow, deny, post) in [(1, 0, 1), (0, 1, 0)],
+                  "ambiguous save gate or incomplete event")
+            current[dim] = allow
+    result, refused = [], None
+    for i, frame in enumerate(frames, 1):
+        stage = frame["stage"]
+        if stage == "setup":
+            continue
+        check(i in data and stage in expected, "missing coverage")
+        active = data[i]
+        private = set(range(1100, 1100 + int(expected[stage]["n"])))
+        other = set(json.loads(expected[stage]["background"]))
+        check(not private & other and set(active) == private | other and len(active) == int(frame["worlds"]),
+              "wrong save world set")
+        denied = {k for k in active if not active[k]}
+        check(not denied & private, "target world skipped")
+        check(refused is None or refused == denied, "inconsistent background save gate")
+        refused = denied
+        saved = len(active) - len(denied)
+        check(calls.get((i, "saveAllChunks")) == len(active), "missing entry timer")
+        for name in ("saveLevel", "worldInfo", "fmlHandler", "saveChunks", "worldSaveEvent", "saveTickets"):
+            check(calls.get((i, name)) == saved, "wrong save timer count " + name)
+        result.append(dict(window=i, stage=stage, worlds=len(active), target=len(private),
+                           targetEvents=sum(active[x] for x in private), backgroundWorlds=len(other),
+                           backgroundDeclined=len(denied), totalSaved=saved))
+    check(result, "no measured saves")
+    return result
+
+
 def report(folder, label, counter_file, segments, dest):
-    _, windows = analyze(folder, label)
+    stages, windows = analyze(folder, label)
     text = (folder / (label + ".log")).read_text("utf8", errors="replace").split("NutMatrix COMPLETE")[0]
     frames, _, pace = trace(text)
     phases, details = phase_summary(text, windows)
@@ -193,4 +236,7 @@ def report(folder, label, counter_file, segments, dest):
     events = flushes(text.split("NutMatrix ready mode=")[-1], windows)
     if events:
         write(dest / "flushes.csv", events)
+    gates = counter_file.with_name("matrix-coverage.csv")
+    if gates.exists():
+        write(dest / "coverage.csv", save_coverage(gates, stages, windows, times))
     return len(frames), len(times), len(samples)

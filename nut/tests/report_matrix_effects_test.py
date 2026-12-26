@@ -34,6 +34,33 @@ class TestEffects(unittest.TestCase):
         with self.assertRaises(ValueError):
             e.aggregate("lab", frames[:1], windows)
 
+    def test_matched_samples_and_shared_origin(self):
+        ticks, windows, records = [], [], []
+        for i, stage in enumerate(e.stages()):
+            ms = 90 if stage in ("fixedRun.32", "cold.256", "early.256") else 1
+            ticks.extend([[ms * 1_000_000] * 399 + [500_000_000]] * 2)
+            windows.extend([dict(stage=stage)] * 2)
+            records.append(dict(stage=stage, count=800, meanMs=(ms * 399 + 500) / 400, over50=800 if ms > 50 else 2,
+                                tps=10 if i % 2 else 20, normalKiB=i, kibPerTick=i, saveMiB=i, mainCpuMs=i,
+                                processCpuMs=i, privateWorldMs=i, rssMiB=i, privateMiB=i, gcCount=1, gcMs=2,
+                                heapPeakMiB=i, rssPeakMiB=i, handles=i))
+        rows = {r["scope"]: r for r in e.matched("arm", ticks, windows, records)}
+        self.assertEqual(rows["common25"]["count"], 20000)
+        self.assertEqual(rows["common25"]["ordinaryOver50"], 798)
+        self.assertEqual(rows["common25"]["saveCount"], 50)
+        self.assertEqual(rows["common25"]["gcCount"], 25)
+        for group in ("fixedRun", "scaledRun"):
+            self.assertEqual(rows[group]["ordinaryP95Ms"], 90)
+            self.assertEqual(rows[group]["over50"], 806)
+            self.assertEqual(rows[group]["count"], 3200)
+        for args in ((ticks[:-1], windows, records), (ticks, windows, records + records),
+                     (ticks[3:], windows[3:], records), (ticks, windows, records[:8])):
+            with self.assertRaises(ValueError):
+                e.matched("broken", *args)
+        ticks[4] = [0] * 400
+        with self.assertRaises(ValueError):
+            e.matched("skewed", ticks, windows, records)
+
     def test_previous_gap_only(self):
         pace = SimpleNamespace(starts=[i * 50_000_000 for i in range(400)])
         pace.starts[100] += 10_000_000

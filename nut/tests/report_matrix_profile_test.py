@@ -25,6 +25,33 @@ class TestProfile(unittest.TestCase):
             with self.assertRaises(ValueError):
                 r.counters(path, [{"stage": "run"}])
 
+    def test_save_gate_background_and_targets(self):
+        stages = [dict(stage="test", n=1, background="[-1,0]")]
+        frames = [dict(stage="test", worlds=3)] * 2
+        times = [dict(thread="main", window=i, phase=p, calls=3 if p == "saveAllChunks" else 2)
+                 for i in (1, 2) for p in ("saveAllChunks", "saveLevel", "worldInfo", "fmlHandler",
+                                          "saveChunks", "worldSaveEvent", "saveTickets")]
+        header = "window,dimension,entered,allowed,declined,posted\n"
+        ok = "x,-1,1,0,1,0\nx,0,1,1,0,1\nx,1100,1,1,0,1\n"
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "gate.csv"
+
+            def run(rows, counters):
+                path.write_text(header + ok.replace("x", "1") + rows.replace("x", "2"), "utf8")
+                return r.save_coverage(path, stages, frames, counters)
+
+            result = run(ok, times)
+            self.assertEqual([x["targetEvents"] for x in result], [1, 1])
+            self.assertEqual([x["backgroundDeclined"] for x in result], [1, 1])
+            for bad in ("", ok + ok, ok.replace("1100", "1101"), ok.replace("1100", "-1"),
+                        ok.replace("-1,1,0", "1100,1,0").replace("1100,1,1", "-1,1,1"),
+                        ok.replace("-1,1,0", "0,1,0").replace(",0,1,1", ",-1,1,1"),
+                        ok[:-2] + "0\n", "0,0,0,0,0,0\n"):
+                with self.assertRaises(ValueError):
+                    run(bad, times)
+            with self.assertRaises(ValueError):
+                run(ok, times[:-1])
+
     def test_world_body_intervals(self):
         with TemporaryDirectory() as folder:
             path = Path(folder) / "matrix-entity.csv"

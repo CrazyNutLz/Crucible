@@ -92,6 +92,59 @@ public final class MatrixCounters {
         if (t > 0 && t < entityBodies.length && Thread.currentThread() == primary) ++entityBodies[t];
     }
 
+    // Observe the existing save gate on the primary thread. Neither the
+    // provider nor canSave() is invoked by this observer. Keep only counters.
+    private static final Map<Integer, Map<Integer, int[]>> coverage = new java.util.TreeMap<>();
+    private static java.lang.reflect.Field provider, dimension;
+    private static boolean missingGate;
+
+    private static java.lang.reflect.Field mapped(Class<?> type, String srg, String mcp)
+            throws NoSuchFieldException {
+        try {
+            return type.getField(srg);
+        } catch (NoSuchFieldException absent) {
+            return type.getField(mcp);
+        }
+    }
+
+    private static void countSave(Object world, int index) {
+        if (ticks <= 0 || ticks % 400 != 0 || Thread.currentThread() != primary || missingGate) return;
+        try {
+            if (provider == null) {
+                Class<?> type = world.getClass();
+                while (type != null && !type.getName().equals("net.minecraft.world.World"))
+                    type = type.getSuperclass();
+                if (type == null) throw new NoSuchFieldException();
+                provider = mapped(type, "field_73011_w", "provider");
+                dimension = mapped(provider.getType(), "field_76574_g", "dimensionId");
+            }
+            int id = dimension.getInt(provider.get(world));
+            Map<Integer, int[]> byWorld = coverage.computeIfAbsent(ticks / 400, k -> new java.util.TreeMap<>());
+            ++byWorld.computeIfAbsent(id, k -> new int[4])[index];
+        } catch (ReflectiveOperationException | RuntimeException failure) {
+            missingGate = true;
+        }
+    }
+
+    public static void saveEntry(Object world) { countSave(world, 0); }
+    public static void saveGate(boolean allowed, Object world) { countSave(world, allowed ? 1 : 2); }
+    public static void savePosted(Object world) { countSave(world, 3); }
+
+    private static void dumpCoverage() throws IOException {
+        try (PrintWriter out = new PrintWriter(Files.newBufferedWriter(Path.of("matrix-coverage.csv"),
+                StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
+            out.println("window,dimension,entered,allowed,declined,posted");
+            if (missingGate) out.println("0,0,0,0,0,0");
+            for (var w : coverage.entrySet()) {
+                for (var d : w.getValue().entrySet()) {
+                    int[] v = d.getValue();
+                    out.println(w.getKey() + "," + d.getKey() + "," + v[0] + "," + v[1] + "," + v[2] + "," + v[3]);
+                }
+            }
+            if (out.checkError()) throw new IOException("save count report failed");
+        }
+    }
+
     public static void task(Object work) {
         if (ticks == 0) return;
         String name = work.getClass().getName();
@@ -175,6 +228,7 @@ public final class MatrixCounters {
             }
             out.println("0,all," + (broken ? "invalid" : "ticks") + "," + ticks + ",0,0");
             if (out.checkError()) throw new IOException("counter report failed");
+            dumpCoverage();
             try (PrintWriter counts = new PrintWriter(Files.newBufferedWriter(Path.of("matrix-entity.csv"),
                     StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
                 counts.println("tick,calls");

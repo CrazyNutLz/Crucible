@@ -123,6 +123,16 @@ public final class MatrixWeaver implements ClassFileTransformer, Opcodes {
         return ops;
     }
 
+    private static InsnList observeSave(String method, boolean decision) {
+        InsnList ops = new InsnList();
+        // Leave the original boolean on the stack for the vanilla branch.
+        if (decision) ops.add(new org.objectweb.asm.tree.InsnNode(DUP));
+        ops.add(new VarInsnNode(ALOAD, 0));
+        ops.add(new MethodInsnNode(INVOKESTATIC, OWNER, method,
+                decision ? "(ZLjava/lang/Object;)V" : "(Ljava/lang/Object;)V", false));
+        return ops;
+    }
+
     private static int around(String owner, int id, MethodInsnNode op) {
         if (op.name.equals("post")) return id == save ? worldEvent : id == snapshot ? handoff : 0;
         if (op.owner.equals("java/io/File") && owner.equals(STORE + "SaveHandler")
@@ -157,6 +167,7 @@ public final class MatrixWeaver implements ClassFileTransformer, Opcodes {
         if (id != 0) {
             m.instructions.insert(call("begin", id));
             if (id == written) m.instructions.insert(reference(true));
+            if (id == save) m.instructions.insert(observeSave("saveEntry", false));
         }
         for (AbstractInsnNode op : original) {
             int code = op.getOpcode();
@@ -185,7 +196,10 @@ public final class MatrixWeaver implements ClassFileTransformer, Opcodes {
                 }
                 if (invoke.name.equals("<init>") && invoke.owner.equals("java/io/FileOutputStream"))
                     m.instructions.insert(op, call("end", open));
+                if (id == save && invoke.name.equals("func_73157_c") && invoke.desc.equals("()Z"))
+                    m.instructions.insert(op, observeSave("saveGate", true));
                 int target = around(owner, id, invoke);
+                if (target == worldEvent) m.instructions.insert(op, observeSave("savePosted", false));
                 if (target == 0) continue;
                 m.instructions.insertBefore(op, call("begin", target));
                 m.instructions.insert(op, call("end", target));
