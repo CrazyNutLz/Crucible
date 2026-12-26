@@ -163,6 +163,7 @@ final class WorldQueryFixture {
                    cwd=temp, check=True)
     run_test("HookShapeTest", str(dev), str(jar), classpath=listener_cp)
     run_test("WatcherInventoryTest", classpath=dev_cp)
+    run_test("WatcherLockTest", classpath=dev_cp)
     hopper_cp = dev_cp + os.pathsep + str(next(libs.rglob("fastutil-*.jar")))
     for mode in ("false", "true"):
         run_test("HopperOwnersTest", classpath=hopper_cp,
