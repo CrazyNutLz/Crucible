@@ -8,13 +8,20 @@ import java.util.Arrays;
 public final class ChargeLinkageTest {
     public static void main(String[] args) throws Exception {
         String ns = "crazypants.enderzoo.charge.";
-        try (URLClassLoader loader = new URLClassLoader(new URL[]{new File(args[0]).toURI().toURL()},
-                ChargeLinkageTest.class.getClassLoader()) {
+        URL[] paths = {new File(args[0]).toURI().toURL()};
+        ClassLoader parent = ChargeLinkageTest.class.getClassLoader();
+        java.lang.reflect.Field field = Class.forName("io.github.crucible.nut.ChargeRead").getDeclaredField("KNOWN");
+        field.setAccessible(true);
+        ClassValue<?> known = (ClassValue<?>)field.get(null);
+        try (URLClassLoader loader = new URLClassLoader(paths, parent) {
             @Override protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
                 if (name.startsWith("net.minecraft.client.")) throw new ClassNotFoundException(name);
                 return super.loadClass(name, resolve);
             }
         }) {
+            Class<?> reader = Class.forName(ns + "EntityPrimedCharge", false, loader);
+            if (reader.getClassLoader() != loader || !Boolean.TRUE.equals(known.get(reader)))
+                throw new AssertionError("original reader not identified");
             Class<?> register = Class.forName(ns + "ChargeRegister", false, loader);
             Method lookup = register.getMethod("getCharge", int.class);
             Class<?> api = lookup.getReturnType();
@@ -33,6 +40,18 @@ public final class ChargeLinkageTest {
                 }
             }
         }
-        System.out.println("PASS: three concrete lookups need client classes, registry interface resolves server-side");
+        // Simulate an unexpected resource without modifying the mod or executing its initializer.
+        try (URLClassLoader changed = new URLClassLoader(paths, parent) {
+            @Override public java.io.InputStream getResourceAsStream(String name) {
+                if (name.endsWith("/EntityPrimedCharge.class")) return new java.io.ByteArrayInputStream(new byte[]{1});
+                return super.getResourceAsStream(name);
+            }
+        }) {
+            Class<?> reader = Class.forName(ns + "EntityPrimedCharge", false, changed);
+            if (reader.getClassLoader() != changed || !Boolean.FALSE.equals(known.get(reader)))
+                throw new AssertionError("unexpected reader accepted");
+        }
+        System.out.println("PASS: pinned reader, unknown resource rejected, three concrete lookups need client "
+                + "classes, registry interface resolves server-side");
     }
 }

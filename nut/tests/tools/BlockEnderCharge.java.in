@@ -1,0 +1,17 @@
+package crazypants.enderzoo.charge;
+
+/**
+ * Test double in a private class loader only. Never package this class.
+ * No block static initialization. The registry and ICharge are real.
+ */
+public final class BlockEnderCharge implements ICharge {
+    private int id;
+    public void setID(int id) { this.id = id; }
+    public int getID() { return id; }
+    public void explode(EntityPrimedCharge charge) { throw new AssertionError(); }
+    public void explodeEffect(net.minecraft.world.World w, double x, double y, double z) { throw new AssertionError(); }
+    public net.minecraft.block.Block getBlock() { throw new AssertionError(); }
+    public AbsentClientClass clientOnly() { throw new AssertionError(); }
+}
+
+final class AbsentClientClass {}
