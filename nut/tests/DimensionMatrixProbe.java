@@ -101,6 +101,7 @@ public final class DimensionMatrixProbe extends JavaPlugin implements Runnable, 
                 log("ready mode=" + mode + " worlds=" + Bukkit.getWorlds().size());
             }
             if (mode.equals("seed")) seed();
+            else if (mode.equals("tickets")) lateTickets();
             else experiment();
         } catch (Throwable failure) {
             fail(failure);
@@ -131,6 +132,160 @@ public final class DimensionMatrixProbe extends JavaPlugin implements Runnable, 
         World w = world(id);
         need(w.getName().equals(PREFIX + id) && Bukkit.unloadWorld(w, true)
                 && Bukkit.getWorld(w.getName()) == null, "could not unload " + id);
+    }
+
+    // Separate functional run, never part of the timed matrix. Place each
+    // anchor exactly once in an unforced world. Subsequent observations must
+    // neither fetch the chunk nor recreate a world lost during the wait.
+    private static final int[] AGES = {0, 1180, 1200, 1400, 1450, 1500, 1580, 1599};
+    private final AnchorCase[] delayed = new AnchorCase[96];
+    private Field idleAge, activeTable;
+    private Method ticketCount;
+    private int auditedBatches;
+
+    private final class AnchorCase {
+        final int slot, age, opened;
+        final boolean replay;
+        final World level;
+        final long time;
+        final Object handle;
+        IndustrialProbe.Site site;
+        int placed = -1, ticket = -1, atTicket = -1, active = -1, reset = -1;
+        int cold = -1, left = -1, issued, made;
+        boolean factory;
+
+        AnchorCase(int slot) throws Exception {
+            this.slot = slot;
+            replay = slot >= 32 && slot < 64;
+            age = replay ? 10800 : AGES[slot % AGES.length];
+            opened = tick;
+            level = load(FIRST + slot);
+            handle = get(level, "getHandle");
+            time = level.getFullTime();
+            need(idleAge.getInt(handle) == 0 && !level.isChunkLoaded(0, 0), "not a new empty fixture " + slot);
+        }
+
+        void sample() throws Exception {
+            if (left >= 0) return;
+            World current = Bukkit.getWorld(PREFIX + (FIRST + slot));
+            if (current == null) {
+                need(placed >= 0 && ticket < 0 && !factory, "lost a ticketed or unprepared world " + slot);
+                left = tick - placed;
+                return;
+            }
+            need(current == level && level.getFullTime() - time == tick - opened,
+                    "world clock or identity changed " + slot);
+            int idle = idleAge.getInt(handle);
+            int forced = (Integer) ticketCount.invoke(get(handle, "getPersistentChunks"));
+            if (placed < 0) {
+                need(forced == 0 && idle == tick - opened && idle <= age, "unexpected empty-world progress " + slot);
+                if (idle == age) {
+                    placed = tick;
+                    site = fixture.new Site(level);
+                    site.anchorAt(0, 0, true);
+                    need(level.isChunkLoaded(0, 0), "anchor placement failed");
+                    int immediate = (Integer) ticketCount.invoke(get(handle, "getPersistentChunks"));
+                    if (immediate != 0) {
+                        need(immediate == 9, "incomplete immediate ticket");
+                        ticket = 0;
+                        atTicket = idle;
+                    }
+                }
+                return;
+            }
+            int elapsed = tick - placed;
+            boolean loaded = level.isChunkLoaded(0, 0);
+            if (!loaded && cold < 0) cold = elapsed;
+            need(forced == 0 || forced == 9, "partial ticket " + slot);
+            if (forced == 9 && ticket < 0) {
+                ticket = elapsed;
+                atTicket = idle;
+            }
+            if (ticket >= 0) {
+                need(forced == 9 && loaded, "lost a forced chunk " + slot);
+                if (reset < 0 && idle == 0) reset = elapsed;
+                if (active < 0 && (Integer) get(activeTable.get(handle), "size") == 9) active = elapsed;
+            }
+            if (tick == (replay ? 12000 : 2600) + slot && ticket >= 0 && reset >= 0 && active >= 0) {
+                site.install();
+                factory = true;
+            }
+        }
+
+        int batch(int delta) throws Exception {
+            if (!factory) return 0;
+            if (delta == 0) {
+                site.audit(true);
+                site.supply(false);
+                issued += 8 * LINES;
+            } else if (delta == 190) {
+                site.supply(true);
+            } else if (delta == 600 || delta == 1195) {
+                made = site.audit(delta == 1195);
+            }
+            return made;
+        }
+
+        void finish() throws Exception {
+            need(placed == opened + age, "unexpected placement tick");
+            if (factory) {
+                made = site.audit(true);
+                need(issued == (replay ? 8 : 64) * LINES && made == issued, "late output " + slot);
+            }
+            log("late slot=" + slot + " age=" + age + " opened=" + opened + " placed=" + placed
+                    + " firstTicket=" + ticket + " idleAtTicket=" + atTicket + " firstActive=" + active
+                    + " firstReset=" + reset + " chunkGone=" + cold + " worldGone=" + left
+                    + " lines=" + (factory ? LINES : 0) + " issued=" + issued + " made=" + made);
+        }
+    }
+
+    private void lateTickets() throws Exception {
+        if (tick == 20) {
+            need(Boolean.getBoolean("nut.lab.lateTickets") && !Boolean.getBoolean("nut.sparseChunks")
+                    && Integer.getInteger("nut.profileTicks", 0) == 0, "unexpected anchor experiment");
+            for (int id : AUX) if (Bukkit.getWorld(PREFIX + id) != null) release(id);
+            idleAge = field("WorldServer", "field_80004_Q");
+            activeTable = field("World", "activeChunkSet_CB");
+            ticketCount = type("com.google.common.collect.Multimap").getMethod("size");
+        }
+        // PersonalSpace registers the empty seed worlds at startup. Use the
+        // same saved release and staggered Forge load as the original repro.
+        if (tick >= 21 && tick < 21 + N) {
+            int id = FIRST + tick - 21;
+            World w = world(id);
+            Object handle = get(w, "getHandle");
+            need(w.getLoadedChunks().length == 0 && (Integer) ticketCount.invoke(
+                    get(handle, "getPersistentChunks")) == 0, "expected empty synthetic world " + id);
+            release(id);
+        }
+        int index = tick - 401;
+        if (index >= 0 && index < delayed.length) delayed[index] = new AnchorCase(index);
+        for (AnchorCase test : delayed) if (test != null) test.sample();
+        if (tick >= 2801 && tick <= 13600) {
+            int round = (tick - 2801) / 1200;
+            int offset = (tick - 2801) % 1200;
+            if (offset == 0 || offset == 190 || offset == 600 || offset == 1195) {
+                int plants = 0, issued = 0, made = 0;
+                for (AnchorCase test : delayed) {
+                    if (test.replay != (round == 8) || !test.factory) continue;
+                    ++plants;
+                    made += test.batch(offset);
+                    issued += test.issued;
+                }
+                if (offset == 1195) {
+                    need(issued == made, "incomplete late run");
+                    ++auditedBatches;
+                }
+                log("lateBatch round=" + round + " offset=" + offset + " plants=" + plants
+                        + " issued=" + issued + " made=" + made);
+            }
+        }
+        if (tick == 14006) {
+            need(auditedBatches == 9, "missing late batches");
+            for (AnchorCase test : delayed) test.finish();
+            log("lateComplete worlds=" + delayed.length + " rounds=" + auditedBatches);
+            complete();
+        }
     }
 
     private void record(String name) throws Exception {
@@ -316,8 +471,8 @@ public final class DimensionMatrixProbe extends JavaPlugin implements Runnable, 
                     }
                     release(FIRST + i);
                 } else if (i >= lastWorlds || (i >= lastAnchors && i < s.anchors)) {
-                    // A new anchor cannot bootstrap by ticking in a world that has
-                    // already entered WorldServer's 1200-tick empty/no-ticket return.
+                    // After the no-ticket threshold a new anchor might miss the
+                    // setup deadline before a supplemental callback can run.
                     // Rebuild only the EMPTY test fixture using the public saved
                     // unload + normal Forge hotload, before placing anything there.
                     // Never alter idle counters or unload a populated production lane.
