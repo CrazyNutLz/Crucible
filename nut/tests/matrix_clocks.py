@@ -53,12 +53,18 @@ def elapsed(before, after, expected):
 
 
 def measure(seed, stopped, profile=False):
+    total, excluded = inactive_ticks(profile)
+    return verify_schedule(seed, stopped, "profile" if profile else "matrix", total, lambda actual: excluded)
+
+
+def verify_schedule(seed, stopped, mode, total, missing):
+    check(mode in ("matrix", "profile", "tickets"), "unknown schedule")
     roots = (Path(seed), Path(stopped))
     for p in roots:
         check(p.resolve() == p and p.name == "World" and p.parent.name.startswith("nut-pack-")
               and (p.parent / ".isolated").read_text() == "256", "not a synthetic matrix")
     check(roots[0] != roots[1] and (roots[0].parent / ".matrix").read_text() == "seed"
-          and (roots[1].parent / ".matrix").read_text() == ("profile" if profile else "matrix"),
+          and (roots[1].parent / ".matrix").read_text() == mode,
           "unexpected lab pair")
 
     def file(parent, name):
@@ -71,11 +77,12 @@ def measure(seed, stopped, profile=False):
     def info(folder):
         return level_check.metadata(level_check.unpack(file(folder, "level.dat")), items)[b"Data"]
 
-    total, excluded = inactive_ticks(profile)
     start, end = map(info, roots)
     actual = end[b"Time"] - start[b"Time"]
     check(total <= actual < total+400, "unexpected stop boundary")
     elapsed(start, end, actual)
+    excluded = missing(actual)
+    check(len(excluded) == len(TARGETS) and all(0 <= n < actual for n in excluded), "invalid missing ticks")
     for i, dim in enumerate(TARGETS + AUX):
         pair = [p / f"PERSONAL_DIM_{dim}" for p in roots]
         a, b = map(info, pair)
