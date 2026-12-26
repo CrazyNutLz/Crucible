@@ -152,6 +152,8 @@ public final class MatrixWeaver implements ClassFileTransformer, Opcodes {
         if (barrier) m.instructions.insert(call("waitPoint", 1));
         if (owner.equals(MC + "server/MinecraftServer") && m.name.equals("func_71217_p"))
             m.instructions.insert(call("tick", 0));
+        if (owner.equals(WS + "World") && m.name.equals("func_72939_s") && m.desc.equals("()V"))
+            m.instructions.insert(call("entityBody", 0));
         if (id != 0) {
             m.instructions.insert(call("begin", id));
             if (id == written) m.instructions.insert(reference(true));

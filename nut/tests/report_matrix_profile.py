@@ -151,6 +151,31 @@ def flushes(text, windows):
     return result
 
 
+def entity_cadence(path, frames, times, pace):
+    # The body is World.updateEntities, below the WorldServer no-player/no-ticket gate.
+    totals = {r["window"]: r["calls"] for r in times if r["thread"] == "main" and r["phase"] == "entityAndTile"}
+    limit = len(frames) * PERIOD
+    with path.open(encoding="utf8") as inp:
+        rows_in = list(csv.DictReader(inp))
+    check(limit <= len(rows_in) < limit + PERIOD, "bad body trace length")
+    counts = [int(r["calls"]) for r in rows_in[:limit]]
+    check(all(i == int(r["tick"]) and int(r["calls"]) >= 0
+              for i, r in enumerate(rows_in, 1)), "invalid entity counter")
+    data = []
+    for i, frame in enumerate(frames):
+        a, b = i * PERIOD, (i + 1) * PERIOD
+        segment = counts[a:b]
+        check(sum(segment) == totals.get(i + 1, 0), "incomplete entity body coverage")
+        base, peak = min(segment), max(segment)
+        offsets = [n for n in range(a, b) if counts[n] > base]
+        normal = [n for n in offsets if n + 1 < b]
+        data.append(dict(window=i + 1, stage=frame["stage"], calls=sum(segment), minimum=base, maximum=peak,
+                         aboveMin=len(offsets), first=offsets[0]+1 if offsets else 0,
+                         last=offsets[-1]+1 if offsets else 0, nonSaveAboveMin=len(normal),
+                         nonSaveAboveMinMs=sum(pace.work[t] for t in normal) / 1e6))
+    return data
+
+
 def report(folder, label, counter_file, segments, dest):
     _, windows = analyze(folder, label)
     text = (folder / (label + ".log")).read_text("utf8", errors="replace").split("NutMatrix COMPLETE")[0]
@@ -162,6 +187,9 @@ def report(folder, label, counter_file, segments, dest):
     for name, records in [("phases", phases), ("detail", details), ("timers", times), ("jfr", samples)]:
         check(records, "empty " + name)
         write(dest / (name + ".csv"), records)
+    counts = counter_file.with_name("matrix-entity.csv")
+    if counts.exists():
+        write(dest / "entity.csv", entity_cadence(counts, windows, times, pace))
     events = flushes(text.split("NutMatrix ready mode=")[-1], windows)
     if events:
         write(dest / "flushes.csv", events)

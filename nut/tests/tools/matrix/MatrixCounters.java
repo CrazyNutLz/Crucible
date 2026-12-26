@@ -16,6 +16,7 @@ public final class MatrixCounters {
     private static final String[] labels = new String[SIZE];
     private static final String[] roles = {"main", "io", "nut", "other", "ioDuringWait"};
     private static final AtomicLongArray totals = new AtomicLongArray(WINDOWS * SIZE * ROLES * 3);
+    private static final int[] entityBodies = new int[WINDOWS * 400];
     private static final Map<Object, Stamp> pending = new WeakHashMap<>();
     private static final ThreadLocal<State> locals = ThreadLocal.withInitial(State::new);
     private static volatile int ticks, waitingWindow;
@@ -82,6 +83,13 @@ public final class MatrixCounters {
         if (primary == null) primary = Thread.currentThread();
         if (Thread.currentThread() != primary) broken = true;
         ++ticks;
+    }
+
+    // The aggregate per tick distinguishes synchronized bursts from a uniform
+    // two-per-window cadence. No reference to the world or any mod method.
+    public static void entityBody() {
+        int t = ticks;
+        if (t > 0 && t < entityBodies.length && Thread.currentThread() == primary) ++entityBodies[t];
     }
 
     public static void task(Object work) {
@@ -167,6 +175,12 @@ public final class MatrixCounters {
             }
             out.println("0,all," + (broken ? "invalid" : "ticks") + "," + ticks + ",0,0");
             if (out.checkError()) throw new IOException("counter report failed");
+            try (PrintWriter counts = new PrintWriter(Files.newBufferedWriter(Path.of("matrix-entity.csv"),
+                    StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
+                counts.println("tick,calls");
+                for (int t = 1; t <= ticks && t < entityBodies.length; ++t) counts.println(t + "," + entityBodies[t]);
+                if (counts.checkError()) throw new IOException("entity count report failed");
+            }
         } catch (IOException e) {
             e.printStackTrace();
         }

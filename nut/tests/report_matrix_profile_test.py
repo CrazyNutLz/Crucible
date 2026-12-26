@@ -25,6 +25,23 @@ class TestProfile(unittest.TestCase):
             with self.assertRaises(ValueError):
                 r.counters(path, [{"stage": "run"}])
 
+    def test_world_body_intervals(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "matrix-entity.csv"
+            data = ["tick,calls"] + [f"{i},{256 if i % 200 == 0 else 0}" for i in range(1, 408)]
+            path.write_text("\n".join(data), "utf8")
+            frames = [dict(stage="empty.256")]
+            times = [dict(window=1, calls=512, thread="main", phase="entityAndTile")]
+            pace = SimpleNamespace(work=[3000000] * 400)
+            row, = r.entity_cadence(path, frames, times, pace)
+            self.assertEqual((row["first"], row["last"], row["nonSaveAboveMinMs"]), (200, 400, 3))
+            with self.assertRaises(ValueError):
+                r.entity_cadence(path, frames, [], pace)
+            data[1] = "2,0"
+            path.write_text("\n".join(data), "utf8")
+            with self.assertRaises(ValueError):
+                r.entity_cadence(path, frames, times, pace)
+
     def test_barrier_boundaries(self):
         windows = [{"stage": "early"}, {"stage": "setup"}]
         row = ("[NutClock] window=1\n[NutFlush] waitNs=46000000 clearNs=4000000 anvilCalls=2 "
