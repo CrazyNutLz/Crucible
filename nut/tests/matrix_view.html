@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-@@HASH@@'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>多私人维度实测 · Crucible Nut 1.4</title>
+<style>
+:root{color-scheme:light;--base:#53549a;--new:#007962;--ink:#192d38;--mid:#536574;--line:#dbe3e6;--fog:#f4f7f8;--red:#a43829;--paper:#fff;--warn:#8b5616}
+*{box-sizing:border-box}body{margin:0;font:15px/1.55 system-ui,"Microsoft Yahei",sans-serif;color:var(--ink);background:var(--fog);font-variant-numeric:tabular-nums}
+main{width:min(1180px,94%);margin:auto;padding:2rem 0 3rem}header,aside,.row{display:flex;align-items:center;gap:1rem;flex-wrap:wrap;justify-content:space-between}
+h1,h2,p{margin:0}h1{font-size:clamp(1.6rem,4vw,2.25rem);letter-spacing:.02em;line-height:1.35}h2{font-size:1.22rem}header p{font-weight:650;letter-spacing:.04em;color:var(--new);padding-bottom:.3rem}
+header span{font-size:.87rem;padding:.35rem .8rem;border:1px solid var(--line);border-radius:1.5rem}p,small,.sub,footer{color:var(--mid);font-size:.9rem}section{margin-top:1.25rem;background:var(--paper);border:1px solid var(--line);border-radius:14px;padding:1.25rem}
+p{margin:.45rem 0}aside{display:grid;grid-template-columns:1fr 1fr}select{font:inherit;font-weight:550;width:100%;background:var(--paper);color:inherit;padding:.55rem;border-radius:7px;border:1px solid var(--line);margin-top:.25rem}label{font-weight:650;font-size:.92rem}
+select:focus-visible,summary:focus-visible,.scroll:focus-visible{outline:3px solid var(--new);outline-offset:2px}
+label:first-child,.a{color:var(--base)}label:nth-child(2),.b,.good{color:var(--new)}.bad{color:var(--red)}.warn{color:var(--warn)}
+.numbers{display:grid;grid-template-columns:repeat(4,1fr);gap:.7rem;margin:.9rem 0}
+.metric{background:var(--fog);padding:.8rem 1rem;border-radius:9px;display:flex;flex-direction:column;gap:.15rem}
+.metric b{font-size:1.14rem}strong{font-size:1.1rem}.numbers small{font-size:.81rem}
+.scroll{overflow-x:auto}table{border-collapse:collapse;min-width:760px;width:100%;margin:.35rem 0 .7rem;text-align:right;white-space:nowrap;font-size:.93rem}
+th,td{padding:.7rem .55rem;border-bottom:1px solid var(--line)}th{font-size:.87rem;font-weight:600;color:var(--mid)}tbody th{color:var(--ink)}
+tr>:first-child{text-align:left;padding-left:0}tr>:last-child{padding-right:0}tbody tr:hover{background:var(--fog)}
+.plotwrap{min-width:145px}.plot{display:block;text-align:left}.track{background:var(--fog);display:block;height:.68rem;margin:.26rem 0;border-radius:2px}
+.track i{display:block;height:100%;background:var(--base);border-radius:2px}.track:last-child i{background:var(--new)}
+.key{display:inline-block;width:.95em;height:.6em;border-radius:2px;background:currentColor;margin-right:.4em}
+summary{font-size:1rem;font-weight:650;cursor:pointer}footer{padding:.8rem .1rem}
+@media(max-width:780px){aside{grid-template-columns:1fr;gap:.7rem}.numbers{grid-template-columns:1fr 1fr}section{padding:.85rem}.metric{padding:.75rem}.metric b{font-size:1rem}}
+@media(max-width:425px){.numbers{grid-template-columns:1fr}}
+@media print{main{width:100%;padding:0}section{break-inside:avoid}table{min-width:0;font-size:.74rem}td,th{padding:.35rem}body{print-color-adjust:exact}}
+</style>
+</head>
+<body>
+<main>
+<header>
+<div><p>CRUCIBLE NUT　/　1.4 第二批 · 15fb8d4</p><h1>私人维度的每刻成本</h1></div>
+<span>隔离合成负载 · 无在线玩家 · 离线报告</span>
+</header>
+<noscript>请阅读同目录的阶段报告与实测明细。交互比较需要本地脚本。</noscript>
+<section aria-label="版本对比">
+<aside>
+<label>基准组<select id="a"></select></label>
+<label>候选组<select id="b"></select></label>
+</aside>
+<p>每组同一合成底本。相同 25 个阶段共 20000 刻，含 50 次例行保存。数值为各组原始观测。正的节省量表示候选耗时更低。</p>
+<div class="numbers" id="numbers" aria-live="polite"></div>
+<p id="context" class="warn"></p>
+</section>
+<section>
+<h2>按负载查看</h2>
+<p>每行 800 刻，普通刻排除两次保存。固定总量组保持 256 条产线，逐维增长组每维度 8 条。32 个维度时两者复用同一段。</p>
+<aside>
+<label>维度负载<select id="load"></select></label>
+<label>实测指标<select id="field"></select></label>
+</aside>
+<div id="chart" aria-live="polite"></div>
+<p id="note"></p>
+<p>间隔为相邻 Tick 启动时刻之差的中位数，剔除保存至下一刻的间隔。共同档要求双方各有至少 400 个普通刻的前序间隔在 48 至不足 52 ms，或 59 至不足 64 ms。每行使用全部样本。间隔接近仍无法排除主机负载、缓存与运行顺序的影响。</p>
+<details>
+<summary>核对该负载的锚点、线路与区块</summary>
+<div id="assets"></div>
+</details>
+</section>
+<section>
+<h2>保存后的主动卸载</h2>
+<p>这是夹具主动保存卸载的转场。点击比较组选择框可以同步切换。单位 ms。首个 flush 含等待文件线程和清理区域缓存。累计 flush 分散在多刻。</p>
+<div id="release"></div>
+</section>
+<footer>实验各组均为 400 刻一次保存。未对实际运营环境采样，不能据此推算在线人数。完整说明见同目录的阶段报告、实测明细与分段诊断。</footer>
+</main>
+<script>
+"use strict";
+const data=@@DATA@@;
+const arms={"A":"Pilot.1 · 首轮","A′":"Pilot.1 · 补测","B":"1.4 · 原表","C":"1.4 · 自适应稀疏表","S":"1.4 · 原表 + 范围检查（研发默认）","R":"1.4 · 稀疏表 + 范围检查"};
+const loads={empty:"长期空维度",anchor:"仅管理锚点",fixedIdle:"固定总量 · 机器待机",fixedRun:"固定总量 · 机器生产",scaledIdle:"逐维增长 · 机器待机",scaledRun:"逐维增长 · 机器生产",density:"单维加密及恢复",age:"256 个空世界 · 无人阈值前后"};
+const fields={ordinaryMeanMs:"普通刻均值 · ms",meanMs:"含保存 MSPT · ms",p95Ms:"P95 · ms",p99Ms:"P99 · ms",maxMs:"最大刻 · ms",over50:"超过 50 ms · 次",ordinaryP95Ms:"普通刻 P95 · ms",ordinaryP99Ms:"普通刻 P99 · ms",ordinaryMaxMs:"最大普通刻 · ms",ordinaryOver50:"超时普通刻 · 次",saveMeanMs:"保存整刻均值 · ms",saveMaxMs:"保存整刻最大 · ms",privateWorldMs:"目标世界计时总和 · ms/刻",normalKiB:"普通刻主线程分配 · KiB",saveMiB:"保存刻主线程分配 · MiB",mainCpuMs:"主线程 CPU · ms/刻",processCpuMs:"进程 CPU · ms/刻",heapPeakMiB:"堆峰值 · MiB",rssPeakMiB:"工作集峰值 · MiB",gcCount:"GC · 次",gcMs:"GC · ms",tps:"有效 TPS"};
+const $=id=>document.getElementById(id);
+const fmt=(v,k=3)=>v.toFixed(k);
+const diff=(x,y,k=3,higher=false)=>{
+ const d=(higher?-1:1)*(x-y), perc=x===0?"—":fmt(d*100/x,1)+"%";
+ const label=Math.abs(d)<.5*Math.pow(10,-k)?"":d>0?"good":"bad";
+ return '<span class="'+label+'">'+(d>0?"+":"")+fmt(d,k)+" / "+perc+"</span>";
+};
+const tbl=(heads,rows,label)=>'<div class="scroll" tabindex="0" role="region" aria-label="'+label+'"><table><thead><tr>'+heads.map(s=>'<th scope="col">'+s+"</th>").join("")+"</tr></thead><tbody>"+rows.map(row=>"<tr>"+row.map((s,i)=>i===0?'<th scope="row">'+s+"</th>":"<td>"+s+"</td>").join("")+"</tr>").join("")+"</tbody></table></div>";
+const key=(k,id)=>'<span class="'+id+'"><i class="key"></i>'+k+"</span>";
+function groups(x){
+ if(x==="density")return [["保持稀疏","settled.256"],["加 35 锚点","dense.256"],["恢复稀疏","cold.256"]];
+ if(x==="age")return [["阈值前","early.256"],["长期无人","empty.256"]];
+ return (x==="empty"?[0,32,64,128,256]:[32,64,128,256]).map(n=>[n+" 维",(n===32?x.replace("scaled","fixed"):x)+"."+n]);
+}
+function pace(a,b){
+ return a.pace.findIndex((n,i)=>n>=400&&b.pace[i]>=400);
+}
+function render(){
+ const a=$("a").value,b=$("b").value,f=$("field").value,x=$("load").value;
+ const A=data[a],B=data[b],p=[key(a,"a"),key(b,"b")];
+ const cards=[["含保存 MSPT","meanMs","ms"],["普通刻均值","ordinaryMeanMs","ms"],["P99","p99Ms","ms"],["保存整刻均值","saveMeanMs","ms"]];
+ $("numbers").innerHTML=cards.map(([title,metric,unit])=>{
+  const left=A.overall[metric],right=B.overall[metric];
+  return '<div class="metric"><small>'+title+' · '+unit+'</small><b><span class="a">'+fmt(left)+'</span> → <span class="b">'+fmt(right)+'</span></b><small>节省 '+diff(left,right)+'</small></div>';
+ }).join("");
+ const n=Object.keys(A).filter(s=>s.includes(".")&&s!=="early.256"&&s!=="cold.256"&&pace(A[s],B[s])>=0).length;
+ $("context").textContent=a===b?"当前是同组自检。切换任意一侧可查看组间差异。":"25 段中有 "+n+" 段存在共同启动间隔档。两次相同 Pilot.1 的原始 MSPT 也有明显差异，禁止把上面全部差额归因于代码。";
+ const labels=groups(x),r=labels.map(([label,s])=>[label,A[s],B[s]]);
+ const top=Math.max(.000001,...r.flatMap(([,m,q])=>[m?m[f]:0,q?q[f]:0]));
+ const bars=(m,q)=>'<div class="plotwrap" aria-hidden="true">'+[m,q].map(y=>'<span class="track"><i style="width:'+fmt((y?y[f]:0)/top*100,3)+'%"></i></span>').join("")+"</div>";
+ const k=["over50","ordinaryOver50","gcCount"].includes(f)?0:3;
+ const v=m=>m?fmt(m[f],k):"—";
+ const gap=m=>m?fmt(m.gapP50Ms,2):"—";
+ $("chart").innerHTML=tbl(["阶段",...p,'<span class="plot">'+fields[f]+'</span>',f==="tps"?"TPS 增量 / %":"节省量 / %","间隔 ms","共同档"],r.map(([name,m,q])=>{
+  const i=m&&q?pace(m,q):-1;
+  return [name,v(m),v(q),bars(m,q),m&&q?diff(m[f],q[f],k,f==="tps"):"—",gap(m)+" → "+gap(q),i<0?'<span class="warn">不足</span>':["约 50 ms","约 61 ms"][i]];
+ }),"实测指标");
+ const notes=[];
+ if(x==="density")notes.push("密集组只让一个表跨过密集阈值。拆除后，额外区块和方块实体可能尚未回收。恢复段未纳入共同 25 段。");
+ if(x==="age")notes.push("A′ 首段跨过背景世界卸载，留空。全部组的阈值前阶段均未纳入共同 25 段。");
+ if(f.endsWith("CpuMs"))notes.push("线程与进程 CPU 计时存在约 15.625 ms 的量化误差，短刻可能严重低估。");
+ if(f.startsWith("save"))notes.push("每段只有两次保存。主线程结束时仍可能有后台写入。");
+ if(f==="tps")notes.push("TPS 同时受执行、系统计时、追赶和调度影响。此列越高越好。");
+ if(f==="privateWorldMs")notes.push("仅含目标维度的世界计时区间，不含服务器全局阶段。");
+ if(!notes.length)notes.push("数据取自同一次连续运行。相邻小段共享同一 JVM。基准为 0 时不计算百分比。");
+ $("note").textContent=notes.join(" ");
+ const show=(m,prop)=>m?m[prop]:"—";
+ $("assets").innerHTML=tbl(["阶段","组","维度","锚点票","活跃区块","已加载区块 · 前 → 后","产线"],r.flatMap(([title,m,q])=>[m,q].map((o,i)=>[title,p[i],show(o,"n"),show(o,"tickets"),show(o,"active"),show(o,"loaded")+" → "+show(o,"loadedEnd"),show(o,"lines")])),"负载结构");
+ const transitions=["空维度 → 128","空维度 → 64","空维度 → 32","空维度 → 0","256 锚点 → 32 工业","固定 → 64 工业"];
+ $("release").innerHTML=tbl(["转入阶段","组","前次保存刻号","之前保存整刻","首次卸载整刻","首个 flush","卸载数","累计 flush"],transitions.flatMap((title,i)=>[A,B].map((arm,j)=>{
+   const u=arm.barriers[i];
+   return [title,p[j],u.previousTick,fmt(u.previousSaveMs),fmt(u.firstReleaseTickMs),fmt(u.firstFlushMs),u.releases,fmt(u.flushTotalMs)];
+ })),"主动卸载转场");
+}
+function init(id,choices,value){
+ const s=$(id);
+ Object.entries(choices).forEach(([k,title])=>s.add(new Option(choices===arms?k+" · "+title:title,k)));
+ s.value=value;
+ s.addEventListener("change",render);
+}
+init("a",arms,"B");
+init("b",arms,"C");
+init("load",loads,"scaledRun");
+init("field",fields,"ordinaryMeanMs");
+render();
+</script>
+</body>
+</html>
