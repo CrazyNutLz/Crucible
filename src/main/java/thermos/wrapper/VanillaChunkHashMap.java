@@ -40,6 +40,14 @@ public class VanillaChunkHashMap extends LongHashMap {
         return vanilla;
     }
 
+    // World checks the actual wrapper and its delegate before bypassing
+    // bulkCheck. A subclass can override either virtual lookup. Never call
+    // rawThermos() speculatively or build the coordinate list twice.
+    public static boolean nutDirectRange(VanillaChunkHashMap holder) {
+        return ChunkBlockHashMap.RANGE_CHECKS && holder != null && holder.getClass() == VanillaChunkHashMap.class
+                && holder.chunkt_TH != null && holder.chunkt_TH.getClass() == ChunkBlockHashMap.class;
+    }
+
     public ChunkBlockHashMap rawThermos() {
         return chunkt_TH;
     }

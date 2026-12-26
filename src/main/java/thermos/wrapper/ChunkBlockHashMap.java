@@ -10,7 +10,7 @@ import io.github.crucible.nut.TileQueries;
 import java.util.Collection;
 
 public class ChunkBlockHashMap {
-    public static final boolean RANGE_CHECKS = Boolean.parseBoolean(System.getProperty("nut.rangeChecks", "false"));
+    public static final boolean RANGE_CHECKS = Boolean.parseBoolean(System.getProperty("nut.rangeChecks", "true"));
 
     private static final boolean COMPACT = Boolean.getBoolean("nut.compactChunkIndex");
     private final LongObjMap<Chunk[][]> map = HashLongObjMaps.newMutableMap(COMPACT ? 8 : 1000);

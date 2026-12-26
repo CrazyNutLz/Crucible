@@ -51,6 +51,8 @@ with tempfile.TemporaryDirectory() as temp:
         subprocess.run(["java", "-Xmx384M", "-XX:ActiveProcessorCount=3", *flags, "-cp", classpath, target, *args],
                        cwd=temp, check=True, timeout=120)
     run_test("UnloadQueueTest")
+    run_test("io.github.crucible.nut.FlushTimingTest", "false")
+    run_test("io.github.crucible.nut.FlushTimingTest", "true", flags=["-Dnut.flushTimings=true"])
     run_test("HashedIteratorTest")
     run_test("HashedViewTest")
     run_test("nut.tests.TileCursorTest")
@@ -147,9 +149,14 @@ final class WorldQueryFixture {
 """
     queries = Path(temp, "WorldQueryFixture.java")
     queries.write_text(source + world[start:end] + "}\n", encoding="utf8")
+    dispatch = Path(temp, "ChunkDispatchTest.java")
+    start = world.index("    public boolean checkChunksExist(int ")
+    end = world.index("    public boolean chunkExists(int ", start)
+    template = (root / "nut/tests/tools/ChunkDispatchTest.java.in").read_text("utf8")
+    dispatch.write_text(template.replace("    // CHECK_RANGE\n", world[start:end]), encoding="utf8")
     listener_cp = dev_cp + os.pathsep + str(next(libs.rglob("asm-all-5.0.3.jar")))
     subprocess.run(["javac", "--release", "8", "-Xlint:-options", "-encoding", "UTF-8", "-proc:none",
-                    "-cp", listener_cp, "-d", temp, queries, *sorted((root / "nut/tests/dev").glob("*Test.java"))],
+                    "-cp", listener_cp, "-d", temp, queries, dispatch, *sorted((root / "nut/tests/dev").glob("*Test.java"))],
                    cwd=temp, check=True)
     run_test("HookShapeTest", str(dev), str(jar), classpath=listener_cp)
     run_test("WatcherInventoryTest", classpath=dev_cp)
@@ -177,6 +184,9 @@ final class WorldQueryFixture {
              flags=["-Dnut.packetWorkers=2", "-Dnut.packetSingles=true",
                     "-Dnut.packetBuffers=true", "-Dnut.packetInputs=true"])
     run_test("ChunkRangeTest", *(["bench"] if len(sys.argv) > 3 else []), classpath=dev_cp)
+    run_test("ChunkRangeTest", flags=["-Dnut.rangeChecks=false"], classpath=dev_cp)
+    run_test("ChunkDispatchTest", classpath=dev_cp)
+    run_test("ChunkDispatchTest", flags=["-Dnut.rangeChecks=false"], classpath=dev_cp)
     run_test("ChunkRangeTest", flags=["-Dnut.compactChunkIndex=true"], classpath=dev_cp)
     region_cp = dev_cp + os.pathsep + str(next(libs.rglob("jopt-simple-4.5.jar")))
     for mode in ("true", "false"):
@@ -185,9 +195,11 @@ final class WorldQueryFixture {
     for flags in ([], ["-Dnut.parallelChunks=true", "-Dnut.gzipWorkers=2", "-Dnut.reuseChunkBytes=true",
                        "-Dnut.bulkRegionHeaders=true"]):
         run_test("RegionCommitTest", flags=["-Dnut.stageRegionWrites=true", *flags], classpath=region_cp)
-    run_test("RegionHeaderTest", flags=["-Dnut.stageRegionWrites=true"], classpath=region_cp)
+    run_test("RegionHeaderTest", classpath=region_cp)
+    run_test("RegionHeaderTest", flags=["-Dnut.stageRegionWrites=true", "-Dnut.bulkRegionHeaders=false"],
+             classpath=region_cp)
     run_test("RegionDefaultFailureTest", classpath=region_cp)
-    for extra in ([], ["-Dnut.bulkRegionHeaders=true"], ["-Dnut.bulkRegionHeaders=true",
+    for extra in (["-Dnut.bulkRegionHeaders=false"], ["-Dnut.bulkRegionHeaders=true"], ["-Dnut.bulkRegionHeaders=true",
                   "-Dnut.gzipWorkers=2", "-Dnut.parallelChunks=true", "-Dnut.stageRegionWrites=true"]):
         run_test("RegionCacheTest", flags=["-Dnut.guardRegionCache=true", *extra], classpath=region_cp)
     for mode in ("false", "true"):
@@ -202,7 +214,8 @@ final class WorldQueryFixture {
                  flags=["-Dnut.compactChunkIndex=" + mode], classpath=dev_cp)
         run_test("ChunkIndexTest", flags=["-Dnut.compactChunkIndex=" + mode, "-Dnut.chunkSlots=true"],
                  classpath=dev_cp)
-    run_test("FlushTest", classpath=dev_cp + os.pathsep + str(next(libs.rglob("jopt-simple-4.5.jar"))))
+    for flags in ([], ["-Dnut.flushTimings=true"]):
+        run_test("FlushTest", flags=flags, classpath=dev_cp + os.pathsep + str(next(libs.rglob("jopt-simple-4.5.jar"))))
     run_test("AsyncReadTest", classpath=dev_cp)
     for stream in ("false", "true"):
         run_test("io.github.crucible.nut.SaveListsTest",
@@ -212,6 +225,7 @@ final class WorldQueryFixture {
              *(["bench"] if len(sys.argv) > 3 else []), classpath=dev_cp)
     for mode in ("true", "false"):
         run_test("FileQueueTest", flags=["-Dnut.notifyIO=" + mode], classpath=dev_cp)
+        run_test("FileQueueTest", flags=["-Dnut.notifyIO=" + mode, "-Dnut.flushTimings=true"], classpath=dev_cp)
     for mode in ("true", "false"):
         run_test("cpw.mods.fml.common.registry.ItemDataTest", flags=["-Dnut.packItemData=true",
                  "-Dnut.packUnloadItemData=" + mode, "-Dnut.saveTimings=false"], classpath=dev_cp)

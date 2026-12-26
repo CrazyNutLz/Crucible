@@ -5,6 +5,7 @@ import java.util.Random;
 import net.minecraft.world.chunk.Chunk;
 import net.minecraft.world.chunk.EmptyChunk;
 import thermos.wrapper.ChunkBlockHashMap;
+import thermos.wrapper.VanillaChunkHashMap;
 
 /** Compare against the pre-Nut collection path, including Thermos' signed indexing. */
 public final class ChunkRangeTest {
@@ -69,6 +70,24 @@ public final class ChunkRangeTest {
 
     public static void main(String[] args) {
         ChunkBlockHashMap map = new ChunkBlockHashMap();
+        VanillaChunkHashMap normal = new VanillaChunkHashMap(map);
+        VanillaChunkHashMap alternate = new VanillaChunkHashMap(map) {
+            @Override public ChunkBlockHashMap rawThermos() {
+                throw new AssertionError("speculative virtual getter");
+            }
+        };
+        VanillaChunkHashMap delegate = new VanillaChunkHashMap(new ChunkBlockHashMap() {
+            @Override public boolean containsRange(int a, int b, int c, int d) {
+                throw new AssertionError("custom map");
+            }
+        });
+        boolean direct = Boolean.parseBoolean(System.getProperty("nut.rangeChecks", "true"));
+        if (VanillaChunkHashMap.nutDirectRange(normal) != direct
+                || VanillaChunkHashMap.nutDirectRange(normal.thisIsNotMyRealFace()) != direct
+                || VanillaChunkHashMap.nutDirectRange(alternate) || VanillaChunkHashMap.nutDirectRange(delegate)
+                || VanillaChunkHashMap.nutDirectRange(null) || VanillaChunkHashMap.nutDirectRange(new VanillaChunkHashMap(null)))
+            throw new AssertionError("range query dispatch");
+
         ArrayList<Chunk> chunks = new ArrayList<>();
         for (int x = -17; x <= 17; x++) {
             for (int z = -17; z <= 17; z++) {

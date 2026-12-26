@@ -1,0 +1,68 @@
+import java.util.ArrayList;
+import java.util.Collection;
+
+import net.minecraft.world.chunk.EmptyChunk;
+import thermos.wrapper.ChunkBlockHashMap;
+import thermos.wrapper.VanillaChunkHashMap;
+
+/** Merged World method, no World instance or dim loading. */
+public final class ChunkDispatchTest {
+    private static final class ChunkProviderServer {
+        VanillaChunkHashMap loadedChunkHashMap_KC;
+    }
+
+    private Object chunkProvider;
+    private int getters, hooks, visits;
+
+    private boolean chunkExists(int x, int z) {
+        if (x != -1 + visits / 2 || z != visits % 2) throw new AssertionError("changed nonserver order");
+        return ++visits != 3;
+    }
+
+    // CHECK_RANGE
+
+    private void verify() {
+        if (checkChunksExist(-16, 0, 0, 0, 255, 31) || visits != 3)
+            throw new AssertionError("nonserver short circuit");
+        ChunkProviderServer provider = new ChunkProviderServer();
+        chunkProvider = provider;
+        ChunkBlockHashMap chunks = new ChunkBlockHashMap();
+        provider.loadedChunkHashMap_KC = new VanillaChunkHashMap(chunks);
+        for (int x : new int[]{-1, 0}) for (int z : new int[]{0, 1}) {
+            chunks.put(new EmptyChunk(null, x, z));
+        }
+        if (!checkChunksExist(-1, 0, 0, 0, 255, 31) || checkChunksExist(-1, 0, 0, 0, 255, 32))
+            throw new AssertionError("signed block bounds");
+        if (!checkChunksExist(32, 0, 0, 0, 255, 31)) throw new AssertionError("empty bounds");
+
+        ChunkBlockHashMap custom = new ChunkBlockHashMap() {
+            @Override public boolean containsRange(int a, int b, int c, int d) {
+                throw new AssertionError("lost custom bulk lookup");
+            }
+            @Override public boolean bulkCheck(Collection<int[]> pairs) {
+                if (pairs.size() != 4) throw new AssertionError("range length");
+                int i = 0;
+                for (int[] key : pairs) {
+                    if (key[0] != -1 + i / 2 || key[1] != i % 2) throw new AssertionError("range order");
+                    i++;
+                }
+                hooks++;
+                return true;
+            }
+        };
+        provider.loadedChunkHashMap_KC = new VanillaChunkHashMap(custom);
+        if (!checkChunksExist(-1, 5, 0, 0, 5, 31) || hooks != 1) throw new AssertionError("custom delegate");
+        provider.loadedChunkHashMap_KC = new VanillaChunkHashMap(chunks) {
+            @Override public ChunkBlockHashMap rawThermos() { getters++; return custom; }
+        };
+        if (checkChunksExist(-1, -4, 0, 0, -1, 31) || checkChunksExist(-1, 256, 0, 0, 300, 31)
+                || getters != 0 || hooks != 1) throw new AssertionError("vertical early return");
+        if (!checkChunksExist(-1, -3, 0, 0, 0, 31) || getters != 1 || hooks != 2 || visits != 3)
+            throw new AssertionError("custom wrapper");
+    }
+
+    public static void main(String[] args) {
+        new ChunkDispatchTest().verify();
+        System.out.println("PASS: merged World range checks, virtual hooks, boundaries and encounter order");
+    }
+}

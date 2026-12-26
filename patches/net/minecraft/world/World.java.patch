@@ -586,9 +586,9 @@
  
 -            return true;
 +                ChunkProviderServer cps = (ChunkProviderServer) this.chunkProvider;
-+                if (thermos.wrapper.ChunkBlockHashMap.RANGE_CHECKS)
-+                    return cps.loadedChunkHashMap_KC.rawThermos().containsRange(p_72904_1_, p_72904_3_, p_72904_4_, p_72904_6_);
-+
++                thermos.wrapper.VanillaChunkHashMap nutTable = cps.loadedChunkHashMap_KC;
++                if (thermos.wrapper.VanillaChunkHashMap.nutDirectRange(nutTable))
++                    return nutTable.rawThermos().containsRange(p_72904_1_, p_72904_3_, p_72904_4_, p_72904_6_);
 +                ArrayList<int[]> st = new ArrayList<int[]>();
 +                st.ensureCapacity((p_72904_4_ - p_72904_1_+1) * (p_72904_6_ - p_72904_3_ + 1));
 +
