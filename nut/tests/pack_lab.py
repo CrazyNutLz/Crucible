@@ -1137,7 +1137,7 @@ if __name__ == "__main__":
     parser.add_argument("--tick-series", action="store_true", help="ordered tick durations in the local lab log")
     parser.add_argument("--trial-allocations", action="store_true", help="ordinary tick allocation counters by trial arm")
     parser.add_argument("--tick-trial", choices=("control", "worldListeners", "chunkSlots",
-                                                "smallEntityQueries", "hopperOwners"),
+                                                "smallEntityQueries", "hopperOwners", "sparseChunks"),
                         help="interleave two implementations on ordinary ticks, diagnostic only")
     parser.add_argument("--trial-seed", type=int, default=1, help="opposite signs reverse assignments")
     parser.add_argument("--save-energy-cells", action="store_true", help="include loaded finite AE2 energy cells in full saves")
@@ -1204,6 +1204,7 @@ if __name__ == "__main__":
     require(not args.trial_allocations or args.tick_trial, "allocation accounting needs an isolated tick trial")
     require(not args.tick_trial or args.watch_io and args.cpu_report and 100 <= args.period <= 12000
             and 0 < abs(args.trial_seed) <= 2147483647 and not args.record_ticks and not args.profile_stride
+            and not (args.tick_trial == "sparseChunks" and not args.stock_tables)
             and not (args.tick_trial == "worldListeners" and args.world_listeners)
             and not (args.tick_trial == "hopperOwners" and args.hopper_owners)
             and not (args.tick_trial == "smallEntityQueries" and args.small_entity_queries)
@@ -1243,8 +1244,8 @@ if __name__ == "__main__":
     require(0 <= args.machines <= 2048 and args.machines * args.dimensions <= 8192, "invalid GT load")
     require(not args.large_industry or args.industrial_lines and args.span_industry and args.base
             and args.cpu_report and args.watch_io, "large line test requires a base, signed chunks and resource observations")
-    require(not args.ticket_industry or args.span_industry and args.base and args.period >= 100,
-            "industrial tickets need a base, signed chunk layout and time for anchor setup")
+    require(not args.ticket_industry or args.span_industry and args.period >= 100,
+            "industrial tickets need signed chunk layout and time for anchor setup")
     require(not args.span_industry or args.industrial_lines >= 3, "spanning requires at least three lines")
     require(not args.seed_industry or args.industrial_lines and args.base, "seed industry needs a marker-only base")
     args.build_industry = bool(args.industrial_lines and (args.seed_industry or not args.base))

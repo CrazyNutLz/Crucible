@@ -43,6 +43,28 @@ public final class ChunkMapTest {
         if (actual.hasNext() || !Arrays.equals(a._states, b._states)) throw new AssertionError("state");
     }
 
+    static void resetExternal() throws Exception {
+        // Re-read a smaller table into a logically empty object with a high tombstone.
+        TLongShortHashMap fixture = map(false, 1);
+        java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+        try (java.io.ObjectOutputStream out = new java.io.ObjectOutputStream(bytes)) {
+            fixture.writeExternal(out);
+        }
+        TLongShortHashMap a = map(false, 3250), b = map(true, 3250);
+        for (TLongShortHashMap m : new TLongShortHashMap[]{a, b}) {
+            m.put(1737L, (short) 1);
+            m.remove(1737L);
+            try (java.io.ObjectInputStream in = new java.io.ObjectInputStream(
+                    new java.io.ByteArrayInputStream(bytes.toByteArray()))) {
+                m.readExternal(in);
+            }
+            m.clear();
+            m.put(-1737L, (short) 9);
+        }
+        compare(a, b, false);
+        System.out.println("PASS: smaller external Trove table drops previous tombstones");
+    }
+
     static void verify() {
         Random r = new Random(88142);
         for (int initial : new int[]{1, 200, 3250}) {
@@ -129,8 +151,9 @@ public final class ChunkMapTest {
         }
     }
 
-    public static void main(String[] args) {
+    public static void main(String[] args) throws Exception {
         verify();
+        resetExternal();
         if (args.length > 0) benchmark();
     }
 }

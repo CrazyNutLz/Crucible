@@ -470,7 +470,9 @@ public final class InventoryProbe extends JavaPlugin implements Listener, Runnab
     @Override public void run() {
         try {
             boolean seed = !ready && Boolean.getBoolean("nut.lab.seed");
-            check(seed);
+            // Ticketed lines are built one task after the anchors. On a fresh
+            // boot, verify the existing marker chests on that second visit.
+            check(seed && industry == null);
             if (industrialLines > 0 && (!ready || names.contains(Bukkit.getWorlds().get(0).getName()))) {
                 int round = ready ? rounds + 1 : 0;
                 boolean build = !ready && Boolean.getBoolean("nut.lab.buildIndustry");

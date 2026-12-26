@@ -16,11 +16,15 @@ public final class ActiveChunkMap extends TLongShortHashMap {
     private static final long serialVersionUID = 1L;
     private static final boolean ENABLED = Boolean.parseBoolean(System.getProperty("nut.sparseChunks", "false"));
 
+    // An interleaved lab run tracks insertions in both arms. Only the iterator
+    // and clear algorithm vary. Stock production still creates the exact Trove class.
+    private static final boolean TRIAL = TickTrial.testing("sparseChunks");
+
     // Include tombstones: clear must restore FREE for those slots too.
     private final transient BitSet touched = new BitSet();
 
     public static TLongShortHashMap create(int capacity) {
-        return ENABLED ? new ActiveChunkMap(capacity)
+        return ENABLED || TRIAL ? new ActiveChunkMap(capacity)
                 : new TLongShortHashMap(capacity, 0.7f, Long.MIN_VALUE, Short.MIN_VALUE);
     }
 
@@ -30,6 +34,14 @@ public final class ActiveChunkMap extends TLongShortHashMap {
 
     public ActiveChunkMap(int capacity) {
         super(capacity, 0.7f, Long.MIN_VALUE, Short.MIN_VALUE);
+    }
+
+    @Override
+    protected int setUp(int capacity) {
+        // readExternal can replace the table on a previously used instance.
+        // Trove also calls this from its constructor before field initialization.
+        if (touched != null) touched.clear();
+        return super.setUp(capacity);
     }
 
     @Override
@@ -45,9 +57,14 @@ public final class ActiveChunkMap extends TLongShortHashMap {
         super.rehash(capacity); // Trove 3.0.3 reinserts live keys through insertKey
     }
 
+    private boolean bulk() {
+        return (TRIAL && !TickTrial.enabled("sparseChunks", false))
+                || capacity() - _free > capacity() / 16;
+    }
+
     @Override
     public void clear() {
-        if (capacity() - _free > capacity() / 16) {
+        if (bulk()) {
             super.clear();
         } else {
             for (int i = touched.nextSetBit(0); i >= 0; i = touched.nextSetBit(i + 1)) {
@@ -63,7 +80,7 @@ public final class ActiveChunkMap extends TLongShortHashMap {
 
     @Override
     public TLongShortIterator iterator() {
-        return capacity() - _free > capacity() / 16 ? super.iterator() : new SparseIterator();
+        return bulk() ? super.iterator() : new SparseIterator();
     }
 
     private final class SparseIterator implements TLongShortIterator {

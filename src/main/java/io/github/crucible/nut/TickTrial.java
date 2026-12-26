@@ -19,7 +19,7 @@ public final class TickTrial {
         String feature = System.getProperty("nut.lab.trial", "");
         if (feature.isEmpty()) return null;
         int window = Integer.getInteger("nut.tickReport", 0);
-        if (!("worldListeners".equals(feature) || "control".equals(feature)
+        if (!("worldListeners".equals(feature) || "control".equals(feature) || "sparseChunks".equals(feature)
                 || "smallEntityQueries".equals(feature) || "hopperOwners".equals(feature)
                 || "chunkSlots".equals(feature) && Boolean.getBoolean("nut.compactChunkIndex"))
                 || window < 100 || window > 12000 || Boolean.getBoolean("nut." + feature)) {
