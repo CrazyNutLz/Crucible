@@ -81,7 +81,7 @@ public final class ChunkRangeTest {
                 throw new AssertionError("custom map");
             }
         });
-        boolean direct = Boolean.parseBoolean(System.getProperty("nut.rangeChecks", "true"));
+        boolean direct = Boolean.parseBoolean(System.getProperty("nut.rangeChecks", "false"));
         if (VanillaChunkHashMap.nutDirectRange(normal) != direct
                 || VanillaChunkHashMap.nutDirectRange(normal.thisIsNotMyRealFace()) != direct
                 || VanillaChunkHashMap.nutDirectRange(alternate) || VanillaChunkHashMap.nutDirectRange(delegate)

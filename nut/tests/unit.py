@@ -102,6 +102,7 @@ with tempfile.TemporaryDirectory() as temp:
     run_test("nut.tests.ChunkTickOrder")
     run_test("ChunkMapTest", flags=["-Dnut.sparseChunks=false"])
     run_test("ChunkMapTest", flags=["-Dnut.sparseChunks=true"])
+    run_test("SparseStorageTest")
     run_test("ChunkMapTest", *(["bench"] if len(sys.argv) > 3 else []))
     with tempfile.TemporaryDirectory(dir=temp, prefix="nut-pack-") as sandbox:
         Path(sandbox, ".isolated").touch()
@@ -189,8 +190,10 @@ final class WorldQueryFixture {
                     "-Dnut.packetBuffers=true", "-Dnut.packetInputs=true"])
     run_test("ChunkRangeTest", *(["bench"] if len(sys.argv) > 3 else []), classpath=dev_cp)
     run_test("ChunkRangeTest", flags=["-Dnut.rangeChecks=false"], classpath=dev_cp)
+    run_test("ChunkRangeTest", flags=["-Dnut.rangeChecks=true"], classpath=dev_cp)
     run_test("ChunkDispatchTest", classpath=dev_cp)
     run_test("ChunkDispatchTest", flags=["-Dnut.rangeChecks=false"], classpath=dev_cp)
+    run_test("ChunkDispatchTest", flags=["-Dnut.rangeChecks=true"], classpath=dev_cp)
     run_test("ChunkRangeTest", flags=["-Dnut.compactChunkIndex=true"], classpath=dev_cp)
     region_cp = dev_cp + os.pathsep + str(next(libs.rglob("jopt-simple-4.5.jar")))
     for mode in ("true", "false"):

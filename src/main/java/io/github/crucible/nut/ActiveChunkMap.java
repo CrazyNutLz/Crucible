@@ -29,6 +29,11 @@ public final class ActiveChunkMap extends TLongShortHashMap {
     private static final int DENSE_LIMIT = 4;
     private transient int denseRuns;
 
+    // Trove allocates zeroed arrays, then fills *all* slots with its own
+    // no-entry sentinels on clear. Match that first fill after any replacement,
+    // including for the public _set array and slots never used by a live key.
+    private transient boolean clearedBacking;
+
     public static TLongShortHashMap create(int capacity) {
         return ENABLED || TRIAL ? new ActiveChunkMap(capacity)
                 : new TLongShortHashMap(capacity, 0.7f, Long.MIN_VALUE, Short.MIN_VALUE);
@@ -47,6 +52,7 @@ public final class ActiveChunkMap extends TLongShortHashMap {
         // readExternal can replace the table on a previously used instance.
         // Trove also calls this from its constructor before field initialization.
         denseRuns = 0;
+        clearedBacking = false;
         if (touched != null) touched.clear();
         return super.setUp(capacity);
     }
@@ -59,7 +65,16 @@ public final class ActiveChunkMap extends TLongShortHashMap {
     }
 
     @Override
+    protected void removeAt(int slot) {
+        // Trove's value view can visit a free sentinel slot without having
+        // inserted a key there. Preserve its result and clear that tombstone too.
+        if (_states[slot] == FREE) clearedBacking = false;
+        super.removeAt(slot);
+    }
+
+    @Override
     protected void rehash(int capacity) {
+        clearedBacking = false;
         touched.clear();
         super.rehash(capacity); // Trove 3.0.3 reinserts live keys through insertKey
     }
@@ -77,8 +92,9 @@ public final class ActiveChunkMap extends TLongShortHashMap {
         // Keep both trial arms tracking the same writes. Only switch modes
         // after clearing the entire previous table, never while it is live.
         int next = !TRIAL && dense() ? Math.min(DENSE_LIMIT, denseRuns + 1) : 0;
-        if (bulk()) {
+        if (!clearedBacking || bulk()) {
             super.clear();
+            clearedBacking = true;
         } else {
             for (int i = touched.nextSetBit(0); i >= 0; i = touched.nextSetBit(i + 1)) {
                 _set[i] = no_entry_key;
