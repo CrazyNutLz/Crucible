@@ -33,14 +33,15 @@ def checkpoints(text, prefix):
     return [dict(re.findall(r"(\w+)=(\S+)", row)) for row in text.splitlines() if "NutMatrix " + prefix in row]
 
 
-def audited(text, step, limit):
+def audited(text, step, limit, restart_recommended=False):
+    check(not restart_recommended or step == 2, "cold run must reuse the first stopped RC copy")
     check(step in (1, 2, 3) and 7200 <= limit <= 72000 and limit % 1200 == 0, "run limits")
     beats = [390, *range(700, limit, 400)]
     rows = checkpoints(text, "audit table=")
     check([int(r["tick"]) for r in rows] == beats, "missing or reordered tick audit")
     initial, final = inventory(step - 1), inventory(step)
     previous = initial
-    table = "ActiveChunkMap" if step == 1 else "TLongShortHashMap"
+    table = "ActiveChunkMap" if step == 1 or restart_recommended else "TLongShortHashMap"
     for t, row in zip(beats, rows):
         count = 9 * (COUNT + len(AUX) + (35 if 700 <= t < 1130 else 0))
         check(row["table"] == table and int(row["forced"]) == count, "active table or forced footprint")
@@ -101,7 +102,7 @@ def network_history(text, step, limit):
     return rows, sum(expected)
 
 
-def validate_run(console, reference, folder, prior, step, limit):
+def validate_run(console, reference, folder, prior, step, limit, restart_recommended=False):
     check(console.count("NutMatrix ready pass=") == console.count("NutMatrix COMPLETE pass=") == 1, "incomplete probe")
     check(f"NutMatrix ready pass={step} " in console and f"NutMatrix COMPLETE pass={step} " in console,
           "unrecognized restart")
@@ -111,8 +112,9 @@ def validate_run(console, reference, folder, prior, step, limit):
           report_matrix.startup_signature(console.split("NutMatrix ready pass=")[0]), "different startup errors")
     report_matrix.clean_run(console.replace("NutMatrix ready pass=", "NutMatrix ready mode="))
     compat = {1: ["inventory", "detachedWatcher"], 2: ["inventory", "charge", "worldEdit"], 3: []}
-    check(re.findall(r"NutCompat PASS (\w+)", console) == compat[step], "incomplete compatibility run")
-    audit = audited(console, step, limit)
+    expected = compat[1] if restart_recommended else compat[step]
+    check(re.findall(r"NutCompat PASS (\w+)", console) == expected, "incomplete compatibility run")
+    audit = audited(console, step, limit, restart_recommended)
     transfers(console, step, limit)
     rows, amount = network_history(console, step, limit)
     args = SimpleNamespace(dimensions=NETWORKS, ae_lines=LINES, ae_items=BATCH, ae_standard=False,
@@ -157,10 +159,20 @@ def check_stop_charge(samples, d, clock, cells):
         check(0 < charge == last - (clock - c + 1) * 87.34375, "wrong final ME charge")
 
 
-def grids(folder, console, backup):
+def final_readings(console):
+    before, stop, after = console.partition("Stopping server")
+    segment, save, later = after.partition("Saving worlds")
+    check(stop and save and "NutProbe aeStopping " not in before and "NutProbe aeStopping " not in later,
+          "expected AE readings strictly between plugin disable and saving")
+    return ae_check.states(segment, NETWORKS, LINES, 16000000, "aeStopping")
+
+
+def grids(folder, console, backup, restart_recommended=False):
     world = folder / "World"
     ids = ae_check.registry(world, False)
     positions = observed_saves(console)
+    stopping = final_readings(console) if restart_recommended else None
+    check(not restart_recommended or not backup, "cannot apply a stop observation to a backup")
     links = checkpoints(console, "wireless round=")[-1]
     check((links["dynamo"], links["hatch"]) == ("15040", "207"), "wireless endpoint IDs")
     total = exact = 0
@@ -175,6 +187,10 @@ def grids(folder, console, backup):
         else:
             check(not backup, f"missing backup save checkpoint {d} at {clock}")
             check_stop_charge(positions, d, clock, values)
+        if stopping is not None:
+            check(stopping[d] == (clock, values), f"shutdown sample differs from saved AE cell at {d}")
+            check((d, clock) not in positions, "unexpected duplicate shutdown checkpoint")
+            exact += LINES
         total += sum(values)
     wireless_check.validate_map(world, 32)
     return dict(energy=total, exactCellsAtSave=exact, predictedOnly=NETWORKS * LINES - exact,

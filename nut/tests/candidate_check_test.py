@@ -54,6 +54,19 @@ class FixtureTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             c.check_stop_charge(snapshots, 1, 1233, cells)
 
+    def test_final_readings(self):
+        readings = [f"NutProbe aeStopping index={d} clock={50 + d} energy=1,2,3,4,5,6,7,8"
+                    for d in range(16)]
+        lines = ["Stopping server", *readings, "Saving worlds"]
+        self.assertEqual(c.final_readings("\n".join(lines))[15], (65, list(range(1, 9))))
+        for broken in (lines[1:], lines[:-1], [readings[0], *lines], [*lines, readings[-1]]):
+            with self.assertRaises(ValueError):
+                c.final_readings("\n".join(broken))
+        with self.assertRaisesRegex(RuntimeError, "missing ME save events"):
+            c.final_readings("\n".join([*lines[:3], *lines[4:]]))
+        with self.assertRaisesRegex(RuntimeError, "bad saved ME event"):
+            c.final_readings("\n".join([*lines[:3], *lines[2:]]))
+
     def test_radio_windows(self):
         def trace(step):
             def portion(tick):
@@ -88,6 +101,12 @@ class FixtureTest(unittest.TestCase):
                         f"input={supply} minSaves={tick // 400} maxSaves={tick // 400} tick={tick}")
         text = "\n".join(rows)
         self.assertEqual(len(c.audited(text, 1, 7200)), 18)
+        restart = text.replace("items=53504", "items=67840").replace("37120", "53504").replace("16384", "14336")
+        self.assertEqual(len(c.audited(restart, 2, 7200, True)), 18)
+        with self.assertRaises(ValueError):
+            c.audited(restart, 2, 7200)
+        with self.assertRaises(ValueError):
+            c.audited(text, 1, 7200, True)
         for damage in (text.replace("2637", "2322"), text.replace("53504", "53503"),
                        text.replace("ActiveChunkMap", "TLongShortHashMap"),
                        text.replace("minSaves=17", "minSaves=0"), text + "\n" + rows[-1]):

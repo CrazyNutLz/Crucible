@@ -28,7 +28,7 @@ public final class CandidateProbe extends JavaPlugin implements Runnable, Listen
     private final long[] clocks = new long[sites.length];
     private final int[] saves = new int[sites.length];
     private int tick, pass, limit, total, added;
-    private boolean done, grids;
+    private boolean done, grids, restartRecommended;
     private Path root;
     private IndustrialProbe gt;
     private AeProbe ae;
@@ -75,6 +75,14 @@ public final class CandidateProbe extends JavaPlugin implements Runnable, Listen
                     && Integer.getInteger("nut.lab.aePorts", 0) == 4 && !Boolean.getBoolean("nut.lab.aeStandard")
                     && Integer.getInteger("nut.tickReport", 0) == 1200, "not a candidate lab");
             pass = Integer.parseInt(marker(".pass"));
+            restartRecommended = Boolean.getBoolean("nut.lab.restartRecommended");
+            if (restartRecommended) {
+                need(pass == 2 && Boolean.getBoolean("nut.sparseChunks")
+                        && Boolean.getBoolean("nut.bulkRegionHeaders")
+                        && Boolean.getBoolean("nut.lab.detachedWatcher")
+                        && !Boolean.getBoolean("nut.legacyWorldUpdates")
+                        && !Boolean.getBoolean("nut.enderZooChargeRead"), "wrong restart profile");
+            }
             limit = Integer.getInteger("nut.lab.limit", 0);
             need(pass >= 1 && pass <= 3 && limit >= 7200 && limit <= 72000 && limit % 1200 == 0,
                     "unknown run");
@@ -159,7 +167,7 @@ public final class CandidateProbe extends JavaPlugin implements Runnable, Listen
         Field cb = type("net.minecraft.world.World").getDeclaredField("activeChunkSet_CB");
         cb.setAccessible(true);
         Class<?> map = type("com.google.common.collect.Multimap");
-        String table = pass == 1 ? "ActiveChunkMap" : "TLongShortHashMap";
+        String table = pass == 1 || restartRecommended ? "ActiveChunkMap" : "TLongShortHashMap";
         int forced = 0, made = 0, low = Integer.MAX_VALUE, high = 0;
         for (int d = 0; d < sites.length; ++d) {
             World w = world(d);
@@ -247,6 +255,24 @@ public final class CandidateProbe extends JavaPlugin implements Runnable, Listen
                 log("COMPLETE pass=" + pass + " worlds=" + Bukkit.getWorlds().size());
                 done = true;
             }
+        }
+    }
+
+    @Override public void onDisable() {
+        if (!restartRecommended || !done || !grids || tick != limit - 100) return;
+        try {
+            // stopServer disables plugins immediately before saving. Only
+            // observe grids in place. Never reload an absent world or chunk.
+            need(Bukkit.isPrimaryThread() && Bukkit.getOnlinePlayers().isEmpty(), "shutdown guard");
+            for (int d = 0; d < NETWORKS; ++d) {
+                World w = world(d);
+                need(w.isChunkLoaded(0, 0), "missing shutdown grid");
+                String row = ae.checkpoint(w, false);
+                need(row != null, "missing shutdown charge");
+                getLogger().info(row.replace("NutProbe aeStored ", "NutProbe aeStopping "));
+            }
+        } catch (Throwable t) {
+            fail(t);
         }
     }
 
