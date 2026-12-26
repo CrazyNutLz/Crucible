@@ -41,9 +41,42 @@ public final class WorldSaveBatch implements AutoCloseable {
     private long level, chunkProvider, fml;
     private boolean complete, eligible;
 
+    // shutdown calls the virtual saveAllWorlds(false) just like other verbose callers.
+    // Match only its own outer pass, once, on this thread and this server.
+    private static final boolean MERGE_SHUTDOWN = MERGE && Boolean.getBoolean("nut.mergeShutdownConfigs");
+    private static final ThreadLocal<Shutdown> SHUTDOWN = new ThreadLocal<>();
+
+    public static final class Shutdown implements AutoCloseable {
+        private final Object server;
+        private boolean claimed;
+
+        private Shutdown(Object server) {
+            this.server = server;
+            SHUTDOWN.set(this);
+        }
+
+        @Override public void close() {
+            SHUTDOWN.remove();
+        }
+    }
+
+    public static Shutdown shutdown(Object server) {
+        if (!MERGE_SHUTDOWN || server == null || SHUTDOWN.get() != null
+                || CURRENT.get() != null || UNLOAD.get() != null) return null;
+        return new Shutdown(server);
+    }
+
     public WorldSaveBatch(boolean silent) {
-        // Crucible uses a silent pass for periodic saves. Keep verbose shutdown saves inline.
-        merge = silent && MERGE;
+        this(silent, null);
+    }
+
+    public WorldSaveBatch(boolean silent, Object server) {
+        Shutdown stop = !silent && MERGE_SHUTDOWN && server != null ? SHUTDOWN.get() : null;
+        boolean closing = stop != null && stop.server == server && !stop.claimed
+                && previous == null && UNLOAD.get() == null;
+        if (closing) stop.claimed = true;
+        merge = silent ? MERGE : closing;
+        // Keep registry/list packing, ticket comparisons and handoff exclusive to silent saves.
         if (HANDOFF != null) {
             eligible = silent && previous == null && UNLOAD.get() == null;
             if (previous != null) previous.eligible = false;

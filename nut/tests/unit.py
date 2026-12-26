@@ -138,6 +138,7 @@ final class WorldQueryFixture {
                     "-cp", listener_cp, "-d", temp, queries, *sorted((root / "nut/tests/dev").glob("*Test.java"))],
                    cwd=temp, check=True)
     run_test("HookShapeTest", str(dev), str(jar), classpath=listener_cp)
+    run_test("WatcherInventoryTest", classpath=dev_cp)
     hopper_cp = dev_cp + os.pathsep + str(next(libs.rglob("fastutil-*.jar")))
     for mode in ("false", "true"):
         run_test("HopperOwnersTest", classpath=hopper_cp,
@@ -207,7 +208,10 @@ final class WorldQueryFixture {
         run_test("io.github.crucible.nut.RegistryHandoffTest", classpath=dev_cp,
                  flags=["-Dnut.packItemData=true", "-Dnut.packUnloadItemData=true", "-Dnut.saveTimings=false",
                         "-Dnut.directRegistryCheck=" + mode, "-Dnut.carryRegistry=" + mode])
-    for flags in ([], ["-Dnut.mergeWorldConfigs=false", "-Dnut.saveTimings=false"]):
+    for flags in ([], ["-Dnut.mergeWorldConfigs=false", "-Dnut.saveTimings=false"],
+                  ["-Dnut.mergeShutdownConfigs=true", "-Dnut.saveTimings=false",
+                   "-Dnut.packItemData=true", "-Dnut.packSaveLists=true", "-Dnut.compareEmptyTickets=true"],
+                  ["-Dnut.mergeShutdownConfigs=true", "-Dnut.mergeWorldConfigs=false", "-Dnut.saveTimings=false"]):
         with tempfile.TemporaryDirectory(dir=temp) as run:
             output = subprocess.check_output(["java", *flags, "-cp", cp, "BatchTest"], cwd=run, text=True,
                                              encoding="utf-8", errors="replace")

@@ -29,9 +29,12 @@ public final class YamlBench {
                 worlds[i][j] = new WorldConfig("world" + i, cfg[j]);
             }
         }
+        boolean shutdown = Boolean.getBoolean("nut.mergeShutdownConfigs");
+        Object server = new Object();
         for (int round = 0; round < 4; round++) {
-            for (boolean silent : new boolean[]{false, true}) {
-                try (WorldSaveBatch batch = new WorldSaveBatch(silent)) {
+            for (boolean candidate : new boolean[]{round % 2 == 1, round % 2 == 0}) {
+                try (WorldSaveBatch.Shutdown stop = shutdown && candidate ? WorldSaveBatch.shutdown(server) : null;
+                        WorldSaveBatch batch = new WorldSaveBatch(candidate && !shutdown, server)) {
                     for (int i = 0; i < worlds.length; ++i) {
                         batch.worldSaved(i, WorldSaveBatch.now(), WorldSaveBatch.now());
                         for (WorldConfig config : worlds[i]) batch.save(config);
