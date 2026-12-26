@@ -7,7 +7,7 @@ from report_matrix import summary
 
 class TestSyntheticClocks(unittest.TestCase):
     def test_numeric_round_trip_and_corruption(self):
-        clock = SimpleNamespace(starts=[0, 20, 40], work=[10, 12, 200], secret="DO-NOT-EXPORT")
+        clock = SimpleNamespace(starts=[0, 20, 40], work=[10, 12, 200], ignoredLabel="DO-NOT-EXPORT")
         data = t.encode(clock)
         self.assertEqual(t.decode(data, 3), ([10, 12, 200], [0, 20, 20]))
         self.assertNotIn("DO-NOT-EXPORT", data)
