@@ -55,6 +55,16 @@ class MatrixTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             m.ordinary_cycles(samples[:10] + [(165, 0)] + samples[11:], pace, 0, 1)
 
+    def test_reject_recovered_failure(self):
+        ok = "ERROR] earlier startup\nNutMatrix ready mode=matrix\n"
+        m.clean_run(ok + "Save complete.")
+        for failure in ("ERROR]", "FATAL]", "AccessDeniedException", "Failed to write data"):
+            with self.assertRaises(ValueError):
+                m.clean_run(ok + failure + "\nSave complete.\nStopping server")
+        for bad in ("", ok + ok):
+            with self.assertRaises(ValueError):
+                m.clean_run(bad)
+
     def test_incompatible_pair(self):
         base = dict(stage="empty.0", label="A", count=800, first=401, n=0, worlds=54)
         with self.assertRaises(ValueError):

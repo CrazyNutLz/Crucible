@@ -25,6 +25,29 @@ class TestProfile(unittest.TestCase):
             with self.assertRaises(ValueError):
                 r.counters(path, [{"stage": "run"}])
 
+    def test_barrier_boundaries(self):
+        windows = [{"stage": "early"}, {"stage": "setup"}]
+        row = ("[NutClock] window=1\n[NutFlush] waitNs=46000000 clearNs=4000000 anvilCalls=2 "
+               "anvilNs=42000000 otherCalls=1 otherNs=4000000 interrupted=false")
+        self.assertEqual(r.flushes(row, windows)[0]["stage"], "setup")
+        for bad in (row.replace("46000000", "45999999"), row.replace("42000000", "42000001"),
+                    row.replace("false", "unavailable"), row.replace("anvilCalls=2", "anvilCalls=-1")):
+            with self.assertRaises(ValueError):
+                r.flushes(bad, windows)
+        with self.assertRaises(ValueError):
+            r.flushes(row, windows[:1])
+
+    def test_weight_is_bytes(self):
+        pace = SimpleNamespace(offsets=[100], starts=list(range(0, 4000, 10)), work=[6] * 400)
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "frame.tsv"
+            rows = ("4080\tObjectAllocationSample\tmain\t4096\t[I\tArrayList.add World.func_72904_c\n"
+                    "4085\tObjectAllocationSample\tmain\t512\t[I\tWorld.func_72904_c\n")
+            path.write_text(rows, "utf8")
+            result, = r.jfr([path], [{"stage": "anchor.256"}], pace)
+            self.assertEqual((result["category"], result["samples"]), ("rangeCheck", 2))
+            self.assertEqual((result["weightedBytes"], result["durationMs"]), (4608, 0))
+
     def test_join_keeps_events_on_one_side_of_boundary(self):
         pace = SimpleNamespace(offsets=[100], starts=list(range(0, 4000, 10)), work=[6] * 400)
         with TemporaryDirectory() as folder:

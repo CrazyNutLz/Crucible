@@ -75,6 +75,12 @@ def category(trace, group):
                 return cat
         return "otherIO"
     for match, cat in (("RegistryBatch", "registry"), ("GameData.buildItemDataList", "registryBuild"),
+                       ("World.func_72904_c", "rangeCheck"), ("ChunkBlockHashMap.", "chunkTable"),
+                       ("LongHashSet.contains", "unloadLookup"), ("LightingEngine.", "lighting"),
+                       ("ActiveChunkMap.", "activeMap"), ("ForgeChunkManager.getPersistentChunksFor", "tickets"),
+                       ("MTECable.transferElectricity", "cable"), ("BaseMetaTileEntity.", "gtTile"),
+                       ("BaseMetaPipeEntity.", "gtPipe"), ("TileEntityHopper.", "hopper"),
+                       ("EnergyNetLocal.", "ic2Net"), ("TickProfile.", "instrumentation"),
                        ("func_71267_a", "savePass"), ("func_75734_a", "flushWait"),
                        ("nut.test.", "probe"), ("onPreWorldTick", "worldStart"),
                        ("onPostWorldTick", "worldEnd"), ("func_72939_s", "entityAndTile"),
@@ -97,7 +103,7 @@ def jfr(segments, windows, pace):
         save = pace.starts[PERIOD*i + PERIOD-1] + offset
         end = save + pace.work[PERIOD*i + PERIOD-1]
         ranges.append((first, save, end, window["stage"]))
-    groups, durations = Counter(), Counter()
+    groups, durations, allocated = Counter(), Counter(), Counter()
     for file in segments:
         with Path(file).open(encoding="utf8") as inp:
             for line in inp:
@@ -112,11 +118,37 @@ def jfr(segments, windows, pace):
                         kind = "save" if time >= save else "normal"
                         key = i, stage, kind, role, event, bucket
                         groups[key] += 1
-                        if event not in {"ObjectAllocationSample", "NativeMethodSample", "ExecutionSample"}:
+                        if event == "ObjectAllocationSample":
+                            allocated[key] += int(value)
+                        elif event not in {"NativeMethodSample", "ExecutionSample"}:
                             durations[key] += int(value)
                         break
     return [dict(window=k[0], stage=k[1], period=k[2], thread=k[3], event=k[4], category=k[5],
-                 samples=v, durationMs=durations[k] / 1e6) for k, v in sorted(groups.items())]
+                 samples=v, durationMs=durations[k] / 1e6, weightedBytes=allocated[k])
+            for k, v in sorted(groups.items())]
+
+
+def flushes(text, windows):
+    # A slow flush precedes the NutClock at the end of the current 400 ticks.
+    result = []
+    index = 0
+    for line in text.splitlines():
+        if "[NutClock] window=" in line:
+            index += 1
+        if "[NutFlush] waitNs=" not in line:
+            continue
+        check(index < len(windows), "flush outside observation")
+        value, = rows(line, "[NutFlush] waitNs=")
+        row = dict(window=index + 1, stage=windows[index]["stage"])
+        for k in ("waitNs", "clearNs", "anvilCalls", "anvilNs", "otherCalls", "otherNs"):
+            row[k] = int(value[k])
+            check(row[k] >= 0, "negative timing")
+        check(row["waitNs"] + row["clearNs"] >= 50_000_000, "unexpected short barrier")
+        check(row["anvilNs"] + row["otherNs"] <= row["waitNs"], "overlapping writer callbacks")
+        check(value["interrupted"] in ("true", "false"), "unknown interrupt state")
+        row.update(interrupted=value["interrupted"])
+        result.append(row)
+    return result
 
 
 def report(folder, label, counter_file, segments, dest):
@@ -130,4 +162,7 @@ def report(folder, label, counter_file, segments, dest):
     for name, records in [("phases", phases), ("detail", details), ("timers", times), ("jfr", samples)]:
         check(records, "empty " + name)
         write(dest / (name + ".csv"), records)
+    events = flushes(text.split("NutMatrix ready mode=")[-1], windows)
+    if events:
+        write(dest / "flushes.csv", events)
     return len(frames), len(times), len(samples)

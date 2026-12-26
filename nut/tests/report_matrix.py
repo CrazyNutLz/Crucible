@@ -217,6 +217,12 @@ def analyze(folder, label, partial=False):
         r.update(summary(all_ns))
         r.update({"ordinary" + k[0].upper() + k[1:]: v for k, v in summary(normal).items()})
         r.update(per_meter(m))
+        # Start-to-start intervals expose scheduler changes that can otherwise
+        # masquerade as TPS improvements. The final save has no known next start.
+        gaps = report_pacing.groups(pace, report_pacing.span(pace, first, end))
+        usual = summary(gaps["after_ordinary"])
+        r.update(gapP50Ms=usual["p50Ms"], gapP95Ms=usual["p95Ms"],
+                 gapMeanMs=usual["meanMs"], outsideP50Ms=summary(gaps["outside_body"])["p50Ms"])
         r.update(ordinary_cycles(cycles, pace, first, end))
         r.update(environment(resources, start_ns, end_ns))
         r["saveMeanMs"] = statistics.fmean(f[-1] for f in frames[first:end]) / 1e6
@@ -250,7 +256,12 @@ def deltas(a, b):
     diff["mismatch"] = ",".join(k for k in ("loaded", "loadedEnd", "tiles", "tilesEnd", "entities", "entitiesEnd",
                                            "idle1200", "idle1200End", "scheduled", "scheduledEnd") if a[k] != b[k])
     for key in ("meanMs", "ordinaryMeanMs", "p95Ms", "p99Ms", "maxMs", "privateWorldMs", "normalKiB",
-                "saveMeanMs", "saveMiB", "normalCpuMs", "processCpuMs", "rssMiB"):
+                "saveMeanMs", "saveMiB", "normalCpuMs", "processCpuMs", "rssMiB",
+                "ordinaryP95Ms", "ordinaryP99Ms", "ordinaryMaxMs", "ordinaryOver50", "over50", "gcMs",
+                "heapPeakMiB", "estimatedProcessMCycles"):
+        if a[key] is None or b[key] is None:
+            diff[key + "Saved"] = diff[key + "SavedPct"] = None
+            continue
         diff[key + "Saved"] = a[key] - b[key]
         diff[key + "SavedPct"] = (a[key] - b[key]) * 100 / a[key] if a[key] else None
     return diff
@@ -262,6 +273,14 @@ def write(path, data):
         writer.writeheader()
         for row in data:
             writer.writerow({k: (round(v, 6) if isinstance(v, float) else v) for k, v in row.items()})
+
+
+def clean_run(text):
+    # A later successful explicit save can hide a rejected asynchronous write.
+    check(text.count("NutMatrix ready mode=") == 1, "missing or duplicate startup")
+    tail = text.split("NutMatrix ready mode=")[1]
+    for marker in ("ERROR]", "FATAL]", "Exception", "Failed to write data", "NutMatrix FAILED"):
+        check(marker not in tail, "post-start anomaly " + marker)
 
 
 def compare(folder, labels):
@@ -280,6 +299,7 @@ def compare(folder, labels):
         check(inputs == reference and config == fixed, "unmatched input hashes or JVM flags")
         status = json.loads((folder / (label + ".results.json")).read_text())
         check(status["probe"] == inputs["plugins"]["DimensionMatrixProbe.jar"], "changed probe")
+        clean_run((folder / (label + ".log")).read_text("utf8", errors="replace"))
         result, windows = analyze(folder, label)
         group.append(result)
         out.extend(result)

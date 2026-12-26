@@ -88,7 +88,8 @@ public final class MatrixCounters {
         if (ticks == 0) return;
         String name = work.getClass().getName();
         State s = locals.get();
-        s.task = name.equals("net.minecraft.world.chunk.storage.AnvilChunkLoader") ? ANVIL_TASK :
+        final String loader = "net.minecraft.world.chunk.storage.AnvilChunkLoader";
+        s.task = (name.equals(loader) || name.startsWith(loader + "$$Lambda")) ? ANVIL_TASK :
                 name.startsWith("com.mitchej123.hodgepodge.util.WorldDataSaver") ? WORLD_TASK : OTHER_TASK;
         begin(s.task);
     }
