@@ -104,3 +104,24 @@ def compare(reference, files, local=None):
     if local is not None:
         print("verified raw lists in", len(files), "files, mods", len(mod_rows), "fluids", len(fluid_rows))
     print("verified", len(files), "level files,", count, "mappings, sha256", hashlib.sha256(items).hexdigest())
+
+
+def compare_snapshots(folder, base, files, autosaves, disabled):
+    """Compare new lists within the same JVM and verify untouched previous snapshots byte for byte."""
+    if not disabled:
+        raise ValueError("Missing per-round autosave policy")
+    reference = (base or folder) / "World/level.dat"
+    # Bukkit can fire a save event even when a dimension provider's canSave is false.
+    # Keep the old order only if the entire previous file is identical.
+    unchanged = []
+    for file in autosaves:
+        if base and file.stem != "World" and all(file.stem in names for names in disabled):
+            seed = base / "World" / file.stem / "level.dat"
+            if seed.is_file():
+                if file.read_bytes() != seed.read_bytes():
+                    raise ValueError("changed disabled snapshot " + file.name)
+                unchanged.append(file)
+    compare(reference, files + [file for file in autosaves if file not in unchanged], folder / "World/level.dat")
+    if unchanged:
+        compare(reference, unchanged)
+        print("verified exact previous bytes for disabled snapshots", [file.stem for file in unchanged])

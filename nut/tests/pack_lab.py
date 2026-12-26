@@ -14,7 +14,7 @@ import zipfile
 
 from lab import ROOT, SEED, FILES
 from lab_kit import LabKit
-from level_check import compare, metadata, parse_items, unpack, unpack_bytes
+from level_check import compare, compare_snapshots, metadata, parse_items, unpack, unpack_bytes
 import region_check
 import ticket_check
 import wireless_check
@@ -999,20 +999,7 @@ def launch(folder, args):
     require(len(files) >= args.dimensions + 1 and len(autosaves) >= args.dimensions + 1, "incomplete world metadata")
     reference = (args.base or folder) / "World/level.dat"
     if args.pack_lists:
-        # A world may fire a Bukkit save event while its provider's canSave
-        # is false. Require an untouched file to be byte-identical to the
-        # stopped seed. Do not waive any checks on newly written data.
-        unchanged = []
-        for f in autosaves:
-            if all(f.stem in names for names in disabled) and args.base and f.stem != "World":
-                seed = args.base / "World" / f.stem / "level.dat"
-                if seed.is_file():
-                    require(f.read_bytes() == seed.read_bytes(), "changed disabled snapshot " + f.name)
-                    unchanged.append(f)
-        compare(reference, files + [f for f in autosaves if f not in unchanged], folder / "World/level.dat")
-        if unchanged:
-            compare(reference, unchanged)
-            print("verified exact previous bytes for disabled snapshots", [f.stem for f in unchanged])
+        compare_snapshots(folder, args.base, files, autosaves, disabled)
     else:
         compare(reference, files + autosaves)
     region_check.verify(folder)
