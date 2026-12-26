@@ -23,11 +23,12 @@
      }
  
      public void saveWorldInfoWithPlayer(WorldInfo p_75755_1_, NBTTagCompound p_75755_2_)
-@@ -44,14 +51,27 @@
+@@ -44,14 +51,30 @@
      public void flush()
      {
 +        // An interrupt is not a successful write barrier. Keep the region
 +        // handles open until the writer has finished, then restore the flag.
++        io.github.crucible.nut.FlushTiming.Sample sample = io.github.crucible.nut.FlushTiming.start();
 +        boolean interrupted = Thread.interrupted();
          try
          {
@@ -44,7 +45,9 @@
 +                    interrupted = true;
 +                }
 +            }
++            if (sample != null) sample.drained();
 +            RegionFileCache.clearRegionFileReferences();
++            if (sample != null) sample.finish(interrupted);
          }
 -        catch (InterruptedException interruptedexception)
 +        finally

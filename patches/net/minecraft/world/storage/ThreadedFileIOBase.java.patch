@@ -36,7 +36,7 @@
 +            throw failure;
 +        }
      }
-@@ -32,18 +58,21 @@
+@@ -32,18 +58,30 @@
          {
 -            IThreadedFileIO ithreadedfileio = (IThreadedFileIO)this.threadedIOQueue.get(i);
 -            boolean flag = ithreadedfileio.writeNextIO();
@@ -53,7 +53,16 @@
              }
 -
 -            try
-+            boolean more = task.writeNextIO();
++            boolean more;
++            if (io.github.crucible.nut.FlushTiming.ENABLED) io.github.crucible.nut.FlushTiming.enter(task);
++            try
++            {
++                more = task.writeNextIO();
++            }
++            finally
++            {
++                if (io.github.crucible.nut.FlushTiming.ENABLED) io.github.crucible.nut.FlushTiming.leave();
++            }
 +            synchronized (this.threadedIOQueue)
              {
 -                Thread.sleep(this.isThreadWaiting ? 0L : 10L);
@@ -71,7 +80,7 @@
 +                    if (this.threadedIOQueue.isEmpty()) this.threadedIOQueue.notifyAll();
 +                }
              }
-@@ -55,3 +84,13 @@
+@@ -55,3 +93,13 @@
              {
 -                Thread.sleep(25L);
 +                if (nutNotify)
@@ -86,7 +95,7 @@
 +                    Thread.sleep(25L); // legacy path, also retained for Forge sleep redirects
 +                }
              }
-@@ -66,6 +105,16 @@
+@@ -66,6 +114,16 @@
      {
 -        if (!this.threadedIOQueue.contains(p_75735_1_))
 +        synchronized (this.threadedIOQueue)
@@ -106,7 +115,7 @@
 +                if (this.threadedIOQueue.size() == 1) this.threadedIOQueue.notifyAll();
 +            }
          }
-@@ -75,11 +124,20 @@
+@@ -75,11 +133,20 @@
      {
 -        this.isThreadWaiting = true;
 -
