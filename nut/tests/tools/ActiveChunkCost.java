@@ -10,7 +10,7 @@ import java.util.Locale;
  * Compile together with ChunkMapTest.java, then run without any lab properties.
  */
 public final class ActiveChunkCost {
-    private static final int WORLDS = 86;
+    private static final int WORLDS = Integer.getInteger("nut.lab.tables", 86);
     private static final int TICKS = 32;
     private static final int SAMPLES = 12;
     private static volatile long sink;
@@ -60,6 +60,7 @@ public final class ActiveChunkCost {
 
     public static void main(String[] args) {
         if (System.getProperty("nut.lab.trial") != null) throw new AssertionError("do not use trial flags");
+        if (WORLDS < 32 || WORLDS > 256) throw new IllegalArgumentException("nut.lab.tables must be 32..256");
         TLongShortHashMap[][] maps = new TLongShortHashMap[2][WORLDS];
         long[][] keys = new long[WORLDS][2048];
         for (int d = 0; d < WORLDS; d++) {
@@ -69,7 +70,8 @@ public final class ActiveChunkCost {
         }
         int limit = maps[0][0].capacity() / 16;
         if (limit <= 1 || limit + 1 >= keys[0].length) throw new AssertionError("unexpected table capacity");
-        System.out.println("86 tables, capacity=" + maps[0][0].capacity() + ", median ms for 86 tables; mixed = 32x9 + 54x0");
+        System.out.println(WORLDS + " tables, capacity=" + maps[0][0].capacity() + ", median ms per pass, mixed = 32x9 + "
+                + (WORLDS - 32) + "x0");
         for (int[] scenario : new int[][]{{-1, 0}, {0, 0}, {9, 0}, {9, 100}, {limit, 0}, {limit + 1, 0},
                 {0, 650}, {1600, 0}, {-2, 0}, {-3, 0}, {-4, 0}, {-5, 0}}) {
             double[][] times = new double[2][SAMPLES];

@@ -328,6 +328,133 @@ final class IndustrialProbe {
         timers[index] = now;
     }
 
+    /** Disposable private-world matrix. Input and steam enter only in setup ticks. */
+    final class Site {
+        private final World level;
+        private final Object handle;
+        private final Lane[] lanes;
+        private int target;
+
+        Site(World level) throws Exception {
+            require(Bukkit.isPrimaryThread() && !STOCK && !FORK && BATCH == 8, "unsupported matrix fixture");
+            this.level = level;
+            this.handle = get(level, "getHandle");
+            this.lanes = new Lane[lines];
+        }
+
+        void anchorAt(int cx, int cz, boolean install) throws Exception {
+            int x = cx * 16 + 4, z = cz * 16 + 4;
+            if (install) {
+                level.getChunkAt(cx, cz);
+                Object type = field(type("mods.railcraft.common.blocks.machine.alpha.EnumMachineAlpha"), "ADMIN_ANCHOR");
+                require((Boolean) get(type, "isEnabled"), "admin anchor unavailable");
+                put(handle, x, 95, z, get(type, "getBlock"), (Integer) get(get(type, "getItem"), "func_77960_j"));
+            } else {
+                Object a = lookup.invoke(handle, x, 95, z);
+                require(a != null && a.getClass().getName().endsWith(".TileAnchorAdmin"), "missing matrix anchor");
+                level.getBlockAt(x, 95, z).setType(Material.AIR);
+            }
+        }
+
+        private final class Lane {
+            final Object[] nodes;
+            final Inventory in, out, chest;
+            final long[] last = new long[4];
+            int filled;
+            long clock = -1;
+
+            Lane(int j) throws Exception {
+                int x = x(j), y = y(j), z = z(j);
+                Object gen = turbine.at(handle, x, y, z, true, east);
+                Object load = furnace.at(handle, x + 3, y, z, true, south);
+                Object mte = get(load, "getMetaTileEntity");
+                mte.getClass().getMethod("setMainFacing", side).invoke(mte, field(side, "NORTH"));
+                Object a = tin.at(handle, x + 1, y, z, true, null);
+                Object b = tin.at(handle, x + 2, y, z, true, null);
+                connected(a, true, false);
+                connected(b, true, false);
+                nodes = new Object[]{gen, a, b, load};
+                chest = inventory(level, x + 3, y - 2, z, Material.CHEST, true);
+                out = inventory(level, x + 3, y - 1, z, Material.HOPPER, true);
+                in = inventory(level, x + 3, y + 1, z, Material.HOPPER, true);
+            }
+
+            int tank() throws Exception {
+                Object contents = read(get(nodes[0], "getMetaTileEntity"), "mFluid");
+                return contents == null ? 0 : (Integer) read(contents, "amount");
+            }
+
+            void fuel(boolean finish) throws Exception {
+                int amount = Math.min(STEAM - tank(), steamBudget() - filled);
+                require(amount >= 0, "fuel overflow");
+                if (amount > 0) {
+                    Object t = nodes[0];
+                    int actual = (Integer) t.getClass().getMethod("fill", side, fluid, boolean.class)
+                            .invoke(t, west, steam.invoke(null, (long) amount), true);
+                    require(actual == amount, "rejected matrix steam");
+                    filled += actual;
+                }
+                require(!finish || filled == steamBudget(), "short steam " + filled + "/" + steamBudget());
+            }
+
+            int check(long time, boolean finish) throws Exception {
+                for (int k = 0; k < nodes.length; ++k) {
+                    long now = (Long) get(nodes[k], "getTimer");
+                    require(clock < 0 || now - last[k] == time - clock,
+                            "matrix clock drift " + k + " dt=" + (time - clock) + " vs " + (now - last[k]));
+                    last[k] = now;
+                }
+                clock = time;
+                require(connected(nodes[1], false, false) && connected(nodes[2], false, false), "disconnected line");
+                Object load = nodes[3];
+                int remaining = items(in, Material.COBBLESTONE) + count(load, input, 4);
+                int pending = items(out, Material.STONE) + count(load, output, 1);
+                int made = items(chest, Material.STONE);
+                int max = (Integer) get(load, "getMaxProgress"), progress = (Integer) get(load, "getProgress");
+                require((max == 0 || max == 128) && remaining + pending + made + (max > 0 ? 1 : 0) == target,
+                        "matrix material balance " + remaining + "/" + pending + "/" + made + "/" + max);
+                long g = (Long) get(get(nodes[0], "getMetaTileEntity"), "getEUVar");
+                long e = (Long) get(get(load, "getMetaTileEntity"), "getEUVar");
+                int consumed = filled - tank();
+                long production = consumed / fuelPerUse * euPerUse;
+                long work = (made + pending) * 512L + 4L * progress;
+                require(g >= 0 && e >= 0 && consumed >= 0 && consumed % fuelPerUse == 0 && production >= g
+                        && (production - g) % 33 == 0 && (production - g) / 33 * 30 == e + work,
+                        "matrix packet balance " + production + "/" + g + "/" + e + "/" + work);
+                if (finish) require(made == target && filled == steamBudget() && tank() == (target == 0 ? 0 : 3283)
+                        && g == (target == 0 ? 0 : 3072) && e == 30L * amps() - work,
+                        "matrix end target=" + target + " made=" + made + " tank=" + tank() + " EU=" + g + "/" + e);
+                return made;
+            }
+        }
+
+        private int amps() { return target == 0 ? 0 : (target * 512 + 2048 + 29) / 30; }
+        private int steamBudget() { return target == 0 ? 0 : 3283 + (3072 + 33 * amps()) / euPerUse * fuelPerUse; }
+
+        void install() throws Exception {
+            require(anchor(handle, false) && lanes[0] == null, "site setup without an active ticket");
+            for (int j = 0; j < lines; ++j) lanes[j] = new Lane(j);
+        }
+
+        void supply(boolean topUp) throws Exception {
+            if (!topUp) target += BATCH;
+            for (Lane lane : lanes) {
+                if (!topUp) {
+                    require(items(lane.in, Material.COBBLESTONE) == 0, "previous batch unfinished");
+                    lane.in.setItem(0, new ItemStack(Material.COBBLESTONE, BATCH));
+                }
+                lane.fuel(topUp);
+            }
+        }
+
+        int audit(boolean finish) throws Exception {
+            require(anchor(handle, false), "ticket lost");
+            int made = 0;
+            for (Lane lane : lanes) made += lane.check(level.getFullTime(), finish);
+            return made;
+        }
+    }
+
     private boolean anchorsStaged;
 
     // In this fixture, machines use the real active-chunk policy. Let the
