@@ -68,6 +68,30 @@ def shared(arms, by_gap, scope):
     return choices, means
 
 
+def pilot_rows(candidate, gaps, scope="common25"):
+    """Descriptive sensitivity only. Match on preceding pace, never on the timing outcome."""
+    check(candidate in ("B", "C", "S", "R"), "not a development arm")
+    rows = []
+    eligible = supported([candidate], gaps, SCOPES[scope])
+    for s, b in eligible.items():
+        controls = [a for a in ("A", "A′") if supported((a,), gaps, [s]).get(s) == b]
+        if not controls:
+            continue
+        a = fmean(float(gaps[ARMS[c], s, b]["meanMs"]) for c in controls)
+        v = float(gaps[ARMS[candidate], s, b]["meanMs"])
+        ms, pct = delta(a, v)
+        rows.append(dict(arm=candidate, stage=s, band=b, reference="+".join(controls),
+                         pilotMs=a, observedMs=v, savingMs=ms, savingPct=pct))
+    return rows
+
+
+def pilot_summary(data):
+    check(data and len({r["stage"] for r in data}) == len(data), "empty or duplicate comparison")
+    a = fmean(r["pilotMs"] for r in data)
+    b = fmean(r["observedMs"] for r in data)
+    return a, b, *delta(a, b)
+
+
 def validate(cohort, detail, gaps):
     columns = ("meanMs", "ordinaryMeanMs", "saveMeanMs", "normalKiB", "processCpuMs")
     additive = ("over50", "ordinaryOver50", "gcCount", "gcMs")
@@ -145,6 +169,14 @@ def show(archive):
         print(key)
         for pair, (ms, pct) in contrasts(values, PAIRS).items():
             print(f"{pair:12} {ms:+.4f} ms" + ("" if pct is None else f" {pct:+.2f}%"))
+    print("Ordinary ticks with common preceding pace. Pilot baseline mix varies by arm.")
+    for k in ("B", "C", "S", "R"):
+        rows = pilot_rows(k, gaps)
+        if rows:
+            a, b, ms, pct = pilot_summary(rows)
+            print(f"{k} {len(rows)} stages   {a:.4f} -> {b:.4f}   {ms:+.4f} ms {pct:+.2f}%")
+        else:
+            print(k, "no common band")
     for arms in (("A′", "B", "C", "S", "R"), ("B", "C", "S", "R")):
         choices, values = shared(arms, gaps, "common25")
         print("Ordinary means in shared bands", *arms, len(choices), "stages")

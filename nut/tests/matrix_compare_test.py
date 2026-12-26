@@ -90,3 +90,30 @@ class TestCohorts(unittest.TestCase):
         for fault in ("input", "target", "peaks", "gap", "time"):
             with self.assertRaises(ValueError):
                 fixture(fault)
+
+    def test_pilot_matches_preceding_pace_only(self):
+        from matrix_compare import pilot_rows, pilot_summary
+        values = {}
+
+        def add(arm, n, band, value, count=410):
+            values[ARMS[arm], "empty." + str(n), band] = dict(meanMs=value, count=count)
+
+        add("A", 32, "59to64", 12)
+        add("A′", 32, "48to52", 5)
+        add("S", 32, "48to52", 6)
+        add("A", 64, "59to64", 11)
+        add("A′", 64, "59to64", 7)
+        add("S", 64, "59to64", 7)
+        add("A", 128, "48to52", 9, 399)
+        add("S", 128, "48to52", 3)
+        add("A", 256, "59to64", 12)
+        add("S", 256, "48to52", 2)
+        out = pilot_rows("S", values)
+        self.assertEqual(len(out), 2)
+        a, b = sorted(out, key=lambda r: r["stage"])
+        self.assertEqual((a["reference"], a["savingMs"]), ("A′", -1))
+        self.assertEqual((b["reference"], b["savingMs"]), ("A+A′", 2))
+        self.assertEqual(pilot_summary(out)[:3], (7, 6.5, .5))
+        self.assertFalse(pilot_rows("C", values))
+        with self.assertRaises(ValueError):
+            pilot_summary(out + out)
