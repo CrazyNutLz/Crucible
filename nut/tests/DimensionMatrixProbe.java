@@ -314,6 +314,15 @@ public final class DimensionMatrixProbe extends JavaPlugin implements Runnable, 
                     }
                     release(FIRST + i);
                 } else if (i >= lastWorlds || (i >= lastAnchors && i < s.anchors)) {
+                    // A new anchor cannot bootstrap by ticking in a world that has
+                    // already entered WorldServer's 1200-tick empty/no-ticket return.
+                    // Rebuild only the EMPTY test fixture using the public saved
+                    // unload + normal Forge hotload, before placing anything there.
+                    // Never alter idle counters or unload a populated production lane.
+                    if (i < lastWorlds && i < s.anchors) {
+                        need(i >= lastPlants && sites[i] == null, "unexpected existing fixture");
+                        release(FIRST + i);
+                    }
                     World w = load(FIRST + i);
                     if (i < s.anchors) {
                         sites[i] = fixture.new Site(w);

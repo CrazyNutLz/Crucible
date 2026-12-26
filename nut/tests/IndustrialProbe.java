@@ -432,7 +432,8 @@ final class IndustrialProbe {
         private int steamBudget() { return target == 0 ? 0 : 3283 + (3072 + 33 * amps()) / euPerUse * fuelPerUse; }
 
         void install() throws Exception {
-            require(anchor(handle, false) && lanes[0] == null, "site setup without an active ticket");
+            require(lanes[0] == null, "duplicate site installation " + level.getName());
+            require(anchor(handle, false), "site setup without an active ticket " + level.getName());
             for (int j = 0; j < lines; ++j) lanes[j] = new Lane(j);
         }
 
