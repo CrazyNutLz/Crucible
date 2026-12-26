@@ -14,7 +14,8 @@ import java.util.Set;
 /** Offline JDK 21 extractor for synthetic runs. Omit paths, stack arguments, users and world names. */
 public final class MatrixJfr {
     private static final Set<String> WANTED = Set.of("ExecutionSample", "NativeMethodSample", "ObjectAllocationSample",
-            "JavaMonitorEnter", "ThreadPark", "FileRead", "FileWrite", "GarbageCollection", "DataLoss");
+            "JavaMonitorEnter", "JavaMonitorWait", "ThreadPark", "FileRead", "FileWrite", "FileForce",
+            "GarbageCollection", "DataLoss");
 
     private static String group(RecordedThread thread) {
         if (thread == null || thread.getJavaName() == null) return "other";
@@ -53,7 +54,7 @@ public final class MatrixJfr {
                     label = event.getClass("objectClass").getName();
                 } else if (kind.startsWith("File")) {
                     label = file(event.getString("path"));
-                } else if (kind.equals("JavaMonitorEnter")) {
+                } else if (kind.startsWith("JavaMonitor")) {
                     label = event.getClass("monitorClass").getName();
                 }
                 out.write(epoch + "\t" + kind + "\t" + group + "\t" + weight + "\t" + label + "\t");

@@ -283,8 +283,12 @@ def clean_run(text):
         check(marker not in tail, "post-start anomaly " + marker)
 
 
-def compare(folder, labels):
+def compare(folder, labels, variable="sparseChunks"):
+    check(variable in ("sparseChunks", "rangeChecks"), "unknown matrix variable")
     check(len(set(labels)) == len(labels), "duplicate arm")
+    parameter = "-Dnut." + variable + "="
+    builds = set()
+    modes = []
     reference = config = None
     group = []
     out = []
@@ -293,17 +297,23 @@ def compare(folder, labels):
         check(label.isalnum(), "invalid label")
         inputs = json.loads((folder / (label + ".inputs.json")).read_text())
         args = (folder / (label + ".args")).read_text().splitlines()
-        fixed = [x for x in args if not x.startswith(("-Dnut.sparseChunks=", "-Dnut.lab.root=", "Crucible-"))]
+        selected = [x[len(parameter):] for x in args if x.startswith(parameter)]
+        check(selected in (["true"], ["false"]), "missing or repeated matrix variable")
+        modes.extend(selected)
+        fixed = [x for x in args if not x.startswith((parameter, "-Dnut.lab.root=", "Crucible-"))]
         if reference is None:
             reference, config = inputs, fixed
         check(inputs == reference and config == fixed, "unmatched input hashes or JVM flags")
         status = json.loads((folder / (label + ".results.json")).read_text())
         check(status["probe"] == inputs["plugins"]["DimensionMatrixProbe.jar"], "changed probe")
+        builds.add(status["jar"])
         clean_run((folder / (label + ".log")).read_text("utf8", errors="replace"))
         result, windows = analyze(folder, label)
         group.append(result)
         out.extend(result)
         details.extend(windows)
+    if variable == "rangeChecks":
+        check(len(builds) == 1 and sorted(modes) == ["false", "true"], "unmatched range toggle")
     differences = [deltas(a, b) for i, base in enumerate(group) for new in group[i+1:] for a, b in zip(base, new)]
     return out, details, differences
 

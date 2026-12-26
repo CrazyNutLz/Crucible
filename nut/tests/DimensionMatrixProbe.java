@@ -145,14 +145,16 @@ public final class DimensionMatrixProbe extends JavaPlugin implements Runnable, 
         cl.getMethod("setToDisk", boolean.class).invoke(recorder, false);
         cl.getMethod("setDestination", Path.class).invoke(recorder, root.resolve(name + ".jfr"));
         for (String code : new String[]{"ExecutionSample", "NativeMethodSample", "ObjectAllocationSample",
-                "JavaMonitorEnter", "ThreadPark", "FileRead", "FileWrite", "GarbageCollection", "CPULoad",
+                "JavaMonitorEnter", "JavaMonitorWait", "ThreadPark", "FileRead", "FileWrite", "FileForce",
+                "GarbageCollection", "CPULoad",
                 "ThreadCPULoad", "ThreadAllocationStatistics", "GCHeapSummary", "SafepointBegin", "DataLoss"}) {
             Object settings = cl.getMethod("enable", String.class).invoke(recorder, "jdk." + code);
             Class<?> ec = type("jdk.jfr.EventSettings");
             if (code.endsWith("MethodSample") || code.equals("ExecutionSample"))
                 ec.getMethod("withPeriod", Duration.class).invoke(settings, Duration.ofMillis(2));
-            if (code.startsWith("File") || code.equals("JavaMonitorEnter") || code.equals("ThreadPark"))
-                ec.getMethod("withThreshold", Duration.class).invoke(settings, Duration.ofNanos(500000));
+            if (code.startsWith("File") || code.startsWith("JavaMonitor") || code.equals("ThreadPark"))
+                ec.getMethod("withThreshold", Duration.class).invoke(settings,
+                        code.equals("FileForce") ? Duration.ZERO : Duration.ofNanos(500000));
             if (code.equals("ObjectAllocationSample"))
                 ec.getMethod("with", String.class, String.class).invoke(settings, "throttle", "200/s");
         }

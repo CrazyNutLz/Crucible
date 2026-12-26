@@ -44,6 +44,7 @@ public final class MatrixWeaver implements ClassFileTransformer, Opcodes {
 
     private static final int residence = label("pendingResidence");
     private static final int monitor = label("anvilMonitor");
+    private static final int fileQueueLock = label("fileQueueLock");
     private static final int handoff = label("chunkDataEvent");
     private static final int worldEvent = label("worldSaveEvent");
     private static final int open = label("streamOpen");
@@ -80,6 +81,10 @@ public final class MatrixWeaver implements ClassFileTransformer, Opcodes {
         timed(NBT, "func_74799_a", "gzipNbt");
         timed(NBT, "func_74800_a", "rootNbt");
         timed(FORGE, "saveWorld", "saveTickets");
+        timed(FORGE, "getPersistentChunksFor", "ticketRead");
+        timed("net/minecraftforge/common/DimensionManager", "getWorld", "dimensionLookup");
+        timed(WS + "WorldServer", "func_72939_s", "entityGate");
+        timed(WS + "World", "func_72904_c", "rangeCheck");
         timed(ANVIL, "func_75820_a", "snapshot");
         timed(ANVIL, "func_75824_a", "enqueue");
         timed(REGION, "func_76706_a", "writeRegion");
@@ -160,9 +165,10 @@ public final class MatrixWeaver implements ClassFileTransformer, Opcodes {
                 if (id == written) m.instructions.insertBefore(op, call("written", 0));
                 if (barrier) m.instructions.insertBefore(op, call("waitPoint", -1));
             }
-            if (code == MONITORENTER && owner.equals(ANVIL)) {
-                m.instructions.insertBefore(op, call("begin", monitor));
-                m.instructions.insert(op, call("end", monitor));
+            if (code == MONITORENTER && (owner.equals(ANVIL) || pump)) {
+                int target = pump ? fileQueueLock : monitor;
+                m.instructions.insertBefore(op, call("begin", target));
+                m.instructions.insert(op, call("end", target));
             }
             if (op instanceof TypeInsnNode type && code == NEW && type.desc.equals("java/io/FileOutputStream"))
                 m.instructions.insertBefore(op, call("begin", open));
