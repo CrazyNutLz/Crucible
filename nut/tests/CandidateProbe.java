@@ -76,7 +76,7 @@ public final class CandidateProbe extends JavaPlugin implements Runnable, Listen
                     && Integer.getInteger("nut.tickReport", 0) == 1200, "not a candidate lab");
             pass = Integer.parseInt(marker(".pass"));
             limit = Integer.getInteger("nut.lab.limit", 0);
-            need(pass >= 1 && pass <= 3 && limit >= 6000 && limit <= 72000 && limit % 1200 == 0,
+            need(pass >= 1 && pass <= 3 && limit >= 7200 && limit <= 72000 && limit % 1200 == 0,
                     "unknown run");
             server = get(Bukkit.getServer(), "getServer");
             current = type("net.minecraft.server.MinecraftServer").getMethod("func_71259_af");
@@ -223,8 +223,11 @@ public final class CandidateProbe extends JavaPlugin implements Runnable, Listen
         if (tick >= 700 && tick % 400 == 300) {
             int round = (tick - 300) / 400;
             audit(tick >= 1900, tick < 1130);
-            ports(round, tick >= 5100);
-            if (tick == 5500) log("settled");
+            // The dynamo uses its own timer (starts at 390). The receiving
+            // hatches draw at server tick END every 2000 ticks. Two draws
+            // occur at 4000 and 6000, after the first deposit around 2390.
+            ports(round, tick >= 6300);
+            if (tick == 6700) log("settled");
             if (tick == limit - 100) {
                 log("COMPLETE pass=" + pass + " worlds=" + Bukkit.getWorlds().size());
                 done = true;
