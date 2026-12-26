@@ -8,7 +8,7 @@
  import java.util.Set;
  import java.util.concurrent.Callable;
  import net.minecraft.crash.CrashReport;
-@@ -38,322 +39,408 @@
+@@ -38,322 +39,410 @@
  import net.minecraft.world.chunk.Chunk;
  import org.apache.logging.log4j.LogManager;
  import org.apache.logging.log4j.Logger;
@@ -535,6 +535,8 @@
 +		lock();
 +		try
 +		{
++			// Retain the lock and virtual iteration for replacement sets.
++			if (trackedEntities.getClass() == HashSet.class && trackedEntities.isEmpty()) return;
 +			for (EntityTrackerEntry entitytrackerentry : this.trackedEntities)
 +			{
 +				if (entitytrackerentry != null) {

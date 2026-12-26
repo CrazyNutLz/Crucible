@@ -8,7 +8,7 @@ import java.util.concurrent.locks.ReentrantLock;
 @SuppressWarnings({"unchecked", "rawtypes"})
 public final class TrackerTest {
     private final ReentrantLock trackerLock = new ReentrantLock();
-    private final Set<EntityTrackerEntry> trackedEntities = new LinkedHashSet<>();
+    private Set<EntityTrackerEntry> trackedEntities = new LinkedHashSet<>();
     private final TrackerTest theWorld = this;
     private final List<Object> playerEntities = new ArrayList<>();
     private final Ids trackedEntityIDs = new Ids();
@@ -134,7 +134,34 @@ public final class TrackerTest {
         System.out.println("PASS: both tracker passes, callback order, six failures, re-entry and competing writer");
     }
 
+    private void empty() {
+        trackedEntities = new HashSet<>();
+        lock();
+        try {
+            updateTrackedEntities();
+            if (trackerLock.getHoldCount() != 1) throw new AssertionError("empty re-entry");
+        } finally { unlock(); }
+        new EntityTrackerEntry(new Entity(), 7, false);
+        updateTrackedEntities();
+        trackedEntities.clear();
+        updateTrackedEntities();
+        if (trackerLock.isLocked() || !trace.toString().equals("L70")) throw new AssertionError(trace);
+
+        // A wrapper is allowed to have observable iterator or isEmpty hooks.
+        trackedEntities = new HashSet<EntityTrackerEntry>() {
+            @Override public boolean isEmpty() { throw new AssertionError("unexpected virtual call"); }
+            @Override public Iterator<EntityTrackerEntry> iterator() {
+                if (!trackerLock.isHeldByCurrentThread()) throw new AssertionError("unlocked iteration");
+                trace.append('I');
+                return super.iterator();
+            }
+        };
+        updateTrackedEntities();
+        if (trackerLock.isLocked() || !trace.toString().equals("L70I")) throw new AssertionError(trace);
+    }
+
     private void bench(int size) {
+        trackedEntities = new HashSet<>();
         trace = null;
         for (int i = 0; i < size; i++) new EntityTrackerEntry(new Entity(), i, false);
         com.sun.management.ThreadMXBean mx = (com.sun.management.ThreadMXBean)
@@ -149,7 +176,9 @@ public final class TrackerTest {
     }
 
     public static void main(String[] args) throws Exception {
-        new TrackerTest().verify(Arrays.asList(args).contains("negative-control"));
+        boolean negative = Arrays.asList(args).contains("negative-control");
+        if (!negative) new TrackerTest().empty();
+        new TrackerTest().verify(negative);
         if (Arrays.asList(args).contains("bench"))
             for (int size : new int[]{0, 1000, 10000}) new TrackerTest().bench(size);
     }
