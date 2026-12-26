@@ -363,20 +363,20 @@ final class IndustrialProbe {
             int filled;
             long clock = -1;
 
-            Lane(int j) throws Exception {
+            Lane(int j, boolean build) throws Exception {
                 int x = x(j), y = y(j), z = z(j);
-                Object gen = turbine.at(handle, x, y, z, true, east);
-                Object load = furnace.at(handle, x + 3, y, z, true, south);
+                Object gen = turbine.at(handle, x, y, z, build, east);
+                Object load = furnace.at(handle, x + 3, y, z, build, south);
                 Object mte = get(load, "getMetaTileEntity");
-                mte.getClass().getMethod("setMainFacing", side).invoke(mte, field(side, "NORTH"));
-                Object a = tin.at(handle, x + 1, y, z, true, null);
-                Object b = tin.at(handle, x + 2, y, z, true, null);
-                connected(a, true, false);
-                connected(b, true, false);
+                if (build) mte.getClass().getMethod("setMainFacing", side).invoke(mte, field(side, "NORTH"));
+                Object a = tin.at(handle, x + 1, y, z, build, null);
+                Object b = tin.at(handle, x + 2, y, z, build, null);
+                if (build) connected(a, true, false);
+                if (build) connected(b, true, false);
                 nodes = new Object[]{gen, a, b, load};
-                chest = inventory(level, x + 3, y - 2, z, Material.CHEST, true);
-                out = inventory(level, x + 3, y - 1, z, Material.HOPPER, true);
-                in = inventory(level, x + 3, y + 1, z, Material.HOPPER, true);
+                chest = inventory(level, x + 3, y - 2, z, Material.CHEST, build);
+                out = inventory(level, x + 3, y - 1, z, Material.HOPPER, build);
+                in = inventory(level, x + 3, y + 1, z, Material.HOPPER, build);
             }
 
             int tank() throws Exception {
@@ -434,7 +434,21 @@ final class IndustrialProbe {
         void install() throws Exception {
             require(lanes[0] == null, "duplicate site installation " + level.getName());
             require(anchor(handle, false), "site setup without an active ticket " + level.getName());
-            for (int j = 0; j < lines; ++j) lanes[j] = new Lane(j);
+            for (int j = 0; j < lines; ++j) lanes[j] = new Lane(j, true);
+        }
+
+        /** Reopen a finished matrix batch without replacing blocks or refilling a single tank. */
+        void resume(int items) throws Exception {
+            require(Bukkit.isPrimaryThread() && lanes[0] == null && items > 0 && items <= 64
+                    && items % BATCH == 0 && anchor(handle, false), "invalid resume " + level.getName());
+            target = items;
+            for (int j = 0; j < lines; ++j) {
+                lanes[j] = new Lane(j, false);
+                // The closed-form budget belongs to the test ledger only. The counters,
+                // energy, sides, cable connections and inventories come from live tiles.
+                lanes[j].filled = steamBudget();
+            }
+            require(audit(true) == target * lines, "restored batch mismatch " + level.getName());
         }
 
         void supply(boolean topUp) throws Exception {

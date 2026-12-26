@@ -48,8 +48,12 @@ public final class CompatibilityProbe extends JavaPlugin {
     @Override public void onEnable() {
         Bukkit.getScheduler().runTaskLater(this, () -> {
             test("inventory", this::inventory);
-            test("charge", this::charge);
-            test("worldEdit", this::worldEdit);
+            if (Boolean.getBoolean("nut.lab.detachedWatcher")) {
+                test("detachedWatcher", this::detachedWatcher);
+            } else {
+                test("charge", this::charge);
+                test("worldEdit", this::worldEdit);
+            }
             getLogger().info("NutCompat checks finished");
         }, 8L);
     }
@@ -93,6 +97,26 @@ public final class CompatibilityProbe extends JavaPlugin {
             return type.getMethod("func_75669_b").invoke(slot);
         }
         throw new AssertionError("missing watcher 2");
+    }
+
+    // Exercise the actual transformed watcher even without either optional compatibility switch.
+    private void detachedWatcher() throws Exception {
+        final String ns = "crazypants.enderzoo.charge.";
+        Object w = Bukkit.getWorlds().get(0);
+        Object handle = w.getClass().getMethod("getHandle").invoke(w);
+        Class<?> registry = mc(ns + "ChargeRegister"), entity = mc(ns + "EntityPrimedCharge");
+        Object register = registry.getField("instance").get(null);
+        for (int id = 0; id < 3; ++id) {
+            Object type = registry.getMethod("getCharge", int.class).invoke(register, id);
+            Object live = entity.getConstructor(mc(ns + "ICharge"), mc("net.minecraft.world.World"),
+                    double.class, double.class, double.class, mc("net.minecraft.entity.EntityLivingBase"))
+                    .newInstance(type, handle, 9.5, 89.5, 9.5, null);
+            byte[] bytes = encode(live);
+            Object watcher = entity.getMethod("func_70096_w").invoke(live);
+            require(bytes.length > 4 && Integer.valueOf(id).equals(fieldTwo(live))
+                    && Integer.valueOf(id).equals(watcher.getClass().getMethod("func_75679_c", int.class).invoke(watcher, 2))
+                    && Arrays.equals(bytes, encode(live)), "transformed watcher changed");
+        }
     }
 
     // Use detached objects only. Never spawn or tick a charge in the world.
