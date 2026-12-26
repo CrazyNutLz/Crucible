@@ -55,6 +55,15 @@ class MatrixTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             m.ordinary_cycles(samples[:10] + [(165, 0)] + samples[11:], pace, 0, 1)
 
+    def test_startup_signature(self):
+        a = "[01:02:03] [thread/ERROR] [x]: first\n"
+        b = "[other/FATAL] [y]: second\n"
+        ready = "NutMatrix ready mode=matrix\n"
+        sig = m.startup_signature
+        self.assertEqual(sig(a + b + ready), sig(b + a + ready + b))
+        self.assertNotEqual(sig(a + b), sig(a + b + b))
+        self.assertNotEqual(sig(a), sig(a.replace("first", "next")))
+
     def test_reject_recovered_failure(self):
         ok = "ERROR] earlier startup\nNutMatrix ready mode=matrix\n"
         m.clean_run(ok + "Save complete.")

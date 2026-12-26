@@ -4,6 +4,7 @@ The input directory belongs to the local harness, never to a running server.
 Raw console text, JFR and player/world data must stay outside the repository.
 """
 import argparse
+from collections import Counter
 import csv
 import json
 import math
@@ -275,6 +276,11 @@ def write(path, data):
             writer.writerow({k: (round(v, 6) if isinstance(v, float) else v) for k, v in row.items()})
 
 
+def startup_signature(text):
+    startup = text.split("NutMatrix ready mode=")[0]
+    return Counter(re.findall(r"/((?:ERROR|FATAL)\] [^\r\n]+)", startup))
+
+
 def clean_run(text):
     # A later successful explicit save can hide a rejected asynchronous write.
     check(text.count("NutMatrix ready mode=") == 1, "missing or duplicate startup")
@@ -289,7 +295,7 @@ def compare(folder, labels, variable="sparseChunks"):
     parameter = "-Dnut." + variable + "="
     builds = set()
     modes = []
-    reference = config = None
+    reference = config = startup = None
     group = []
     out = []
     details = []
@@ -307,7 +313,12 @@ def compare(folder, labels, variable="sparseChunks"):
         status = json.loads((folder / (label + ".results.json")).read_text())
         check(status["probe"] == inputs["plugins"]["DimensionMatrixProbe.jar"], "changed probe")
         builds.add(status["jar"])
-        clean_run((folder / (label + ".log")).read_text("utf8", errors="replace"))
+        text = (folder / (label + ".log")).read_text("utf8", errors="replace")
+        clean_run(text)
+        signature = startup_signature(text)
+        if startup is None:
+            startup = signature
+        check(startup == signature, "startup errors or fatal warnings changed")
         result, windows = analyze(folder, label)
         group.append(result)
         out.extend(result)
