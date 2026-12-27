@@ -19,8 +19,8 @@ def outputs(profile=False):
     return targets
 
 
-def line(index, lane, target):
-    x, y, z = industrial_layout.line(lane, True)
+def line(index, lane, target, layout=industrial_layout.line):
+    x, y, z = layout(lane, True)
     gen, a, b, furnace = (index[x + k, y, z] for k in range(4))
     check(gen[b"id"] == b"BaseMetaTileEntity" and gen[b"mID"] == 1120 and gen[b"mFacing"] == 5,
           "changed LV turbine or facing")
@@ -44,7 +44,7 @@ def line(index, lane, target):
           and items[0][b"Damage"] == 0 and items[0][b"Count"] == target, "incorrect stone inventory")
 
 
-def dimension(folder, target, observer=None):
+def dimension(folder, target, observer=None, *, lanes=8, layout=industrial_layout.line):
     ticket_check.verify_file((folder / "forcedchunks.dat").read_bytes(), True)
     tiles, seen = {}, set()
     for file in (folder / "region").glob("*.mca"):
@@ -60,8 +60,8 @@ def dimension(folder, target, observer=None):
     check(all((x, z) in seen for x in range(-1, 2) for z in range(-1, 2)), "missing forced chunk")
     check(tiles[4, 95, 4][b"id"] == b"RCAdminAnchorTile"
           and sum(t[b"id"] == b"RCAdminAnchorTile" for t in tiles.values()) == 1, "wrong number of anchors")
-    for i in range(8):
-        line(tiles, i, target)
+    for i in range(lanes):
+        line(tiles, i, target, layout)
     return len(seen)
 
 

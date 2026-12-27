@@ -110,6 +110,9 @@ with tempfile.TemporaryDirectory() as temp:
     run_test("ChunkMapTest", flags=["-Dnut.sparseChunks=false"])
     run_test("ChunkMapTest", flags=["-Dnut.sparseChunks=true"])
     run_test("SparseStorageTest")
+    for words in ("true", "false"):
+        run_test("ChunkMapTest", flags=["-Dnut.sparseChunks=true", "-Dnut.activeSlots=true",
+                                       "-Dnut.chunkWords=" + words])
     for step in ("false", "true"):
         flags = ["-Dnut.sparseChunks=true", "-Dnut.chunkWords=true", "-Dnut.singleChunkStep=" + step]
         run_test("nut.tests.ChunkTickOrder", flags=flags)

@@ -96,6 +96,28 @@ public final class ActiveChunkMap extends TLongShortHashMap {
     // including for the public _set array and slots never used by a live key.
     private transient boolean clearedBacking;
 
+    // A hint, never a membership bitmap. Repeated TE checks for a loaded
+    // chunk often take the same collision chain (including negative keys).
+    // No new writes on reads and no change to the table or iteration order.
+    private static final boolean HINTS = Boolean.getBoolean("nut.activeSlots");
+    private final transient int[] slots = HINTS ? new int[256] : null;
+
+    private static int cell(long key) {
+        // World.chunkToKey interleaves the low halves of X and Z.
+        return ((int) key & 15) | (((int) key >>> 12) & 240);
+    }
+
+    @Override
+    public boolean containsKey(long key) {
+        if (HINTS) {
+            int i = slots[cell(key)];
+            // Even a stale hint after clear, view removal, compact or
+            // readExternal must prove the complete key against live storage.
+            if (i < _states.length && _set[i] == key && _states[i] == FULL) return true;
+        }
+        return super.containsKey(key);
+    }
+
     public static TLongShortHashMap create(int capacity) {
         return ENABLED || TRIAL ? new ActiveChunkMap(capacity)
                 : new TLongShortHashMap(capacity, 0.7f, Long.MIN_VALUE, Short.MIN_VALUE);
@@ -124,7 +146,10 @@ public final class ActiveChunkMap extends TLongShortHashMap {
     @Override
     protected int insertKey(long key) {
         int slot = super.insertKey(key);
-        if (slot >= 0 && denseRuns < DENSE_LIMIT) mark(slot);
+        if (slot >= 0 && denseRuns < DENSE_LIMIT) {
+            if (HINTS) slots[cell(key)] = slot;
+            mark(slot);
+        }
         return slot;
     }
 

@@ -289,7 +289,27 @@ public final class ChunkMapTest {
         }
     }
 
+    // Hammer collisions and obsolete hints. An open-addressing slot can be
+    // reused after a tombstone or be out of range altogether after compact().
+    private static void liveMembership() {
+        TLongShortHashMap ref = map(false, 3250), test = map(true, 3250);
+        java.util.Random r = new java.util.Random(1521);
+        for (int i = 1; i <= 100000; i++) {
+            long id = (r.nextInt(128) - 64L) * 16;
+            if (i % 5000 == 0) { ref.clear(); test.clear(); }
+            else if (i % 1703 == 0) { ref.compact(); test.compact(); }
+            else if ((i & 3) == 0) { ref.remove(id); test.remove(id); }
+            else if ((i & 3) == 1) { ref.keySet().remove(id); test.keySet().remove(id); }
+            else { ref.put(id, (short) i); test.put(id, (short) i); }
+            for (long q : new long[]{id, id - 16, 0, -1, Long.MIN_VALUE, Long.MAX_VALUE}) {
+                if (ref.containsKey(q) != test.containsKey(q)) throw new AssertionError("stale slot " + q);
+            }
+            if (i % 400 == 0) compare(ref, test, false);
+        }
+    }
+
     public static void main(String[] args) throws Exception {
+        liveMembership();
         verify();
         resetExternal(map(false, 3250), map(true, 3250));
         System.out.println("PASS: smaller external Trove table drops previous tombstones");
