@@ -1,16 +1,17 @@
 --- ../src-base/minecraft/net/minecraft/network/NetworkSystem.java
 +++ ../src-work/minecraft/net/minecraft/network/NetworkSystem.java
-@@ -25,7 +25,9 @@
+@@ -25,7 +25,10 @@
  import java.util.Collections;
  import java.util.Iterator;
  import java.util.List;
 +import java.util.Set;
++import io.github.crucible.nut.StallWatch;
  import java.util.concurrent.Callable;
 +import java.util.concurrent.ConcurrentHashMap;
  import net.minecraft.client.network.NetHandlerHandshakeMemory;
  import net.minecraft.crash.CrashReport;
  import net.minecraft.crash.CrashReportCategory;
-@@ -51,6 +53,9 @@
+@@ -51,6 +54,9 @@
      private final List networkManagers = Collections.synchronizedList(new ArrayList());
      private static final String __OBFID = "CL_00001447";
  
@@ -20,7 +21,7 @@
      public NetworkSystem(MinecraftServer p_i45292_1_)
      {
          this.mcServer = p_i45292_1_;
-@@ -88,7 +93,9 @@
+@@ -88,7 +94,9 @@
  
                      p_initChannel_1_.pipeline().addLast("timeout", new ReadTimeoutHandler(FMLNetworkHandler.READ_TIMEOUT)).addLast("legacy_query", new PingResponseHandler(NetworkSystem.this)).addLast("splitter", new MessageDeserializer2()).addLast("decoder", new MessageDeserializer(NetworkManager.field_152462_h)).addLast("prepender", new MessageSerializer2()).addLast("encoder", new MessageSerializer(NetworkManager.field_152462_h));
                      NetworkManager networkmanager = new NetworkManager(false);
@@ -31,7 +32,7 @@
                      p_initChannel_1_.pipeline().addLast("packet_handler", networkmanager);
                      networkmanager.setNetHandler(new NetHandlerHandshakeTCP(NetworkSystem.this.mcServer, networkmanager));
                  }
-@@ -111,7 +118,8 @@
+@@ -111,7 +119,8 @@
                  {
                      NetworkManager networkmanager = new NetworkManager(false);
                      networkmanager.setNetHandler(new NetHandlerHandshakeMemory(NetworkSystem.this.mcServer, networkmanager));
@@ -41,7 +42,7 @@
                      p_initChannel_1_.pipeline().addLast("packet_handler", networkmanager);
                  }
              }).group(eventLoops).localAddress(LocalAddress.ANY)).bind().syncUninterruptibly();
-@@ -135,10 +143,18 @@
+@@ -135,12 +144,22 @@
  
      public void networkTick()
      {
@@ -49,8 +50,10 @@
 -
 +        // List list = new ArrayList(this.networkManagers); // Thermos (Robotia) -- not sure if this was put here by accident?
 +        this.processing = true; // Thermos (Robotia)
++        StallWatch.mark(StallWatch.LOCK);
          synchronized (this.networkManagers)
          {
++            StallWatch.mark(StallWatch.SELECT);
 +            // Spigot Start
 +            // This prevents players from 'gaming' the server, and strategically relogging to increase their position in the tick order
 +            if (org.spigotmc.SpigotConfig.playerShuffle > 0 && MinecraftServer.currentTick % org.spigotmc.SpigotConfig.playerShuffle == 0)
@@ -62,10 +65,30 @@
              Iterator iterator = this.networkManagers.iterator();
  
              while (iterator.hasNext())
-@@ -197,6 +213,9 @@
+             {
+                 final NetworkManager networkmanager = (NetworkManager)iterator.next();
+@@ -148,3 +167,5 @@
++                StallWatch.mark(StallWatch.CHANNEL);
+                 if (!networkmanager.isChannelOpen())
+                 {
++                    StallWatch.mark(StallWatch.DISCONNECT);
+                     iterator.remove();
+@@ -166,6 +187,7 @@
+                     }
+                     catch (Exception exception)
+                     {
++                        StallWatch.mark(StallWatch.FAILURE);
+                         if (networkmanager.isLocalChannel())
+                         {
+                             CrashReport crashreport = CrashReport.makeCrashReport(exception, "Ticking memory connection");
+@@ -195,8 +217,13 @@
+                         networkmanager.disableAutoRead();
+                     }
                  }
++                StallWatch.mark(StallWatch.SELECT);
              }
          }
++        StallWatch.mark(StallWatch.JOIN);
 +        this.processing = false;
 +        this.networkManagers.addAll(stack);
 +        stack.clear();

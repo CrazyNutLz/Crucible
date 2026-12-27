@@ -25,10 +25,31 @@ class Profile(unittest.TestCase):
         doc = (RC / "参数与启停.md").read_text("utf8")
         rows = re.findall(r"^\| \x60nut\.([A-Za-z0-9.]+)\x60 \|([^|]+)\|([^|]+)\|", doc, re.M)
         self.assertEqual(len(rows), 73)
+        extra = (ROOT / "nut/rc14b/参数与启停.md").read_text("utf8")
+        delta = re.findall(r"^\| \x60nut\.([A-Za-z0-9.]+)\x60 \|([^|]+)\|([^|]+)\|", extra, re.M)
+        self.assertEqual(len(delta), 1)
+        rows += delta
+        self.assertEqual(len(rows), len(flags))
         self.assertEqual({("nut." + row[0]).encode() for row in rows}, flags)
         selected = {k: recommended for k, default, recommended in rows}
-        for k, v in guard.RECOMMENDED.items():
+        for k, v in guard.RC2_RECOMMENDED.items():
             self.assertEqual(v, selected[k], k)
+
+    def test_rc2_scope(self):
+        with self.assertRaises(ValueError):
+            guard.validate_profile(args(), rc2=True)
+        with self.assertRaises(ValueError):
+            guard.validate_profile(args(guard.RC2_RECOMMENDED))
+        for value in ("true", "false"):
+            data = args(dict(guard.RC2_RECOMMENDED, stallWatch=value))
+            self.assertEqual(guard.validate_profile(data, rc2=True)[0]["stallWatch"], value)
+            for line in data.splitlines(keepends=True):
+                with self.assertRaises(ValueError):
+                    guard.validate_profile(data.replace(line, b""), rc2=True)
+        for key, value in (("stallWatch", "1"), ("stallWatch", "off"), ("lab.trial", "true"),
+                           ("saveEnergyCells", "false"), ("packetWorkers", "1")):
+            with self.assertRaises(ValueError):
+                guard.validate_profile(args({**guard.RC2_RECOMMENDED, key: value}), rc2=True)
 
     def test_profile_variants(self):
         for data in (args(), args().replace(b"\n", b"\r\n")):

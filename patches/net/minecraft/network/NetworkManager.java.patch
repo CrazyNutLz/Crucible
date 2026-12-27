@@ -1,16 +1,17 @@
 --- ../src-base/minecraft/net/minecraft/network/NetworkManager.java
 +++ ../src-work/minecraft/net/minecraft/network/NetworkManager.java
-@@ -6,6 +6,9 @@
+@@ -6,6 +6,10 @@
  import cpw.mods.fml.common.network.internal.FMLProxyPacket;
  import cpw.mods.fml.relauncher.Side;
  import cpw.mods.fml.relauncher.SideOnly;
 +import io.github.crucible.CrucibleConfigs;
 +import io.github.crucible.CrucibleModContainer;
 +import io.github.crucible.util.Stringify;
++import io.github.crucible.nut.StallWatch;
  import io.netty.bootstrap.Bootstrap;
  import io.netty.channel.Channel;
  import io.netty.channel.ChannelException;
-@@ -25,6 +28,8 @@
+@@ -25,6 +29,8 @@
  import java.net.InetAddress;
  import java.net.SocketAddress;
  import java.util.Queue;
@@ -19,7 +20,7 @@
  import javax.crypto.SecretKey;
  import net.minecraft.util.ChatComponentTranslation;
  import net.minecraft.util.CryptManager;
-@@ -38,6 +43,9 @@
+@@ -38,6 +44,9 @@
  import org.apache.logging.log4j.Logger;
  import org.apache.logging.log4j.Marker;
  import org.apache.logging.log4j.MarkerManager;
@@ -29,7 +30,7 @@
  
  public class NetworkManager extends SimpleChannelInboundHandler
  {
-@@ -54,13 +62,32 @@
+@@ -54,13 +63,32 @@
      private final Queue receivedPacketsQueue = Queues.newConcurrentLinkedQueue();
      private final Queue outboundPacketsQueue = Queues.newConcurrentLinkedQueue();
      private Channel channel;
@@ -63,7 +64,7 @@
      public NetworkManager(boolean p_i45147_1_)
      {
          this.isClientSide = p_i45147_1_;
-@@ -71,6 +98,7 @@
+@@ -71,6 +99,7 @@
          super.channelActive(p_channelActive_1_);
          this.channel = p_channelActive_1_.channel();
          this.socketAddress = this.channel.remoteAddress();
@@ -71,7 +72,7 @@
          this.setConnectionState(EnumConnectionState.HANDSHAKING);
      }
  
-@@ -128,6 +156,7 @@
+@@ -128,6 +157,7 @@
  
      public void scheduleOutboundPacket(Packet p_150725_1_, GenericFutureListener ... p_150725_2_)
      {
@@ -79,7 +80,7 @@
          if (this.channel != null && this.channel.isOpen())
          {
              this.flushOutboundQueue();
-@@ -181,9 +210,9 @@
+@@ -181,9 +211,9 @@
      {
          if (this.channel != null && this.channel.isOpen())
          {
@@ -91,7 +92,14 @@
                  this.dispatchPacket(inboundhandlertuplepacketlistener.field_150774_a, inboundhandlertuplepacketlistener.field_150773_b);
              }
          }
-@@ -206,13 +235,45 @@
+@@ -192,4 +222,6 @@
+     public void processReceivedPackets()
+     {
++        if (StallWatch.ENABLED) StallWatch.mark(StallWatch.OUTBOUND, this.netHandler, null);
+         this.flushOutboundQueue();
++        if (StallWatch.ENABLED) StallWatch.mark(StallWatch.TRANSITION, this.netHandler, null);
+         EnumConnectionState enumconnectionstate = (EnumConnectionState)this.channel.attr(attrKeyConnectionState).get();
+@@ -206,14 +238,58 @@
  
          if (this.netHandler != null)
          {
@@ -100,46 +108,63 @@
 +                WatchdogThread.currentPlayer.set(((NetHandlerPlayServer) netHandler).playerEntity);
 +            }
 +            // Crucible end
-             for (int i = 1000; !this.receivedPacketsQueue.isEmpty() && i >= 0; --i)
-             {
++            try {
++                StallWatch.mark(StallWatch.QUEUE);
++                for (int i = 1000; !this.receivedPacketsQueue.isEmpty() && i >= 0; --i)
++                {
++                    Packet packet = (Packet) this.receivedPacketsQueue.poll();
+-            for (int i = 1000; !this.receivedPacketsQueue.isEmpty() && i >= 0; --i)
+-            {
 -                Packet packet = (Packet)this.receivedPacketsQueue.poll();
 -                packet.processPacket(this.netHandler);
-+                Packet packet = (Packet) this.receivedPacketsQueue.poll();
 +
-+                // CraftBukkit start
-+                if (!this.isChannelOpen() || !this.channel.config().isAutoRead())   // Should be isConnected
-+                {
-+                    continue;
-+                }
-+
-+                // CraftBukkit end
-+                // Crucible start - add packet timeout and logging
-+                long start = System.currentTimeMillis();
-+                WatchdogThread.currentPacket.set(packet);
-+
-+                packet.processPacket(this.netHandler); // Original code
-+
-+                if (CrucibleConfigs.configs.crucible_logging_packetTimeout) {
-+                    long end = (System.currentTimeMillis() - start);
-+                    if (end > CrucibleConfigs.configs.crucible_logging_packetTimeoutMs) {
-+                        CrucibleModContainer.logger.warn("Packet processing took too long!!!");
-+                        if (netHandler instanceof NetHandlerPlayServer) {
-+                            NetHandlerPlayServer server = (NetHandlerPlayServer) netHandler;
-+                            CrucibleModContainer.logger.warn("Player: {}", server.playerEntity);
-+                        }
-+                        CrucibleModContainer.logger.warn("packet: {}", Stringify.describePacket(packet));
++                    // CraftBukkit start
++                    if (!this.isChannelOpen() || !this.channel.config().isAutoRead())   // Should be isConnected
++                    {
++                        continue;
 +                    }
++
++                    // CraftBukkit end
++                    // Crucible start - add packet timeout and logging
++                    long start = System.currentTimeMillis();
++                    WatchdogThread.currentPacket.set(packet);
++
++                    try {
++                        if (StallWatch.ENABLED) StallWatch.mark(StallWatch.PACKET, this.netHandler, packet);
++                        packet.processPacket(this.netHandler); // Original code
++
++                        if (StallWatch.ENABLED) StallWatch.mark(StallWatch.REPORT, this.netHandler, packet);
++                        if (CrucibleConfigs.configs.crucible_logging_packetTimeout) {
++                            long end = (System.currentTimeMillis() - start);
++                            if (end > CrucibleConfigs.configs.crucible_logging_packetTimeoutMs) {
++                                CrucibleModContainer.logger.warn("Packet processing took too long!!!");
++                                if (netHandler instanceof NetHandlerPlayServer) {
++                                    NetHandlerPlayServer server = (NetHandlerPlayServer) netHandler;
++                                    CrucibleModContainer.logger.warn("Player: {}", server.playerEntity);
++                                }
++                                CrucibleModContainer.logger.warn("packet: {}", Stringify.describePacket(packet));
++                            }
++                        }
++                    } finally {
++                        WatchdogThread.currentPacket.set(null);
++                    }
++                    StallWatch.mark(StallWatch.QUEUE);
++                    // Crucible end
 +                }
-+                WatchdogThread.currentPacket.set(null);
-+                // Crucible end
++
++                if (StallWatch.ENABLED) StallWatch.mark(StallWatch.HANDLER, this.netHandler, null);
++                this.netHandler.onNetworkTick();
++            } finally {
++                WatchdogThread.currentPlayer.set(null); // Crucible - track player
              }
- 
-             this.netHandler.onNetworkTick();
-+            WatchdogThread.currentPlayer.set(null); // Crucible - track player
+-
+-            this.netHandler.onNetworkTick();
          }
  
++        StallWatch.mark(StallWatch.FLUSH);
          this.channel.flush();
-@@ -225,11 +286,14 @@
+     }
+@@ -225,11 +301,14 @@
  
      public void closeChannel(IChatComponent p_150718_1_)
      {
@@ -154,7 +179,7 @@
      }
  
      public boolean isLocalChannel()
-@@ -254,7 +318,7 @@
+@@ -254,7 +333,7 @@
                  {
                      ;
                  }
@@ -163,7 +188,7 @@
                  try
                  {
                      p_initChannel_1_.config().setOption(ChannelOption.TCP_NODELAY, Boolean.valueOf(false));
-@@ -322,6 +386,13 @@
+@@ -322,6 +401,13 @@
          return channel;
      }
  

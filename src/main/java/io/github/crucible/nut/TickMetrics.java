@@ -121,18 +121,25 @@ final class TickMetrics {
 
     /** Fixed slots avoid rename dependencies on Windows. The newest slot is never truncated. */
     static class History {
-        private static final byte[] PREFIX = HEADER.getBytes(StandardCharsets.US_ASCII);
+        private final byte[] prefix;
+        private final String stem;
         private final Path folder;
         private final int limit, volumes;
         private int current = -1;
 
         History(Path folder, int limit, int volumes) {
+            this(folder, limit, volumes, "ticks-", HEADER);
+        }
+
+        History(Path folder, int limit, int volumes, String stem, String header) {
+            this.stem = stem;
+            prefix = header.getBytes(StandardCharsets.US_ASCII);
             this.folder = folder;
             this.limit = limit;
             this.volumes = volumes;
         }
 
-        private Path path(int slot) { return folder.resolve("ticks-" + slot + ".csv"); }
+        private Path path(int slot) { return folder.resolve(stem + slot + ".csv"); }
 
         private int newest() throws IOException {
             long latest = Long.MIN_VALUE;
@@ -151,12 +158,18 @@ final class TickMetrics {
 
         void append(String row) throws IOException {
             byte[] data = row.getBytes(StandardCharsets.US_ASCII);
-            if (PREFIX.length + data.length > limit) throw new IOException("Oversized history record");
+            if (prefix.length + data.length > limit) throw new IOException("Oversized history record");
             Path parent = folder.toAbsolutePath().getParent();
             // The server creates logs. Never follow a redirected history directory.
             if (parent == null || !Files.isDirectory(parent, LinkOption.NOFOLLOW_LINKS))
                 throw new IOException("No local logs directory");
-            if (Files.notExists(folder, LinkOption.NOFOLLOW_LINKS)) Files.createDirectory(folder);
+            if (Files.notExists(folder, LinkOption.NOFOLLOW_LINKS)) {
+                try {
+                    Files.createDirectory(folder);
+                } catch (java.nio.file.FileAlreadyExistsException race) {
+                    // Another writer won. Validate it with the same no-follow checks below.
+                }
+            }
             if (!Files.isDirectory(folder, LinkOption.NOFOLLOW_LINKS)
                     || !folder.toAbsolutePath().normalize().equals(folder.toRealPath()))
                 throw new IOException("Invalid metrics directory");
@@ -188,10 +201,10 @@ final class TickMetrics {
                 if (lock == null) return false;
                 long size = out.size();
                 if (size > 0) {
-                    if (size < PREFIX.length || size > limit) return false;
-                    ByteBuffer head = ByteBuffer.allocate(PREFIX.length);
+                    if (size < prefix.length || size > limit) return false;
+                    ByteBuffer head = ByteBuffer.allocate(prefix.length);
                     while (head.hasRemaining()) if (out.read(head) <= 0) return false;
-                    if (!Arrays.equals(PREFIX, head.array())) return false;
+                    if (!Arrays.equals(prefix, head.array())) return false;
                     ByteBuffer last = ByteBuffer.allocate(1);
                     if (out.read(last, size - 1) != 1) return false;
                     if (size + data.length > limit || last.get(0) != '\n') {
@@ -201,7 +214,7 @@ final class TickMetrics {
                     }
                 }
                 out.position(size);
-                if (size == 0) write(out, PREFIX);
+                if (size == 0) write(out, prefix);
                 write(out, data);
                 return true;
             }

@@ -18,6 +18,8 @@ PILOT_ONLY = {
 }
 RECOMMENDED = dict(PILOT_ONLY, sparseChunks="true", bulkRegionHeaders="true", flushTimings="true",
                    mergeShutdownConfigs="false", legacyWorldUpdates="false", enderZooChargeRead="false")
+RC2_RECOMMENDED = dict(RECOMMENDED, stallWatch="true")
+RC2_TOGGLE = frozenset({"stallWatch"})
 # A deliberately narrower surface than the lab. The operator may switch off
 # targeted optimizations, without removing named safeguards or the shared pool limit.
 TOGGLE = frozenset("""
@@ -27,8 +29,8 @@ TOGGLE = frozenset("""
 """.split())
 
 
-def accepted(name, value):
-    if name in TOGGLE:
+def accepted(name, value, *, rc2=False):
+    if name in TOGGLE or (rc2 and name in RC2_TOGGLE):
         return value in ("true", "false")
     if name == "gzipWorkers":
         return value in ("0", "2")
@@ -47,7 +49,7 @@ def accepted(name, value):
     return name in RECOMMENDED and value == RECOMMENDED[name]
 
 
-def validate_profile(data):
+def validate_profile(data, *, rc2=False):
     """One ASCII argument per line. Reject duplicate keys and hidden Java launcher syntax."""
     if not data or len(data) > 8192 or not all(b in (10, 13) or 32 <= b <= 126 for b in data):
         raise ValueError("invalid file size, encoding or control characters")
@@ -66,12 +68,13 @@ def validate_profile(data):
             if match is None:
                 raise ValueError("unknown Nut syntax")
             name, val = match.groups()
-            if name in options or not accepted(name, val):
+            if name in options or not accepted(name, val, rc2=rc2):
                 raise ValueError("duplicate or unsupported option " + name)
             options[name] = val
         else:
             base.append(line)
-    if tuple(base) != JVM_BASE or not RECOMMENDED.keys() <= options.keys() or retention is None:
+    required = RC2_RECOMMENDED if rc2 else RECOMMENDED
+    if tuple(base) != JVM_BASE or not required.keys() <= options.keys() or retention is None:
         raise ValueError("missing required selection or changed JVM baseline")
     if options["gzipWorkers"] == "0" and options["parallelChunks"] != "false":
         raise ValueError("chunk compression needs workers")
