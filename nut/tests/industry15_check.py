@@ -40,3 +40,50 @@ def verify(folder, seed, log, prior=None):
                   f"AE restart mismatch {d}")
         charge += sum(values)
     return dict(levels=levels, chunks=total, grids=128, energy=charge, rollback=bool(prior))
+
+def blast_state(folder, clocks, log, *, require_current=False, previous=None):
+    """Check all 168 in-progress recipes at stop or at the RC.3 reload checkpoint.
+
+    Use after verify() and candidate_check.personal() for the same stopped
+    worlds. The fixture samples site d before world tick 5700+d or 1350+d.
+    A reference run can measure stale data, never waive it for the candidate.
+    """
+    import re
+    import level_check
+    import region_check
+
+    world = folder / "World"
+    _, data = level_check.parse_items(level_check.unpack(world / "level.dat"))
+    check(len(clocks) == 168 and len(set(clocks)) == 1, "inconsistent elapsed clocks")
+    current = []
+    progress = []
+    lags = []
+    for d in range(168):
+        site = world / f"PERSONAL_DIM_{1100+d}"
+        clock = level_check.metadata(level_check.unpack(site / "level.dat"), data)[b"Data"][b"Time"]
+        chunk, = [c for x, z, c in region_check.chunks(site / "region/r.0.0.mca") if x == z == 0]
+        tile, = [t for t in chunk[b"TileEntities"] if (t[b"x"], t[b"y"], t[b"z"]) == (8, 201, 8)]
+        check(tile[b"id"] == b"BaseMetaTileEntity" and tile[b"mID"] == 140 and tile[b"mMaxProgresstime"] == 7200
+              and tile[b"mOutputItem0"][b"Count"] == 1, "unexpected blast controller or product")
+        lag = clock - chunk[b"LastUpdate"]
+        step = tile[b"mProgresstime"]
+        check(0 < step < 7200 and lag >= 0, "invalid recipe state")
+        if require_current:
+            check(lag == 0, f"stale shutdown chunk in site {d}")
+        lags.append(lag)
+        progress.append(step)
+        current.append(step + lag)
+    check(len(set(current[k] + k for k in range(168))) == 1 or previous is not None,
+          "production rate diverged across worlds")
+    total = int(re.search(r"NutMatrix COMPLETE .*blastProgress=(\d+)", log)[1])
+    if previous is None:
+        observed = [value - (clocks[d] - (5700 + d) + 1) for d, value in enumerate(current)]
+        check(sum(observed) == total == 168 * 5154, "controller timing differs from in-memory audit")
+    else:
+        check(len(previous) == 168, "wrong controller count")
+        # This pack needs two initialization ticks. Observe the existing rate
+        # without compensating for it in the game or writing any machine state.
+        check(all(value == previous[d] + clocks[d] - 2 for d, value in enumerate(current)),
+              "RC.3 reloaded different recipe progress")
+        check(total == sum(previous[d] + 1350 + d - 3 for d in range(168)), "cold recipe checkpoint")
+    return progress, lags

@@ -69,6 +69,7 @@ public final class SaveBoundaryTest {
     }
 
     private void exercise() throws Exception {
+        int initialEvents = MinecraftForge.EVENT_BUS.called;
         Chunk c = new Chunk();
         c.worldObj = worldObj;
         live = c;
@@ -104,7 +105,7 @@ public final class SaveBoundaryTest {
         need(queued == 3 && !c.isModified);
         c.broken = true;
         pass(true);
-        need(queued == 3 && errors == 2 && calls == 4 && MinecraftForge.EVENT_BUS.called == 3);
+        need(queued == 3 && errors == 2 && calls == 4 && MinecraftForge.EVENT_BUS.called == initialEvents + 3);
         EnergyCellSave.rejectPartial(c, new IOException("scope leaked"));
         c.broken = false;
         pass(true);
@@ -122,6 +123,7 @@ public final class SaveBoundaryTest {
     }
 
     private void exerciseStop() throws Exception {
+        int initialEvents = MinecraftForge.EVENT_BUS.called;
         boolean enabled = Boolean.getBoolean("nut.saveGtOnStop");
         Object owner = new Object();
         Chunk c = new Chunk();
@@ -170,6 +172,7 @@ public final class SaveBoundaryTest {
             }
         }
         need(!WorldSaveBatch.claimGtStop(worldObj));
+        need(MinecraftForge.EVENT_BUS.called == initialEvents + queued);
     }
 
     public static void main(String[] args) throws Exception {
