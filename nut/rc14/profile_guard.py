@@ -20,6 +20,11 @@ RECOMMENDED = dict(PILOT_ONLY, sparseChunks="true", bulkRegionHeaders="true", fl
                    mergeShutdownConfigs="false", legacyWorldUpdates="false", enderZooChargeRead="false")
 RC2_RECOMMENDED = dict(RECOMMENDED, stallWatch="true", hotSampleSeconds="10", singleChunkStep="true")
 RC2_TOGGLE = frozenset({"stallWatch", "singleChunkStep"})
+RC3_TOGGLE = frozenset("""
+    registryLayout registryHeads unloadSnapshot chunkWindow emptyQueue packSaveLists
+    sharedListBlocks compactGzipBuffers rangeChecks singleTicketLookup fastIntervals
+""".split())
+RC3_RECOMMENDED = dict(RC2_RECOMMENDED, **dict.fromkeys(RC3_TOGGLE, "true"))
 # A deliberately narrower surface than the lab. The operator may switch off
 # targeted optimizations, without removing named safeguards or the shared pool limit.
 TOGGLE = frozenset("""
@@ -29,10 +34,10 @@ TOGGLE = frozenset("""
 """.split())
 
 
-def accepted(name, value, *, rc2=False):
-    if name in TOGGLE or (rc2 and name in RC2_TOGGLE):
+def accepted(name, value, *, rc2=False, rc3=False):
+    if name in TOGGLE or ((rc2 or rc3) and name in RC2_TOGGLE) or (rc3 and name in RC3_TOGGLE):
         return value in ("true", "false")
-    if rc2 and name == "hotSampleSeconds":
+    if (rc2 or rc3) and name == "hotSampleSeconds":
         return value in {"0", "10", "30", "60"}
     if name == "gzipWorkers":
         return value in ("0", "2")
@@ -51,8 +56,10 @@ def accepted(name, value, *, rc2=False):
     return name in RECOMMENDED and value == RECOMMENDED[name]
 
 
-def validate_profile(data, *, rc2=False):
+def validate_profile(data, *, rc2=False, rc3=False):
     """One ASCII argument per line. Reject duplicate keys and hidden Java launcher syntax."""
+    if rc2 and rc3:
+        raise ValueError("ambiguous operator profile")
     if not data or len(data) > 8192 or not all(b in (10, 13) or 32 <= b <= 126 for b in data):
         raise ValueError("invalid file size, encoding or control characters")
     if b"\r" in data.replace(b"\r\n", b""):
@@ -70,12 +77,12 @@ def validate_profile(data, *, rc2=False):
             if match is None:
                 raise ValueError("unknown Nut syntax")
             name, val = match.groups()
-            if name in options or not accepted(name, val, rc2=rc2):
+            if name in options or not accepted(name, val, rc2=rc2, rc3=rc3):
                 raise ValueError("duplicate or unsupported option " + name)
             options[name] = val
         else:
             base.append(line)
-    required = RC2_RECOMMENDED if rc2 else RECOMMENDED
+    required = RC3_RECOMMENDED if rc3 else RC2_RECOMMENDED if rc2 else RECOMMENDED
     if tuple(base) != JVM_BASE or not required.keys() <= options.keys() or retention is None:
         raise ValueError("missing required selection or changed JVM baseline")
     if options["gzipWorkers"] == "0" and options["parallelChunks"] != "false":

@@ -95,6 +95,10 @@ class FixtureTest(unittest.TestCase):
         text = ("Service=LaunchWrapper Env=SERVER\nNutMatrix dispatchProfile=rc2 tick=0\n"
                 "NutMatrix embedded first=55 next=0 ticks=2 disconnect=1 tick=766\n")
         a = c.dedicated_dispatch(text, 2)
+        self.assertEqual(a, c.dedicated_dispatch(text.replace("rc2", "rc3"), 2, candidate="rc3"))
+        for wrong in ("rc1", "rc3", "experiment"):
+            with self.assertRaises(ValueError):
+                c.dedicated_dispatch(text, 2, candidate=wrong)
         self.assertEqual(a, c.dedicated_dispatch(text.replace("rc2", "rc1-be5ea55"), 3))
         for corrupt in (text.replace("SERVER", "CLIENT"), text * 2, text.replace("rc2", "rc1-be5ea55"),
                         text.replace("55 next=0", "50 next=5"), text.replace("766", "767"),

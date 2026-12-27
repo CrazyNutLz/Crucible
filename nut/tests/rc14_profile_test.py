@@ -29,11 +29,39 @@ class Profile(unittest.TestCase):
         delta = re.findall(r"^\| \x60nut\.([A-Za-z0-9.]+)\x60 \|([^|]+)\|([^|]+)\|", extra, re.M)
         self.assertEqual(len(delta), 3)
         rows += delta
-        self.assertEqual(len(rows), len(flags))
-        self.assertEqual({("nut." + row[0]).encode() for row in rows}, flags)
         selected = {k: recommended for k, default, recommended in rows}
         for k, v in guard.RC2_RECOMMENDED.items():
             self.assertEqual(v, selected[k], k)
+        current = (ROOT / "nut/rc14c/参数与启停.md").read_text("utf8")
+        overrides = re.findall(r"^\| `nut\.([A-Za-z0-9.]+)` \|([^|]+)\|([^|]+)\|", current, re.M)
+        self.assertEqual({k for k, _, _ in overrides}, guard.RC3_TOGGLE)
+        self.assertEqual(len(overrides), len(guard.RC3_TOGGLE))
+        rows = [r for r in rows if r[0] not in guard.RC3_TOGGLE] + overrides
+        self.assertEqual(len(rows), len(flags))
+        self.assertEqual({("nut." + row[0]).encode() for row in rows}, flags)
+        selected = {k: recommended for k, default, recommended in rows}
+        for k, v in guard.RC3_RECOMMENDED.items():
+            self.assertEqual(v, selected[k], k)
+
+    def test_rc3_scope(self):
+        profile = args(guard.RC3_RECOMMENDED)
+        self.assertEqual((guard.RC3_RECOMMENDED, 7), guard.validate_profile(profile, rc3=True))
+        for version in ({}, dict(rc2=True), dict(rc2=True, rc3=True)):
+            with self.assertRaises(ValueError):
+                guard.validate_profile(profile, **version)
+        with self.assertRaises(ValueError):
+            guard.validate_profile(args(guard.RC2_RECOMMENDED), rc3=True)
+        for key in guard.RC3_TOGGLE:
+            line = ("-Dnut." + key + "=true\n").encode()
+            self.assertEqual(profile.count(line), 1)
+            self.assertEqual(guard.validate_profile(profile.replace(line, line.replace(b"true", b"false")),
+                                                   rc3=True)[0][key], "false")
+            for bad in (b"", line * 2, line.replace(b"true", b"1")):
+                with self.assertRaises(ValueError):
+                    guard.validate_profile(profile.replace(line, bad), rc3=True)
+        for key in ("carryRegistry", "streamSaveLists", "packetSingles", "directRegistryCheck", "chunkSlots"):
+            with self.assertRaises(ValueError):
+                guard.validate_profile(args({**guard.RC3_RECOMMENDED, key: "true"}), rc3=True)
 
     def test_rc2_scope(self):
         with self.assertRaises(ValueError):

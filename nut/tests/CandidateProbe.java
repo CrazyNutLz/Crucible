@@ -28,7 +28,7 @@ public final class CandidateProbe extends JavaPlugin implements Runnable, Listen
     private final long[] clocks = new long[sites.length];
     private final int[] saves = new int[sites.length];
     private int tick, pass, limit, total, added;
-    private boolean done, grids, restartRecommended, embedded;
+    private boolean done, grids, restartRecommended, embedded, rc3;
     private Path root;
     private IndustrialProbe gt;
     private AeProbe ae;
@@ -85,13 +85,19 @@ public final class CandidateProbe extends JavaPlugin implements Runnable, Listen
                         && !Boolean.getBoolean("nut.legacyWorldUpdates")
                         && !Boolean.getBoolean("nut.enderZooChargeRead"), "wrong restart profile");
                 if (embedded) {
-                    need(marker(".dispatch").equals(rollback ? "rc1" : "rc2")
+                    String dispatch = marker(".dispatch");
+                    rc3 = !rollback && dispatch.equals("rc3");
+                    need(dispatch.equals(rollback ? "rc1" : rc3 ? "rc3" : "rc2")
                             && (rollback ? System.getProperty("nut.stallWatch") == null
                                       && System.getProperty("nut.singleChunkStep") == null
                                       && System.getProperty("nut.hotSampleSeconds") == null
                                   : Boolean.getBoolean("nut.stallWatch") && Boolean.getBoolean("nut.singleChunkStep")
                                       && Integer.getInteger("nut.hotSampleSeconds", 0) == 10), "dispatch profile");
-                    log("dispatchProfile=" + (rollback ? "rc1-be5ea55" : "rc2"));
+                    for (String key : new String[]{"registryLayout", "registryHeads", "unloadSnapshot",
+                            "chunkWindow", "emptyQueue", "packSaveLists", "sharedListBlocks", "compactGzipBuffers",
+                            "rangeChecks", "singleTicketLookup", "fastIntervals"})
+                        need(Boolean.getBoolean("nut." + key) == rc3, "wrong candidate switch " + key);
+                    log("dispatchProfile=" + (rollback ? "rc1-be5ea55" : dispatch));
                 }
             }
             limit = Integer.getInteger("nut.lab.limit", 0);
@@ -174,7 +180,27 @@ public final class CandidateProbe extends JavaPlugin implements Runnable, Listen
         log(ae.check(build, round, finish));
     }
 
+    // Outside the performance windows. Inspect only the projection, never raw()
+    // or a query that would populate the fallback cache.
+    private void windows() throws Exception {
+        Field projection = type("thermos.wrapper.ChunkBlockHashMap").getDeclaredField("window");
+        projection.setAccessible(true);
+        int active = 0;
+        for (int d = 0; d < sites.length; d++) {
+            Object provider = get(get(world(d), "getHandle"), "func_72863_F");
+            Object map = provider.getClass().getField("loadedChunkHashMap_KC").get(provider);
+            Object view = projection.get(get(map, "rawThermos"));
+            if (view != null) {
+                Field owner = view.getClass().getDeclaredField("owner");
+                owner.setAccessible(true);
+                if (owner.get(view) == Thread.currentThread()) ++active;
+            }
+        }
+        log("windows=" + active + " private=" + sites.length);
+    }
+
     private void audit(boolean finish, boolean dense) throws Exception {
+        if (rc3 && (tick == 390 || tick == 700 || tick == limit - 100)) windows();
         Field cb = type("net.minecraft.world.World").getDeclaredField("activeChunkSet_CB");
         cb.setAccessible(true);
         Class<?> map = type("com.google.common.collect.Multimap");
