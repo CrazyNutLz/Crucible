@@ -27,7 +27,7 @@ class Profile(unittest.TestCase):
         self.assertEqual(len(rows), 73)
         extra = (ROOT / "nut/rc14b/参数与启停.md").read_text("utf8")
         delta = re.findall(r"^\| \x60nut\.([A-Za-z0-9.]+)\x60 \|([^|]+)\|([^|]+)\|", extra, re.M)
-        self.assertEqual(len(delta), 2)
+        self.assertEqual(len(delta), 3)
         rows += delta
         self.assertEqual(len(rows), len(flags))
         self.assertEqual({("nut." + row[0]).encode() for row in rows}, flags)
@@ -41,14 +41,15 @@ class Profile(unittest.TestCase):
         with self.assertRaises(ValueError):
             guard.validate_profile(args(guard.RC2_RECOMMENDED))
         for value in ("true", "false"):
-            data = args(dict(guard.RC2_RECOMMENDED, stallWatch=value))
+            data = args(dict(guard.RC2_RECOMMENDED, stallWatch=value, singleChunkStep=value))
+            self.assertEqual(guard.validate_profile(data, rc2=True)[0]["singleChunkStep"], value)
             self.assertEqual(guard.validate_profile(data, rc2=True)[0]["stallWatch"], value)
             for line in data.splitlines(keepends=True):
                 with self.assertRaises(ValueError):
                     guard.validate_profile(data.replace(line, b""), rc2=True)
         for n in ("0", "30", "60"):
             guard.validate_profile(args(dict(guard.RC2_RECOMMENDED, hotSampleSeconds=n)), rc2=True)
-        for key, value in (("stallWatch", "1"), ("stallWatch", "off"), ("hotSampleSeconds", "2"),
+        for key, value in (("singleChunkStep", "1"), ("stallWatch", "1"), ("stallWatch", "off"), ("hotSampleSeconds", "2"),
                            ("hotSampleSeconds", "true"), ("hotSampleSeconds", "005"), ("lab.trial", "true"),
                            ("saveEnergyCells", "false"), ("packetWorkers", "1")):
             with self.assertRaises(ValueError):

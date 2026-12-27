@@ -18,8 +18,8 @@ PILOT_ONLY = {
 }
 RECOMMENDED = dict(PILOT_ONLY, sparseChunks="true", bulkRegionHeaders="true", flushTimings="true",
                    mergeShutdownConfigs="false", legacyWorldUpdates="false", enderZooChargeRead="false")
-RC2_RECOMMENDED = dict(RECOMMENDED, stallWatch="true", hotSampleSeconds="10")
-RC2_TOGGLE = frozenset({"stallWatch"})
+RC2_RECOMMENDED = dict(RECOMMENDED, stallWatch="true", hotSampleSeconds="10", singleChunkStep="true")
+RC2_TOGGLE = frozenset({"stallWatch", "singleChunkStep"})
 # A deliberately narrower surface than the lab. The operator may switch off
 # targeted optimizations, without removing named safeguards or the shared pool limit.
 TOGGLE = frozenset("""

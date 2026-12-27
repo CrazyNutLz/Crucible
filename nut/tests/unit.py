@@ -102,7 +102,10 @@ with tempfile.TemporaryDirectory() as temp:
                  flags=["-Dnut.packetWorkers=" + str(workers), "-Dnut.packetInputs=true",
                         "-Dnut.packetSingles=true", "-Dnut.packetBuffers=" + buffers])
     run_test("EmptyWorldUnloadsTest")
-    run_test("nut.tests.ChunkTickOrder")
+    for step in ("false", "true"):
+        flags = ["-Dnut.singleChunkStep=" + step]
+        run_test("nut.tests.ChunkTickOrder", flags=flags)
+        run_test("ChunkStepTest", step, flags=flags)
     run_test("ChunkMapTest", flags=["-Dnut.sparseChunks=false"])
     run_test("ChunkMapTest", flags=["-Dnut.sparseChunks=true"])
     run_test("SparseStorageTest")

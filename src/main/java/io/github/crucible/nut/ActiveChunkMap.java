@@ -16,6 +16,8 @@ public final class ActiveChunkMap extends TLongShortHashMap {
     private static final long serialVersionUID = 1L;
     private static final boolean ENABLED = Boolean.parseBoolean(System.getProperty("nut.sparseChunks", "false"));
 
+    private static final boolean SINGLE_STEP = Boolean.getBoolean("nut.singleChunkStep");
+
     // An interleaved lab run tracks insertions in both arms. Only the iterator
     // and clear algorithm vary. Stock production still creates the exact Trove class.
     private static final boolean TRIAL = TickTrial.testing("sparseChunks");
@@ -113,6 +115,18 @@ public final class ActiveChunkMap extends TLongShortHashMap {
         return bulk() ? super.iterator() : new SparseIterator();
     }
 
+    /**
+     * Only for the adjacent hasNext/advance pair in the active chunk loop.
+     * Never retain a slot across callbacks or public iterator calls. A mod can
+     * replace entries without changing size. Keep both calls on other iterators.
+     */
+    public static boolean advanceIfPresent(TLongShortIterator it) {
+        if (SINGLE_STEP && it instanceof SparseIterator) return ((SparseIterator) it).moveNext();
+        if (!it.hasNext()) return false;
+        it.advance();
+        return true;
+    }
+
     private final class SparseIterator implements TLongShortIterator {
         private int expected = _size;
         private int slot = capacity();
@@ -126,6 +140,14 @@ public final class ActiveChunkMap extends TLongShortHashMap {
 
         private void checkSize() {
             if (expected != _size) throw new ConcurrentModificationException();
+        }
+
+        private boolean moveNext() {
+            int next = nextSlot();
+            if (next < 0) return false;
+            checkSize(); // Also keep the size check from advance().
+            slot = next;
+            return true;
         }
 
         @Override public boolean hasNext() { return nextSlot() >= 0; }

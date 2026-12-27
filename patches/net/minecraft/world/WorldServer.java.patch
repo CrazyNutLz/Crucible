@@ -309,12 +309,12 @@
  
 -        while (iterator.hasNext())
 +        // Spigot start
-+        for (gnu.trove.iterator.TLongShortIterator iter = activeChunkSet_CB.iterator(); iter.hasNext();)
++        for (gnu.trove.iterator.TLongShortIterator iter = activeChunkSet_CB.iterator();
++                io.github.crucible.nut.ActiveChunkMap.advanceIfPresent(iter);)
          {
 -            ChunkCoordIntPair chunkcoordintpair = (ChunkCoordIntPair)iterator.next();
 -            int k = chunkcoordintpair.chunkXPos * 16;
 -            int l = chunkcoordintpair.chunkZPos * 16;
-+            iter.advance();
 +            long chunkCoord = iter.key();
 +            int chunkX = World.keyToX(chunkCoord);
 +            int chunkZ = World.keyToZ(chunkCoord);
