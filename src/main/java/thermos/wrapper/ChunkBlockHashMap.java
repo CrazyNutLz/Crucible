@@ -48,8 +48,13 @@ public class ChunkBlockHashMap {
         // A caller can retain a bucket. After exposing it do not replace the
         // array merely because its last occupied slot was removed.
         if (SLOTS) slots = null;
-        if (WINDOW) window = null;
         exposed = true;
+        if (WINDOW) {
+            // A retained bucket can be edited even after the owner window
+            // retires. Do not consult or keep the legacy read hints either.
+            window = null;
+            last1 = last2 = last3 = last4 = null;
+        }
         return this.map;
     }
 
@@ -164,13 +169,13 @@ public class ChunkBlockHashMap {
 
     // A write-through projection for small, spatially local worlds. Low bits
     // select a cell, full coordinates decide membership. An alias must never
-    // evict the only proof of a hit or allow an unverified negative answer.
+    // allow a negative answer unless the initial projection is complete.
     // Never keep a negative answer after external exposure or foreign mutation.
     private static final boolean WINDOW = !SLOTS && Boolean.getBoolean("nut.chunkWindow");
     private static final class Window {
         final Thread owner = Thread.currentThread();
-        final Chunk[] chunks = new Chunk[256];
-        int unindexed; // live backing entries without a corresponding cell
+        Chunk[] chunks = new Chunk[256];
+        int unindexed; // only for 256 cells: live entries without a corresponding cell
     }
     private volatile Window window = WINDOW ? new Window() : null;
 
@@ -186,13 +191,28 @@ public class ChunkBlockHashMap {
     }
 
     private void changed(Window local, int x, int z, Chunk previous, Chunk next) {
+        if (local.chunks.length != 256) {
+            // A larger hint array starts empty. Only exact positive hits
+            // are used from here on, even if the world shrinks again.
+            if (size > 4096) {
+                window = null;
+                return;
+            }
+            if (size > 1024 && local.chunks.length == 1024) local.chunks = new Chunk[4096];
+            int j = wideCell(x, z, local.chunks.length);
+            if (next != null || local.chunks[j] == previous) local.chunks[j] = next;
+            return;
+        }
         int i = cell(x, z);
         if (local.chunks[i] == previous) {
             // A vacant slot accepted its first key, or its occupant changed.
             local.chunks[i] = next;
         } else if (previous == null) {
-            // Keep the occupant. The new key is only in the backing map.
-            if (++local.unindexed > 64) window = null;
+            // Keep the occupant until there are too many unindexed keys.
+            if (++local.unindexed > 64) {
+                local.chunks = new Chunk[1024];
+                local.chunks[wideCell(x, z, 1024)] = next;
+            }
         } else if (next == null) {
             // Removing an unindexed key. Replacing it keeps the count intact.
             if (--local.unindexed < 0) window = null;
@@ -203,6 +223,7 @@ public class ChunkBlockHashMap {
         if (WINDOW) {
             Window local = window;
             if (local != null && local.owner == Thread.currentThread()) {
+                if (local.chunks.length != 256) return readWide(local.chunks, x, z);
                 Chunk c = local.chunks[cell(x, z)];
                 if (c != null && c.xPosition == x && c.zPosition == z) {
                     if (TickProfile.QUERIES) TickProfile.query(TileQueries.LOCAL, x, z);
@@ -211,6 +232,7 @@ public class ChunkBlockHashMap {
                 // Diagnostics distinguish a missing bucket from an empty cell.
                 return TickProfile.QUERIES || local.unindexed != 0 ? fromTable(x, z, null) : null;
             }
+            if (exposed) return fromTable(x, z, null);
         }
         if (SLOTS && TickTrial.enabled("chunkSlots", FIXED)) {
             Slots local = slots;
@@ -224,6 +246,24 @@ public class ChunkBlockHashMap {
             }
         }
         return recent(x, z);
+    }
+
+    private static int wideCell(int x, int z, int length) {
+        return length == 1024 ? (x & 31) | ((z & 31) << 5) : (x & 63) | ((z & 63) << 6);
+    }
+
+    // A player view can exceed 16 chunks on a side. This is a positive-only
+    // hint: conflict and cold misses always go to the authoritative table.
+    private Chunk readWide(Chunk[] hints, int x, int z) {
+        int i = wideCell(x, z, hints.length);
+        Chunk c = hints[i];
+        if (c != null && c.xPosition == x && c.zPosition == z) {
+            if (TickProfile.QUERIES) TickProfile.query(TileQueries.LOCAL, x, z);
+            return c;
+        }
+        Chunk actual = fromTable(x, z, null);
+        if (actual != null) hints[i] = actual;
+        return actual;
     }
 
     private Chunk recent(int x, int z) {
@@ -259,7 +299,7 @@ public class ChunkBlockHashMap {
         Chunk ref = bunch[(u + (u >> 31)) ^ (u >> 31)][(v + (v >> 31)) ^ (v >> 31)];
         if (TickProfile.QUERIES) TickProfile.query(ref == null ? TileQueries.EMPTY : TileQueries.TABLE, x, z);
 
-        if (ref != null) {
+        if (ref != null && !(WINDOW && exposed)) {
             if (local != null) {
                 local.chunks[slot(x, z)] = ref;
                 return ref;
@@ -302,10 +342,12 @@ public class ChunkBlockHashMap {
         temp_chunk_bunch[x][z] = chunk;
         if (fresh) this.map.put(chunkhash, temp_chunk_bunch);
         if (local != null) changed(local, chunk.xPosition, chunk.zPosition, previous, chunk);
-        last4 = last3;
-        last3 = last2;
-        last2 = last1;
-        last1 = chunk;
+        if (!(WINDOW && exposed)) {
+            last4 = last3;
+            last3 = last2;
+            last2 = last1;
+            last1 = chunk;
+        }
     }
 
     private void forget(Chunk chunk) {

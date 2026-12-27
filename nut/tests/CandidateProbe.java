@@ -185,7 +185,7 @@ public final class CandidateProbe extends JavaPlugin implements Runnable, Listen
     private void windows() throws Exception {
         Field projection = type("thermos.wrapper.ChunkBlockHashMap").getDeclaredField("window");
         projection.setAccessible(true);
-        int active = 0;
+        int active = 0, medium = 0, large = 0;
         for (int d = 0; d < sites.length; d++) {
             Object provider = get(get(world(d), "getHandle"), "func_72863_F");
             Object map = provider.getClass().getField("loadedChunkHashMap_KC").get(provider);
@@ -194,9 +194,16 @@ public final class CandidateProbe extends JavaPlugin implements Runnable, Listen
                 Field owner = view.getClass().getDeclaredField("owner");
                 owner.setAccessible(true);
                 if (owner.get(view) == Thread.currentThread()) ++active;
+                Field cells = view.getClass().getDeclaredField("chunks");
+                cells.setAccessible(true);
+                int length = ((Object[]) cells.get(view)).length;
+                need(length == 256 || length == 1024 || length == 4096, "unexpected chunk window");
+                if (length == 1024) ++medium;
+                if (length == 4096) ++large;
             }
         }
-        log("windows=" + active + " private=" + sites.length);
+        log("windows=" + active + " private=" + sites.length
+                + " medium=" + medium + " large=" + large);
     }
 
     private void audit(boolean finish, boolean dense) throws Exception {

@@ -168,6 +168,77 @@ public final class ChunkIndexTest {
         return field.get(index);
     }
 
+    private static void boundedChecks() throws Exception {
+        ChunkBlockHashMap map = new ChunkBlockHashMap();
+        Chunk[] list = new Chunk[4097];
+        for (int i = 0; i < list.length; ++i) {
+            // Include aliases with both 32- and 64-wide indexes.
+            Chunk c = new EmptyChunk(null, (i & 63) * 2 - 62, (i >>> 6) - 17);
+            map.put(list[i] = c);
+            if ((i < 4096) != (window(map) != null)) throw new AssertionError("window bound " + i);
+            if (map.get(c.xPosition, c.zPosition) != c) throw new AssertionError("large insert");
+            if (i > 31 && map.get(list[i - 32].xPosition, list[i - 32].zPosition) != list[i - 32])
+                throw new AssertionError("large collision");
+        }
+        for (Chunk c : list) {
+            if (map.get(c.xPosition, c.zPosition) != c) throw new AssertionError("retired window");
+            map.remove(c);
+        }
+        if (window(map) != null || map.size() != 0) throw new AssertionError("window reactivated");
+    }
+
+    private static void expandedChecks(int side, int length) throws Exception {
+        ChunkBlockHashMap large = new ChunkBlockHashMap();
+        int count = side * side;
+        Chunk[] live = new Chunk[count], pool = new Chunk[2 * count];
+        for (int i = 0; i < pool.length; ++i) {
+            pool[i] = new EmptyChunk(null, (i % side) - 16, (i / side % side) - 31);
+            if (i < count) large.put(live[i] = pool[i]);
+        }
+        int size = count;
+        Object projection = window(large);
+        java.lang.reflect.Field entries = projection.getClass().getDeclaredField("chunks");
+        entries.setAccessible(true);
+        Chunk[] wide = (Chunk[]) entries.get(projection);
+        if (wide.length != length) throw new AssertionError("wider hint array");
+        Random rng = new Random(5021);
+        for (int i = 0; i < 120000; ++i) {
+            int n = rng.nextInt(pool.length), j = n % count;
+            Chunk c = pool[n];
+            int x = c.xPosition, z = c.zPosition;
+            if (large.get(x, z) != live[j]) throw new AssertionError("stale before mutation");
+            if (large.get(x + 64, z - 64) != null) throw new AssertionError("alias miss");
+            if (rng.nextBoolean()) {
+                large.put(c);
+                if (live[j] == null) size++;
+                live[j] = c;
+            } else {
+                large.remove(c);
+                if (live[j] == c) {
+                    --size;
+                    live[j] = null;
+                }
+            }
+            if (large.size() != size || large.get(x, z) != live[j]
+                    || large.get(x + 64, z - 32) != null
+                    || large.containsRange(x, z, x, z) != (live[j] != null))
+                throw new AssertionError("wide alias " + i);
+        }
+        for (Chunk c : live) if (c != null) {
+            if (large.get(c.xPosition, c.zPosition) != c) throw new AssertionError("expansion");
+            large.remove(c);
+            if (large.get(c.xPosition, c.zPosition) != null) throw new AssertionError("retained alias");
+        }
+        if (large.size() != 0) throw new AssertionError("wide size");
+        for (Chunk c : wide) if (c != null) throw new AssertionError("pinned chunk");
+        large.put(pool[0]);
+        Thread writer = new Thread(() -> large.put(pool[count]));
+        writer.start();
+        writer.join();
+        if (window(large) != null || large.get(-16, -31) != pool[count]) throw new AssertionError("foreign wide");
+        System.out.println("PASS: expanded window, 120000 mutations, alias collisions, complete release and foreign retirement");
+    }
+
     private static void windowChecks() throws Exception {
         ChunkBlockHashMap index = new ChunkBlockHashMap();
         Chunk[] live = new Chunk[256];
@@ -240,13 +311,16 @@ public final class ChunkIndexTest {
         for (int i = 0; i <= 64; i++) crowded.put(new EmptyChunk(null, i * 16, 0));
         if (window(crowded) == null) throw new AssertionError("early retirement");
         crowded.put(new EmptyChunk(null, 65 * 16, 0));
-        if (window(crowded) != null) throw new AssertionError("missing retirement");
+        if (window(crowded) == null) throw new AssertionError("missing expansion");
         for (int i = 0; i < 66; i++) {
             Chunk c = crowded.get(i * 16, 0);
             if (c == null || c.xPosition != i * 16) throw new AssertionError("lost alias");
             crowded.remove(c);
         }
-        if (window(crowded) != null || crowded.size() != 0) throw new AssertionError("reactivated");
+        if (crowded.size() != 0) throw new AssertionError("expanded removal");
+        expandedChecks(29, 1024);
+        expandedChecks(39, 4096);
+        boundedChecks();
         ChunkBlockHashMap other = new ChunkBlockHashMap();
         other.put(a);
         Thread read = new Thread(() -> { if (other.get(a.xPosition, a.zPosition) != a) error = true; });
@@ -260,7 +334,19 @@ public final class ChunkIndexTest {
             throw new AssertionError("foreign mutation");
         ChunkBlockHashMap raw = new ChunkBlockHashMap();
         raw.put(a);
-        raw.raw();
+        int x = a.xPosition, z = a.zPosition;
+        long bucketKey = ((long) (x >> 4) << 32) ^ (z >> 4);
+        Chunk[][] bucket = raw.raw().get(bucketKey);
+        int u = Math.abs(x % 16), v = Math.abs(z % 16);
+        if (bucket[u][v] != a || raw.get(x, z) != a) throw new AssertionError("raw source");
+        bucket[u][v] = pool[256];
+        if (raw.get(x, z) != pool[256]) throw new AssertionError("raw replacement hidden");
+        bucket[u][v] = null;
+        if (raw.get(x, z) != null) throw new AssertionError("raw removal hidden");
+        bucket[u][v] = a;
+        raw.put(pool[256]);
+        bucket[u][v] = a;
+        if (raw.get(x, z) != a) throw new AssertionError("repopulated after raw");
         raw.put(pool[256]);
         if (window(raw) != null || raw.get(a.xPosition, a.zPosition) != pool[256])
             throw new AssertionError("raw exposure");
