@@ -28,6 +28,11 @@ public class LongHashSet {
     private final static long FREE = 0;
     private final static long REMOVED = Long.MIN_VALUE;
 
+    private static final boolean EMPTY_LOOKUP = Boolean.getBoolean("nut.emptyQueue");
+    // Legacy callers can pass the two sentinels themselves. After such a
+    // write size need not represent the live keys. Until clear(), keep the
+    // exact legacy probe, even when the count has returned to zero.
+    private boolean sentinelWrite;
     private int freeEntries;
     private int elements;
     private long[] values;
@@ -61,12 +66,15 @@ public class LongHashSet {
     }
 
     public boolean contains(long value) {
+        if (EMPTY_LOOKUP && elements == 0 && !sentinelWrite && value != REMOVED) return false;
         int hash = hash(value);
         int index = (hash & 0x7FFFFFFF) % values.length;
         int offset = 1;
 
         // search for the object (continue while !null and !this object)
-        while (values[index] != FREE && !(hash(values[index]) == hash && values[index] == value)) {
+        // Equal primitive values always have the same hash. Probe the same
+        // slots, including tombstones, without rehashing every resident.
+        while (values[index] != FREE && !((EMPTY_LOOKUP || hash(values[index]) == hash) && values[index] == value)) {
             index = ((index + offset) & 0x7FFFFFFF) % values.length;
             offset = offset * 2 + 1;
 
@@ -83,6 +91,7 @@ public class LongHashSet {
     }
 
     public boolean add(long value) {
+        if (EMPTY_LOOKUP && (value == FREE || value == REMOVED)) sentinelWrite = true;
         int hash = hash(value);
         int index = (hash & 0x7FFFFFFF) % values.length;
         int offset = 1;
@@ -130,6 +139,7 @@ public class LongHashSet {
     }
 
     public boolean remove(long value) {
+        if (EMPTY_LOOKUP && value == REMOVED) sentinelWrite = true;
         int hash = hash(value);
         int index = (hash & 0x7FFFFFFF) % values.length;
         int offset = 1;
@@ -155,6 +165,7 @@ public class LongHashSet {
     }
 
     public void clear() {
+        sentinelWrite = false;
         elements = 0;
         for (int ix = 0; ix < values.length; ix++) {
             values[ix] = FREE;

@@ -41,6 +41,21 @@ public final class UnloadQueueTest {
                 throw new AssertionError("pop");
         }
         if (!reference.isEmpty() || !view.isEmpty()) throw new AssertionError("empty");
+        for (int i = -50; i < 50; i++) if (actual.contains(i, ~i)) throw new AssertionError("drained");
+        // In a 31-slot table 5 and the REMOVED sentinel start at index 15.
+        // Probing a sentinel can observe a tombstone even when size is zero.
+        LongHashSet unusual = new LongHashSet(31);
+        if (unusual.contains(Long.MIN_VALUE) || !unusual.add(5) || !unusual.remove(5)
+                || !unusual.isEmpty() || !unusual.contains(Long.MIN_VALUE))
+            throw new AssertionError("legacy sentinel lookup");
+        // A legacy removal of that sentinel can leave a real key at size 0.
+        unusual.add(12);
+        if (!unusual.remove(Long.MIN_VALUE) || !unusual.isEmpty() || !unusual.contains(12))
+            throw new AssertionError("sentinel write");
+        unusual.clear();
+        if (unusual.contains(12) || unusual.contains(Long.MIN_VALUE) || !unusual.add(5)
+                || !unusual.add(31) || !unusual.remove(5) || !unusual.contains(31))
+            throw new AssertionError("collision after clear");
         System.out.println("PASS: live Forge/CraftBukkit unload queue, signed coordinates and removal");
     }
 }

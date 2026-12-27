@@ -53,6 +53,7 @@ with tempfile.TemporaryDirectory() as temp:
         subprocess.run(["java", "-Xmx384M", "-XX:ActiveProcessorCount=3", *flags, "-cp", classpath, target, *args],
                        cwd=temp, check=True, timeout=120)
     run_test("UnloadQueueTest")
+    run_test("UnloadQueueTest", flags=["-Dnut.emptyQueue=true"])
     run_test("io.github.crucible.nut.FlushTimingTest", "false")
     run_test("io.github.crucible.nut.FlushTimingTest", "true", flags=["-Dnut.flushTimings=true"])
     run_test("HashedIteratorTest")
