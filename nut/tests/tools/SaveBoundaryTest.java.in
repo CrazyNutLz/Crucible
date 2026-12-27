@@ -3,6 +3,7 @@
 package appeng.tile.networking;
 
 import io.github.crucible.nut.EnergyCellSave;
+import net.minecraftforge.cauldron.configuration.WorldSaveBatch;
 import io.github.crucible.nut.RegionCommit;
 import java.io.*;
 import java.util.*;
@@ -120,7 +121,59 @@ public final class SaveBoundaryTest {
         EnergyCellSave.rejectPartial(c, new IOException("nested scope leaked"));
     }
 
+    private void exerciseStop() throws Exception {
+        boolean enabled = Boolean.getBoolean("nut.saveGtOnStop");
+        Object owner = new Object();
+        Chunk c = new Chunk();
+        c.worldObj = worldObj;
+        live = c;
+        loadedChunks.add(c);
+        worldObj.locked = true;
+        c.chunkTileEntityMap.put(1, new gregtech.api.metatileentity.BaseMetaTileEntity());
+        pass(true);
+        need(queued == 0 && !WorldSaveBatch.claimGtStop(worldObj));
+        try (WorldSaveBatch.Shutdown token = WorldSaveBatch.shutdown(owner)) {
+            try (WorldSaveBatch auto = new WorldSaveBatch(true, owner)) {
+                auto.expectTickets(worldObj);
+                pass(true);
+            }
+            try (WorldSaveBatch foreign = new WorldSaveBatch(false, new Object())) {
+                foreign.expectTickets(worldObj);
+                pass(true);
+            }
+            try (WorldSaveBatch stop = new WorldSaveBatch(false, owner)) {
+                stop.expectTickets(worldObj);
+                pass(false);
+                need(!WorldSaveBatch.claimGtStop(new Object()));
+                try (WorldSaveBatch other = new WorldSaveBatch(false, owner)) {
+                    other.expectTickets(worldObj);
+                    pass(true);
+                }
+                need(queued == 0);
+                pass(true);
+                pass(true); // no second claim
+                need(queued == (enabled ? 1 : 0));
+                c.broken = true;
+                stop.expectTickets(worldObj);
+                pass(true);
+                need(c.isModified == enabled && errors == (enabled ? 1 : 0));
+                c.broken = false;
+                c.isModified = false;
+                c.chunkTileEntityMap.put(2, new TileEnergyCell());
+                stop.expectTickets(worldObj);
+                pass(true);
+                need(queued == (enabled ? 1 : 0) + (enabled || EnergyCellSave.ENABLED ? 1 : 0));
+            }
+            try (WorldSaveBatch second = new WorldSaveBatch(false, owner)) {
+                second.expectTickets(worldObj);
+                need(!WorldSaveBatch.claimGtStop(worldObj));
+            }
+        }
+        need(!WorldSaveBatch.claimGtStop(worldObj));
+    }
+
     public static void main(String[] args) throws Exception {
+        new SaveBoundaryTest().exerciseStop();
         new SaveBoundaryTest().exercise();
         System.out.println("PASS: lock failure, retry, extra save identity, event dirty state and partial rejection, AE=" + EnergyCellSave.ENABLED);
     }

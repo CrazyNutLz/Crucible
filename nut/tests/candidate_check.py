@@ -212,14 +212,23 @@ def grids(folder, console, backup, restart_recommended=False):
                 savedEvents=len(positions))
 
 
-def level_files(base, world):
+def prior_generation(old, data):
+    # A world saved only once rotates the previous level.dat to level.dat_old.
+    # Only accept the exact bytes of this world's direct predecessor.
+    if old.name != "level.dat_old":
+        return False
+    prior = old.with_name("level.dat")
+    return prior.is_file() and prior.resolve() == prior and prior.read_bytes() == data
+
+
+def level_files(base, world, *, rotations=False):
     ref = level_check.unpack(base / "level.dat")
     count, items = level_check.parse_items(ref)
     previous = level_check.metadata(ref, items)
     current = level_check.metadata(level_check.unpack(world / "level.dat"), items)
     liquids = current[b"Forge"][b"DefaultFluidList"]
     check(sorted(liquids) == sorted(previous[b"Forge"][b"DefaultFluidList"]), "fluid list changed")
-    seen = unchanged = 0
+    seen = unchanged = rotated = 0
     for name in ("level.dat", "level.dat_old"):
         for file in world.rglob(name):
             check(file.is_file() and file.resolve() == file, "redirected level")
@@ -230,11 +239,17 @@ def level_files(base, world):
                   and root[b"FML"] == previous[b"FML"], "registry or world name drift " + file.parent.name)
             if old.is_file() and data == old.read_bytes():
                 unchanged += 1
+            elif rotations and prior_generation(old, data):
+                check(sorted(root[b"Forge"][b"DefaultFluidList"]) == sorted(liquids), "rotated fluid names changed")
+                rotated += 1
             else:
                 check(root[b"Forge"][b"DefaultFluidList"] == liquids, "changed fluid order in a fresh level")
             seen += 1
     check(seen >= 2 * 259, "incomplete global or private levels")
-    return dict(levels=seen, unchangedLevels=unchanged, itemData=count)
+    summary = dict(levels=seen, unchangedLevels=unchanged, itemData=count)
+    if rotations:
+        summary["rotatedLevels"] = rotated
+    return summary
 
 
 TIME_FIELDS = {

@@ -47,6 +47,10 @@ public final class WorldSaveBatch implements AutoCloseable {
     // shutdown calls the virtual saveAllWorlds(false) just like other verbose callers.
     // Match only its own outer pass, once, on this thread and this server.
     private static final boolean MERGE_SHUTDOWN = MERGE && Boolean.getBoolean("nut.mergeShutdownConfigs");
+    private static final boolean GT_STOP = Boolean.getBoolean("nut.saveGtOnStop");
+    private final Shutdown gtStop;
+    private Object gtWorld;
+    private int gtStopAttempts, gtStopFailures;
     private static final ThreadLocal<Shutdown> SHUTDOWN = new ThreadLocal<>();
 
     public static final class Shutdown implements AutoCloseable {
@@ -64,7 +68,7 @@ public final class WorldSaveBatch implements AutoCloseable {
     }
 
     public static Shutdown shutdown(Object server) {
-        if (!MERGE_SHUTDOWN || server == null || SHUTDOWN.get() != null
+        if ((!MERGE_SHUTDOWN && !GT_STOP) || server == null || SHUTDOWN.get() != null
                 || CURRENT.get() != null || UNLOAD.get() != null) return null;
         return new Shutdown(server);
     }
@@ -74,11 +78,12 @@ public final class WorldSaveBatch implements AutoCloseable {
     }
 
     public WorldSaveBatch(boolean silent, Object server) {
-        Shutdown stop = !silent && MERGE_SHUTDOWN && server != null ? SHUTDOWN.get() : null;
+        Shutdown stop = !silent && server != null ? SHUTDOWN.get() : null;
         boolean closing = stop != null && stop.server == server && !stop.claimed
                 && previous == null && UNLOAD.get() == null;
         if (closing) stop.claimed = true;
-        merge = silent ? MERGE : closing;
+        merge = silent ? MERGE : closing && MERGE_SHUTDOWN;
+        gtStop = closing && GT_STOP ? stop : null;
         // Keep registry/list packing, ticket comparisons and handoff exclusive to silent saves.
         if (HANDOFF != null || RECENT != null) {
             eligible = silent && previous == null && UNLOAD.get() == null;
@@ -99,6 +104,7 @@ public final class WorldSaveBatch implements AutoCloseable {
 
     public void expectTickets(Object world) {
         if (ticketFiles != null) ticketWorld = world;
+        if (gtStop != null) gtWorld = world;
     }
 
     /** At most one comparison in the exact world being saved by the batch. */
@@ -216,6 +222,27 @@ public final class WorldSaveBatch implements AutoCloseable {
         return result;
     }
 
+    // Only the outer stopServer save owns the marker, never a normal
+    // automatic, explicit, nested, foreign-thread or unload save.
+    public static boolean claimGtStop(Object world) {
+        if (!GT_STOP || world == null) return false;
+        WorldSaveBatch b = CURRENT.get();
+        if (b == null || b.gtStop == null || b.gtWorld != world || SHUTDOWN.get() != b.gtStop
+                || UNLOAD.get() != null) return false;
+        // Consume before iterating. Nested saves inside MOD events cannot
+        // inherit this world's stop pass or target a different dimension.
+        b.gtWorld = null;
+        return true;
+    }
+
+    public static void gtStopAttempt(boolean success) {
+        WorldSaveBatch b = CURRENT.get();
+        if (b != null && b.gtStop != null) {
+            ++b.gtStopAttempts;
+            if (!success) ++b.gtStopFailures;
+        }
+    }
+
     private int energyCellAttempts;
 
     public static void energyCellAttempt() {
@@ -299,12 +326,14 @@ public final class WorldSaveBatch implements AutoCloseable {
                 "[NutSave] merged=%s complete=%s worlds=%d chunksMs=%.3f eventsMs=%.3f configMs=%.3f "
                 + "requests=%d attempts=%d slowestDim=%s slowestMs=%.3f worldPassMs=%.3f "
                 + "levelMs=%.3f fmlMs=%.3f chunkProviderMs=%.3f otherWorldMs=%.3f %s",
-                merge, complete, worlds, chunks / 1e6, events / 1e6, configs / 1e6, requests, attempts,
+                merge, complete && gtStopFailures == 0, worlds, chunks / 1e6, events / 1e6, configs / 1e6, requests, attempts,
                 worlds == 0 ? "-" : Integer.toString(slowestDimension), slowest / 1e6, (end - started) / 1e6,
                 level / 1e6, fml / 1e6, chunkProvider / 1e6, (chunks - level - chunkProvider) / 1e6,
                 ParallelGzip.stats() + (registry == null ? "" : " " + registry.stats())
                         + (lists == null ? "" : lists.stats())
                         + (ticketFiles == null ? "" : ticketFiles.stats())
-                        + " aeExtraAttempts=" + energyCellAttempts));
+                        + " aeExtraAttempts=" + energyCellAttempts
+                        + (gtStop == null ? "" : " gtStopAttempts=" + gtStopAttempts
+                                + " gtStopFailures=" + gtStopFailures)));
     }
 }

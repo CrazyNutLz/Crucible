@@ -33,6 +33,8 @@ with tempfile.TemporaryDirectory() as temp:
     anvil = (root / "eclipse/cauldron/src/main/java/net/minecraft/world/chunk/storage/AnvilChunkLoader.java").read_text("utf8")
     template = (root / "nut/tests/tools/SaveBoundaryTest.java.in").read_text("utf8")
     save = Path(temp, "SaveBoundaryTest.java")
+    gt = Path(temp, "BaseMetaTileEntity.java")
+    gt.write_text("package gregtech.api.metatileentity; public final class BaseMetaTileEntity {}", encoding="utf8")
     lo = provider.index("        int i = 0;", provider.index("    public boolean saveChunks(boolean "))
     hi = provider.index("        } // Paper - Timings", lo)
     check = anvil[anvil.index("    public void saveChunk(World "):anvil.index("    protected void addChunkToPending(")]
@@ -47,7 +49,7 @@ with tempfile.TemporaryDirectory() as temp:
                       .replace("    // PROVIDER_LOOKUP\n", provider[c:d]), encoding="utf8")
     subprocess.run(["javac", "--release", "8", "-Xlint:-options", "-proc:none", "-cp", cp, "-d", temp,
                     root / "src/main/java/net/minecraftforge/cauldron/configuration/WorldSaveBatch.java",
-                    *sorted((root / "nut/tests").glob("*Test.java")), tracker, cursor, lookup, save, order, root / "nut/tests/YamlBench.java"],
+                    *sorted((root / "nut/tests").glob("*Test.java")), tracker, cursor, lookup, save, gt, order, root / "nut/tests/YamlBench.java"],
                    cwd=temp, check=True)
     def run_test(target, *args, flags=(), classpath=cp):
         subprocess.run(["java", "-Xmx384M", "-XX:ActiveProcessorCount=3", *flags, "-cp", classpath, target, *args],
@@ -84,7 +86,9 @@ with tempfile.TemporaryDirectory() as temp:
                         "-Dnut.profileQueries=" + queries, "-Dnut.profileLinks=" + links])
     run_test("io.github.crucible.nut.EnergyCellSaveTest")
     for enabled in ("false", "true"):
-        run_test("appeng.tile.networking.SaveBoundaryTest", flags=["-Dnut.saveEnergyCells=" + enabled])
+        for stop in ("true", "false"):
+            run_test("appeng.tile.networking.SaveBoundaryTest",
+                     flags=["-Dnut.saveEnergyCells=" + enabled, "-Dnut.saveGtOnStop=" + stop])
     for mode in ("false", "true"):
         run_test("io.github.crucible.nut.TileQueriesTest", flags=["-Dnut.profileTicks=100",
                  "-Dnut.profileQueries=" + mode, "-Dnut.profileStride=1"])
@@ -275,7 +279,8 @@ final class WorldQueryFixture {
         run_test("io.github.crucible.nut.RegistryHandoffTest", classpath=dev_cp,
                  flags=["-Dnut.packItemData=true", "-Dnut.packUnloadItemData=true", "-Dnut.saveTimings=false",
                         "-Dnut.directRegistryCheck=" + mode, "-Dnut.carryRegistry=" + mode])
-    for flags in ([], ["-Dnut.mergeWorldConfigs=false", "-Dnut.saveTimings=false"],
+    for flags in ([], ["-Dnut.saveGtOnStop=true", "-Dnut.saveTimings=false"],
+                  ["-Dnut.mergeWorldConfigs=false", "-Dnut.saveTimings=false"],
                   ["-Dnut.mergeShutdownConfigs=true", "-Dnut.saveTimings=false",
                    "-Dnut.packItemData=true", "-Dnut.packSaveLists=true", "-Dnut.compareEmptyTickets=true"],
                   ["-Dnut.mergeShutdownConfigs=true", "-Dnut.mergeWorldConfigs=false", "-Dnut.saveTimings=false"]):

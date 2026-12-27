@@ -37,11 +37,32 @@ class Profile(unittest.TestCase):
         self.assertEqual({k for k, _, _ in overrides}, guard.RC3_TOGGLE)
         self.assertEqual(len(overrides), len(guard.RC3_TOGGLE))
         rows = [r for r in rows if r[0] not in guard.RC3_TOGGLE] + overrides
+        daily = (ROOT / "nut/rc15/参数与启停.md").read_text("utf8")
+        additions = re.findall(r"^\| `nut\.([A-Za-z0-9.]+)` \|([^|]+)\|([^|]+)\|", daily, re.M)
+        self.assertEqual({k for k, _, _ in additions}, guard.RC15_TOGGLE)
+        self.assertTrue(all(default == "false" and recommended == "true"
+                            for _, default, recommended in additions))
+        rows += additions
         self.assertEqual(len(rows), len(flags))
         self.assertEqual({("nut." + row[0]).encode() for row in rows}, flags)
         selected = {k: recommended for k, default, recommended in rows}
         for k, v in guard.RC3_RECOMMENDED.items():
             self.assertEqual(v, selected[k], k)
+
+    def test_rc15_scope(self):
+        profile = args(guard.RC15_RECOMMENDED)
+        self.assertEqual((guard.RC15_RECOMMENDED, 7), guard.validate_profile(profile, rc15=True))
+        for version in ({}, dict(rc2=True), dict(rc3=True), dict(rc15=True, rc3=True)):
+            with self.assertRaises(ValueError):
+                guard.validate_profile(profile, **version)
+        for k in guard.RC15_TOGGLE:
+            line = ("-Dnut." + k + "=true\n").encode()
+            self.assertEqual(profile.count(line), 1)
+            disabled = profile.replace(line, line.replace(b"true", b"false"))
+            self.assertEqual(guard.validate_profile(disabled, rc15=True)[0][k], "false")
+            for bad in (b"", line * 2, line.replace(b"true", b"1")):
+                with self.assertRaises(ValueError):
+                    guard.validate_profile(profile.replace(line, bad), rc15=True)
 
     def test_rc3_scope(self):
         profile = args(guard.RC3_RECOMMENDED)

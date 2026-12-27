@@ -30,13 +30,25 @@ public final class EnergyCellSave {
 
     public static void rejectPartial(Object chunk, Exception failure) {
         if (chunk != null && EXTRA.get() == chunk)
-            throw new IllegalStateException("Refusing incomplete supplemental AE chunk save", failure);
+            throw new IllegalStateException("Refusing incomplete supplemental chunk save", failure);
     }
 
     public static boolean containsCell(Map<?, ?> tiles) {
         if (tiles == null || tiles.isEmpty()) return false;
         for (Object tile : tiles.values()) {
             if (tile != null && isCell(tile.getClass().getName())) return true;
+        }
+        return false;
+    }
+
+    // GT machines can advance a long recipe without marking a chunk dirty.
+    // Do not load GT classes, inspect inventories, call MOD methods or retain
+    // references. The caller restricts this extra check to the final save.
+    public static boolean containsGtMachine(Map<?, ?> tiles) {
+        if (tiles == null || tiles.isEmpty()) return false;
+        for (Object tile : tiles.values()) {
+            if (tile != null && "gregtech.api.metatileentity.BaseMetaTileEntity".equals(tile.getClass().getName()))
+                return true;
         }
         return false;
     }

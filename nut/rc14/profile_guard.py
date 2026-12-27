@@ -1,4 +1,4 @@
-"""Stand-alone validator for the 1.4 RC operator JVM profile. Does not open an installation."""
+"""Stand-alone validator for the 1.4 / 1.5 RC operator JVM profile. Does not open an installation."""
 import re
 
 JVM_BASE = (
@@ -25,6 +25,8 @@ RC3_TOGGLE = frozenset("""
     sharedListBlocks compactGzipBuffers rangeChecks singleTicketLookup fastIntervals streamSaveLists chunkWords smallEntityQueries splitItemImage
 """.split())
 RC3_RECOMMENDED = dict(RC2_RECOMMENDED, **dict.fromkeys(RC3_TOGGLE, "true"))
+RC15_TOGGLE = frozenset({"activeSlots", "directPresence", "saveGtOnStop"})
+RC15_RECOMMENDED = dict(RC3_RECOMMENDED, **dict.fromkeys(RC15_TOGGLE, "true"))
 # A deliberately narrower surface than the lab. The operator may switch off
 # targeted optimizations, without removing named safeguards or the shared pool limit.
 TOGGLE = frozenset("""
@@ -34,10 +36,12 @@ TOGGLE = frozenset("""
 """.split())
 
 
-def accepted(name, value, *, rc2=False, rc3=False):
-    if name in TOGGLE or ((rc2 or rc3) and name in RC2_TOGGLE) or (rc3 and name in RC3_TOGGLE):
+def accepted(name, value, *, rc2=False, rc3=False, rc15=False):
+    if rc15 and name in RC15_TOGGLE:
         return value in ("true", "false")
-    if (rc2 or rc3) and name == "hotSampleSeconds":
+    if name in TOGGLE or ((rc2 or rc3 or rc15) and name in RC2_TOGGLE) or ((rc3 or rc15) and name in RC3_TOGGLE):
+        return value in ("true", "false")
+    if (rc2 or rc3 or rc15) and name == "hotSampleSeconds":
         return value in {"0", "10", "30", "60"}
     if name == "gzipWorkers":
         return value in ("0", "2")
@@ -56,9 +60,9 @@ def accepted(name, value, *, rc2=False, rc3=False):
     return name in RECOMMENDED and value == RECOMMENDED[name]
 
 
-def validate_profile(data, *, rc2=False, rc3=False):
+def validate_profile(data, *, rc2=False, rc3=False, rc15=False):
     """One ASCII argument per line. Reject duplicate keys and hidden Java launcher syntax."""
-    if rc2 and rc3:
+    if sum((rc2, rc3, rc15)) > 1:
         raise ValueError("ambiguous operator profile")
     if not data or len(data) > 8192 or not all(b in (10, 13) or 32 <= b <= 126 for b in data):
         raise ValueError("invalid file size, encoding or control characters")
@@ -77,12 +81,12 @@ def validate_profile(data, *, rc2=False, rc3=False):
             if match is None:
                 raise ValueError("unknown Nut syntax")
             name, val = match.groups()
-            if name in options or not accepted(name, val, rc2=rc2, rc3=rc3):
+            if name in options or not accepted(name, val, rc2=rc2, rc3=rc3, rc15=rc15):
                 raise ValueError("duplicate or unsupported option " + name)
             options[name] = val
         else:
             base.append(line)
-    required = RC3_RECOMMENDED if rc3 else RC2_RECOMMENDED if rc2 else RECOMMENDED
+    required = RC15_RECOMMENDED if rc15 else RC3_RECOMMENDED if rc3 else RC2_RECOMMENDED if rc2 else RECOMMENDED
     if tuple(base) != JVM_BASE or not required.keys() <= options.keys() or retention is None:
         raise ValueError("missing required selection or changed JVM baseline")
     if options["gzipWorkers"] == "0" and options["parallelChunks"] != "false":

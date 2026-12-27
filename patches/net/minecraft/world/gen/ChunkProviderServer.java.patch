@@ -403,7 +403,7 @@
          }
      }
  
-@@ -276,21 +436,56 @@
+@@ -276,21 +436,57 @@
  
              if (this.currentChunkProvider != null)
              {
@@ -449,6 +449,7 @@
      {
 +        try (co.aikar.timings.Timing timed = worldObj.timings.chunkSaveData.startTiming()) { // Paper - Timings //Crucible - Is this right? I think so
          int i = 0;
++        boolean nutGtStop = p_73151_1_ && net.minecraftforge.cauldron.configuration.WorldSaveBatch.claimGtStop(this.worldObj);
 -        ArrayList arraylist = Lists.newArrayList(this.loadedChunks);
 +        // Cauldron start - use thread-safe method for iterating loaded chunks
 +        Object[] chunks = this.loadedChunks.toArray();
@@ -463,14 +464,20 @@
  
              if (p_73151_1_)
              {
-@@ -300,4 +495,18 @@
+@@ -300,4 +496,30 @@
 -            if (chunk.needsSaving(p_73151_1_))
 +            boolean nutRegularSave = chunk.needsSaving(p_73151_1_);
-+            if (nutRegularSave
-+                    || (io.github.crucible.nut.EnergyCellSave.ENABLED && p_73151_1_
-+                    && chunk.getClass() == Chunk.class && chunk.isChunkLoaded
-+                    && chunk.worldObj == this.worldObj
-+                    && io.github.crucible.nut.EnergyCellSave.containsCell(chunk.chunkTileEntityMap)
++            boolean nutAeExtra = false;
++            boolean nutGtExtra = false;
++            if (!nutRegularSave && p_73151_1_ && chunk.getClass() == Chunk.class && chunk.isChunkLoaded
++                    && chunk.worldObj == this.worldObj)
++            {
++                nutAeExtra = io.github.crucible.nut.EnergyCellSave.ENABLED
++                        && io.github.crucible.nut.EnergyCellSave.containsCell(chunk.chunkTileEntityMap);
++                nutGtExtra = !nutAeExtra && nutGtStop
++                        && io.github.crucible.nut.EnergyCellSave.containsGtMachine(chunk.chunkTileEntityMap);
++            }
++            if (nutRegularSave || ((nutAeExtra || nutGtExtra)
 +                    && this.getChunkIfLoaded(chunk.xPosition, chunk.zPosition) == chunk))
              {
 -                this.safeSaveChunk(chunk);
@@ -484,8 +491,14 @@
 +                // Never clear a dirty mark set by a listener during an extra save.
 +                // A synchronous Anvil failure also leaves the chunk due for retry.
 +                if (nutRegularSave) chunk.isModified = failures != nutFailedSaves;
-+                if (!nutRegularSave) net.minecraftforge.cauldron.configuration.WorldSaveBatch.energyCellAttempt();
-@@ -309,7 +518,7 @@
++                if (nutAeExtra) net.minecraftforge.cauldron.configuration.WorldSaveBatch.energyCellAttempt();
++                if (nutGtExtra)
++                {
++                    boolean saved = currentChunkLoader != null && failures == nutFailedSaves;
++                    if (!saved) chunk.isModified = true;
++                    net.minecraftforge.cauldron.configuration.WorldSaveBatch.gtStopAttempt(saved);
++                }
+@@ -309,7 +531,7 @@
                  }
              }
          }
@@ -494,7 +507,7 @@
          return true;
      }
  
-@@ -325,36 +534,74 @@
+@@ -325,36 +547,74 @@
      {
          if (!this.worldObj.levelSaving)
          {
@@ -587,7 +600,7 @@
              if (this.currentChunkLoader != null)
              {
                  this.currentChunkLoader.chunkTick();
-@@ -371,7 +618,7 @@
+@@ -371,7 +631,7 @@
  
      public String makeString()
      {
@@ -596,7 +609,7 @@
      }
  
      public List getPossibleCreatures(EnumCreatureType p_73155_1_, int p_73155_2_, int p_73155_3_, int p_73155_4_)
-@@ -386,8 +633,33 @@
+@@ -386,8 +646,33 @@
  
      public int getLoadedChunkCount()
      {

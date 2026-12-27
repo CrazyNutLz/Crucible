@@ -6,6 +6,19 @@ import candidate_check as c
 
 
 class FixtureTest(unittest.TestCase):
+    def test_rotated_level(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        with TemporaryDirectory() as temp:
+            here = Path(temp).resolve()
+            (here / "level.dat").write_bytes(b"prior")
+            old = here / "level.dat_old"
+            self.assertTrue(c.prior_generation(old, b"prior"))
+            self.assertFalse(c.prior_generation(old, b"prior!"))
+            self.assertFalse(c.prior_generation(here / "level.dat", b"prior"))
+            self.assertFalse(c.prior_generation(here / "another" / old.name, b"prior"))
+
     def test_closed_batch_totals(self):
         self.assertEqual([c.inventory(i) for i in range(4)], [37120, 53504, 67840, 82176])
         for step in range(3):

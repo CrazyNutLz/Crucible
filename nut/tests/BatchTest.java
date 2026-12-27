@@ -60,7 +60,7 @@ public final class BatchTest {
         boolean mergeStop = enabled && Boolean.getBoolean("nut.mergeShutdownConfigs");
         verbosePass(server, false);
         try (WorldSaveBatch.Shutdown stop = WorldSaveBatch.shutdown(server)) {
-            check((stop != null) == mergeStop);
+            check((stop != null) == (mergeStop || Boolean.getBoolean("nut.saveGtOnStop")));
             check(WorldSaveBatch.shutdown(server) == null);
             verbosePass(new Object(), false);
             java.util.concurrent.FutureTask<Void> other = new java.util.concurrent.FutureTask<>(() -> {
