@@ -203,12 +203,50 @@ public final class ChunkIndexTest {
         Chunk a = pool[0], b = new EmptyChunk(null, a.xPosition + 16, a.zPosition);
         index.put(a);
         index.put(b);
-        if (window(index) != null || index.get(a.xPosition, a.zPosition) != a
+        if (window(index) == null || index.get(a.xPosition, a.zPosition) != a
                 || index.get(b.xPosition, b.zPosition) != b)
             throw new AssertionError("alias");
         index.remove(a);
-        if (index.get(b.xPosition, b.zPosition) != b || window(index) != null)
-            throw new AssertionError("reactivated");
+        if (index.get(b.xPosition, b.zPosition) != b || window(index) == null)
+            throw new AssertionError("unindexed survivor");
+        // Exercise only aliases. Replacements and stale removes must keep
+        // the hidden count exact after deleting either primary or secondary.
+        ChunkBlockHashMap overlap = new ChunkBlockHashMap();
+        Chunk[] all = new Chunk[48];
+        Chunk[] values = new Chunk[24];
+        for (int i = 0; i < all.length; ++i) {
+            int p = i % values.length;
+            all[i] = new EmptyChunk(null, (p - 12) * 16 - 3, 16 * (p % 5) - 1);
+        }
+        for (int i = 0; i < 20000; ++i) {
+            Chunk c = all[random.nextInt(all.length)];
+            int slot = (c.xPosition + 3) / 16 + 12;
+            if (random.nextBoolean()) {
+                overlap.put(c);
+                values[slot] = c;
+            } else {
+                overlap.remove(c);
+                if (values[slot] == c) values[slot] = null;
+            }
+            int n = 0;
+            for (int j = 0; j < values.length; ++j) {
+                if (values[j] != null) ++n;
+                if (overlap.get(all[j].xPosition, all[j].zPosition) != values[j])
+                    throw new AssertionError("alias mutation " + i);
+            }
+            if (overlap.size() != n || window(overlap) == null) throw new AssertionError("alias accounting");
+        }
+        ChunkBlockHashMap crowded = new ChunkBlockHashMap();
+        for (int i = 0; i <= 64; i++) crowded.put(new EmptyChunk(null, i * 16, 0));
+        if (window(crowded) == null) throw new AssertionError("early retirement");
+        crowded.put(new EmptyChunk(null, 65 * 16, 0));
+        if (window(crowded) != null) throw new AssertionError("missing retirement");
+        for (int i = 0; i < 66; i++) {
+            Chunk c = crowded.get(i * 16, 0);
+            if (c == null || c.xPosition != i * 16) throw new AssertionError("lost alias");
+            crowded.remove(c);
+        }
+        if (window(crowded) != null || crowded.size() != 0) throw new AssertionError("reactivated");
         ChunkBlockHashMap other = new ChunkBlockHashMap();
         other.put(a);
         Thread read = new Thread(() -> { if (other.get(a.xPosition, a.zPosition) != a) error = true; });

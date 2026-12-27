@@ -162,25 +162,41 @@ public class ChunkBlockHashMap {
         else local.chunks[slot(x, z)] = null;
     }
 
-    // A complete, write-through projection for small, spatially local worlds.
-    // Low bits select a cell, full coordinates decide membership. There are no
-    // evictions: the first alias permanently returns this map to ordinary reads.
+    // A write-through projection for small, spatially local worlds. Low bits
+    // select a cell, full coordinates decide membership. An alias must never
+    // evict the only proof of a hit or allow an unverified negative answer.
     // Never keep a negative answer after external exposure or foreign mutation.
     private static final boolean WINDOW = !SLOTS && Boolean.getBoolean("nut.chunkWindow");
     private static final class Window {
         final Thread owner = Thread.currentThread();
         final Chunk[] chunks = new Chunk[256];
+        int unindexed; // live backing entries without a corresponding cell
     }
     private volatile Window window = WINDOW ? new Window() : null;
 
     private static int cell(int x, int z) { return (x & 15) | ((z & 15) << 4); }
 
-    private void changed(int x, int z, Chunk previous, Chunk next) {
+    // Retire before a foreign writer changes the backing table. The owner
+    // can update a local view but must never put a retired view back.
+    private Window forWrite() {
         Window local = window;
-        if (local == null) return;
+        if (local == null || local.owner == Thread.currentThread()) return local;
+        window = null;
+        return null;
+    }
+
+    private void changed(Window local, int x, int z, Chunk previous, Chunk next) {
         int i = cell(x, z);
-        if (local.owner != Thread.currentThread() || local.chunks[i] != previous) window = null;
-        else local.chunks[i] = next;
+        if (local.chunks[i] == previous) {
+            // A vacant slot accepted its first key, or its occupant changed.
+            local.chunks[i] = next;
+        } else if (previous == null) {
+            // Keep the occupant. The new key is only in the backing map.
+            if (++local.unindexed > 64) window = null;
+        } else if (next == null) {
+            // Removing an unindexed key. Replacing it keeps the count intact.
+            if (--local.unindexed < 0) window = null;
+        }
     }
 
     public Chunk get(int x, int z) {
@@ -193,7 +209,7 @@ public class ChunkBlockHashMap {
                     return c;
                 }
                 // Diagnostics distinguish a missing bucket from an empty cell.
-                return TickProfile.QUERIES ? fromTable(x, z, null) : null;
+                return TickProfile.QUERIES || local.unindexed != 0 ? fromTable(x, z, null) : null;
             }
         }
         if (SLOTS && TickTrial.enabled("chunkSlots", FIXED)) {
@@ -261,6 +277,7 @@ public class ChunkBlockHashMap {
             return;
         int x = chunk.xPosition, z = chunk.zPosition;
 
+        Window local = WINDOW ? forWrite() : null;
         if (SLOTS) invalidate(x, z);
         long chunkhash = (((long) (x >> 4)) << 32L) ^ (z >> 4);
 
@@ -284,7 +301,7 @@ public class ChunkBlockHashMap {
         }
         temp_chunk_bunch[x][z] = chunk;
         if (fresh) this.map.put(chunkhash, temp_chunk_bunch);
-        if (WINDOW) changed(chunk.xPosition, chunk.zPosition, previous, chunk);
+        if (local != null) changed(local, chunk.xPosition, chunk.zPosition, previous, chunk);
         last4 = last3;
         last3 = last2;
         last2 = last1;
@@ -307,6 +324,7 @@ public class ChunkBlockHashMap {
 
     public void remove(Chunk chunk) {
         int x = chunk.xPosition, z = chunk.zPosition;
+        Window local = WINDOW ? forWrite() : null;
         if (SLOTS) invalidate(x, z);
         long key = ((long) (x >> 4) << 32) ^ (z >> 4);
         Chunk[][] temp_chunk_bunch = this.map.get(key);
@@ -321,7 +339,7 @@ public class ChunkBlockHashMap {
         // removal for a replaced chunk must never detach its successor.
         if (temp_chunk_bunch == null || temp_chunk_bunch[x][z] != chunk) return;
         temp_chunk_bunch[x][z] = null;
-        if (WINDOW) changed(chunk.xPosition, chunk.zPosition, chunk, null);
+        if (local != null) changed(local, chunk.xPosition, chunk.zPosition, chunk, null);
         size--;
         forget(chunk);
         if (COMPACT && !exposed && empty(temp_chunk_bunch)) map.remove(key);
