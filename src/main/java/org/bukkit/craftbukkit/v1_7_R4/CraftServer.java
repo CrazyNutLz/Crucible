@@ -9,6 +9,7 @@ import com.google.common.collect.ImmutableList;
 import com.google.common.collect.MapMaker;
 import com.mojang.authlib.GameProfile;
 import cpw.mods.fml.common.FMLLog;
+import net.minecraftforge.cauldron.configuration.WorldSaveBatch;
 import io.github.crucible.CrucibleConfigs;
 import io.github.crucible.bootstrap.CrucibleMetadata;
 import io.netty.buffer.ByteBuf;
@@ -994,7 +995,12 @@ public final class CraftServer implements Server {
             try {
                 boolean timings = Boolean.getBoolean("nut.unloadTimings");
                 long begin = timings ? System.nanoTime() : 0L;
-                handle.saveAllChunks(true, null);
+                WorldSaveBatch.UnloadScope snapshot = WorldSaveBatch.unloadSnapshots()
+                        && Thread.currentThread() == console.primaryThread && console.isServerRunning()
+                        ? WorldSaveBatch.borrowUnload(handle.getSaveHandler(), handle.getWorldInfo()) : null;
+                try (WorldSaveBatch.UnloadScope ignored = snapshot) {
+                    handle.saveAllChunks(true, null);
+                }
                 long saved = timings ? System.nanoTime() : 0L;
                 handle.flush();
                 if (!io.github.crucible.nut.RegionCommit.mayDetach(handle.getSaveHandler().getWorldDirectory())) {
@@ -1003,8 +1009,9 @@ public final class CraftServer implements Server {
                     return false;
                 }
                 if (timings) {
-                    FMLLog.info("[NutUnload] dim=%d saveMs=%.3f flushMs=%.3f",
-                            handle.provider.dimensionId, (saved - begin) / 1e6, (System.nanoTime() - saved) / 1e6);
+                    FMLLog.info("[NutUnload] dim=%d saveMs=%.3f flushMs=%.3f%s",
+                            handle.provider.dimensionId, (saved - begin) / 1e6, (System.nanoTime() - saved) / 1e6,
+                            snapshot == null ? "" : snapshot.reused() ? " unloadSnapshot=hit" : " unloadSnapshot=miss");
                 }
                 WorldSaveEvent event = new WorldSaveEvent(handle.getWorld());
                 getPluginManager().callEvent(event);

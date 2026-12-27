@@ -36,14 +36,26 @@ public final class RegistryBatch {
      * Periodically exercise the original serializer even in a static pack. */
     RegistryBatch nextPass() {
         if (image == null || hits == 0 || invalidations != 0 || generation >= 7) return null;
+        return copy(generation + 1);
+    }
+
+    // Only the internal, unpublished-to-callers slot can make these copies.
+    // Borrowers never publish their changes or extend the lifetime of a slot.
+    RegistryBatch borrow() {
+        return copy(generation);
+    }
+
+    private RegistryBatch copy(int age) {
         RegistryBatch next = new RegistryBatch();
         next.blocks = new Order<>(blocks);
         next.items = new Order<>(items);
         next.image = image;
-        next.generation = generation + 1;
+        next.generation = age;
         next.attempted = true;
         return next;
     }
+    public boolean reused() { return hits > 0 && invalidations == 0; }
+
     private SaveLists unloadLists;
 
     /** Created lazily only for an explicitly matched automatic unload group. */

@@ -76,8 +76,66 @@ public final class RegistryHandoffTest {
         check(handoff.take(true, 2).reuse() == null);
     }
 
+    private static void timedBorrow() throws Exception {
+        RegistryHandoff slot = new RegistryHandoff();
+        RegistryBatch source = seed(new RegistryBatch());
+        long start = Long.MAX_VALUE - 7;
+        slot.publish(source, start);
+        FutureTask<Boolean> foreign = new FutureTask<>(() -> slot.borrowUnload(start + 5) == null);
+        new Thread(foreign).start();
+        check(foreign.get());
+        RegistryBatch a = slot.borrowUnload(start + 32), b = slot.borrowUnload(start + 33);
+        check(a != null && b != null && a != b && a != source && b != source);
+        NBTTagList modified = a.reuse();
+        modified.getCompoundTagAt(0).setInteger("V", -777);
+        check(!modified.equals(original) && b.reuse().equals(original));
+        check(slot.borrowUnload(start + TimeUnit.SECONDS.toNanos(60)) == null);
+        check(slot.borrowUnload(start + 10) == null);
+        slot.publish(source, 1234);
+        check(slot.borrowUnload(1233) == null);
+        slot.publish(source, 5678);
+        slot.discard();
+        check(slot.borrowUnload(5679) == null);
+    }
+
+    private static void matchedUnloads() throws Exception {
+        Object h = new Object(), info = new Object();
+        FutureTask<Boolean> foreign = new FutureTask<>(() -> WorldSaveBatch.borrowUnload(h, info) == null);
+        new Thread(foreign).start();
+        check(foreign.get() && WorldSaveBatch.borrowUnload(null, info) == null);
+        for (int i = 0; i < 256; i++) {
+            try (WorldSaveBatch.UnloadScope s = WorldSaveBatch.borrowUnload(h, info)) {
+                check(s != null && !s.reused() && WorldSaveBatch.borrowUnload(h, info) == null);
+                check(WorldSaveBatch.registry(h, info) == null);
+                try (WorldSaveBatch.MetadataScope wrong = WorldSaveBatch.enterMetadata(h, h)) {
+                    check(WorldSaveBatch.registry(h, info) == null && WorldSaveBatch.registry(h, h) == null);
+                    try (WorldSaveBatch.MetadataScope nested = WorldSaveBatch.enterMetadata(h, info)) {
+                        check(WorldSaveBatch.registry(h, info) == null);
+                    }
+                }
+                try (WorldSaveBatch.MetadataScope ok = WorldSaveBatch.enterMetadata(h, info)) {
+                    check(ok != null && WorldSaveBatch.lists() == null && WorldSaveBatch.registry(info, h) == null);
+                    try (WorldSaveBatch.MetadataScope nested = WorldSaveBatch.enterMetadata(h, info)) {
+                        check(WorldSaveBatch.registry(h, info) == null);
+                    }
+                    RegistryBatch copy = WorldSaveBatch.registry(h, info);
+                    check(copy != null && copy.reuse().equals(original) && s.reused());
+                    check(WorldSaveBatch.registry(h, info) == null);
+                }
+                try (WorldSaveBatch.MetadataScope again = WorldSaveBatch.enterMetadata(h, info)) {
+                    check(WorldSaveBatch.registry(h, info) == null);
+                }
+            }
+            check(WorldSaveBatch.registry(h, info) == null);
+        }
+    }
+
     private static void lifecycle() throws Exception {
         boolean enabled = Boolean.getBoolean("nut.carryRegistry");
+        boolean snapshot = Boolean.getBoolean("nut.unloadSnapshot");
+        check(WorldSaveBatch.unloadSnapshots() == snapshot);
+        Object h = new Object(), info = new Object();
+        check(WorldSaveBatch.borrowUnload(h, info) == null);
         try (WorldSaveBatch a = new WorldSaveBatch(true)) {
             seed(WorldSaveBatch.registry());
             a.complete();
@@ -86,6 +144,7 @@ public final class RegistryHandoffTest {
             check((WorldSaveBatch.registry().reuse() != null) == enabled);
             // Deliberately incomplete. No handoff even if there were valid hits.
         }
+        check(WorldSaveBatch.borrowUnload(h, info) == null);
         try (WorldSaveBatch c = new WorldSaveBatch(true)) {
             seed(WorldSaveBatch.registry());
             try (WorldSaveBatch nested = new WorldSaveBatch(true)) {
@@ -94,6 +153,7 @@ public final class RegistryHandoffTest {
             }
             c.complete();
         }
+        check(WorldSaveBatch.borrowUnload(h, info) == null);
         try (WorldSaveBatch d = new WorldSaveBatch(true)) {
             seed(WorldSaveBatch.registry());
             d.complete();
@@ -102,6 +162,7 @@ public final class RegistryHandoffTest {
             check(WorldSaveBatch.registry() == null);
             stop.complete();
         }
+        check(WorldSaveBatch.borrowUnload(h, info) == null);
         try (WorldSaveBatch e = new WorldSaveBatch(true)) {
             seed(WorldSaveBatch.registry());
             e.complete();
@@ -116,9 +177,20 @@ public final class RegistryHandoffTest {
             seed(WorldSaveBatch.registry());
             g.complete();
         }
+        if (snapshot) matchedUnloads();
+        else check(WorldSaveBatch.borrowUnload(h, info) == null);
         // Change a real registry between passes. The very first validation
         // must retire the old image even when an offered handoff is available.
         add.invoke(GameData.getItemRegistry(), 20481, "lab:new", new Item());
+        if (snapshot) {
+            try (WorldSaveBatch.UnloadScope s = WorldSaveBatch.borrowUnload(h, info);
+                    WorldSaveBatch.MetadataScope ok = WorldSaveBatch.enterMetadata(h, info)) {
+                RegistryBatch copy = WorldSaveBatch.registry(h, info);
+                check(copy != null && copy.reuse() == null && !s.reused());
+                check(copy.stats().contains("itemDataInvalidations=1"));
+            }
+            check(WorldSaveBatch.borrowUnload(h, info) == null);
+        }
         try (WorldSaveBatch changed = new WorldSaveBatch(true)) {
             RegistryBatch batch = WorldSaveBatch.registry();
             check(batch.reuse() == null && batch.nextPass() == null);
@@ -133,6 +205,7 @@ public final class RegistryHandoffTest {
         add.invoke(GameData.getBlockRegistry(), 81, "lab:stone", new BlockStone());
         add.invoke(GameData.getItemRegistry(), 17000, "lab:test", new Item());
         ownership();
+        timedBorrow();
         lifecycle();
         System.out.println("PASS: verified registry handoff, first-world mutation, detach, age, nested, abort and shutdown");
     }

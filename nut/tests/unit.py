@@ -244,6 +244,10 @@ final class WorldQueryFixture {
         run_test("io.github.crucible.nut.RegistryHandoffTest", classpath=dev_cp,
                  flags=["-Dnut.packItemData=true", "-Dnut.packUnloadItemData=true", "-Dnut.saveTimings=false",
                         "-Dnut.registryLayout=true", "-Dnut.registryHeads=" + mode, "-Dnut.carryRegistry=true"])
+        run_test("io.github.crucible.nut.RegistryHandoffTest", classpath=dev_cp,
+                 flags=["-Dnut.packItemData=true", "-Dnut.unloadSnapshot=true", "-Dnut.saveTimings=false",
+                        "-Dnut.registryLayout=true", "-Dnut.registryHeads=true", "-Dnut.carryRegistry=" + mode,
+                        "-Dnut.packSaveLists=true", "-Dnut.packUnloadItemData=" + mode, "-Dnut.packUnloadLists=" + mode])
         run_test("FileQueueTest", flags=["-Dnut.notifyIO=" + mode], classpath=dev_cp)
         run_test("FileQueueTest", flags=["-Dnut.notifyIO=" + mode, "-Dnut.flushTimings=true"], classpath=dev_cp)
     for mode in ("true", "false"):

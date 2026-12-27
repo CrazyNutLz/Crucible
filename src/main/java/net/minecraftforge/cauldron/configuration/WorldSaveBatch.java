@@ -21,6 +21,9 @@ public final class WorldSaveBatch implements AutoCloseable {
     private static final boolean PACK_ITEMS = Boolean.getBoolean("nut.packItemData");
     private static final RegistryHandoff HANDOFF = PACK_ITEMS && Boolean.getBoolean("nut.carryRegistry")
             ? new RegistryHandoff() : null;
+    // Independent of both the next autosave and same-tick automatic groups.
+    private static final RegistryHandoff RECENT = PACK_ITEMS && Boolean.getBoolean("nut.unloadSnapshot")
+            ? new RegistryHandoff() : null;
     private static final boolean PACK_UNLOAD = PACK_ITEMS && Boolean.getBoolean("nut.packUnloadItemData");
     private static final ThreadLocal<UnloadScope> UNLOAD = new ThreadLocal<>();
 
@@ -77,9 +80,12 @@ public final class WorldSaveBatch implements AutoCloseable {
         if (closing) stop.claimed = true;
         merge = silent ? MERGE : closing;
         // Keep registry/list packing, ticket comparisons and handoff exclusive to silent saves.
-        if (HANDOFF != null) {
+        if (HANDOFF != null || RECENT != null) {
             eligible = silent && previous == null && UNLOAD.get() == null;
             if (previous != null) previous.eligible = false;
+            if (RECENT != null) RECENT.discard();
+        }
+        if (HANDOFF != null) {
             RegistryBatch offered = HANDOFF.take(eligible);
             registry = !silent ? null : offered == null ? new RegistryBatch() : offered;
         } else {
@@ -121,26 +127,45 @@ public final class WorldSaveBatch implements AutoCloseable {
         return PACK_UNLOAD ? new RegistryBatch() : null;
     }
 
+    public static boolean unloadSnapshots() { return RECENT != null; }
+
+    /** Called only on the primary thread, after the Bukkit veto point. */
+    public static UnloadScope borrowUnload(Object handler, Object info) {
+        if (RECENT == null || handler == null || info == null || CURRENT.get() != null
+                || UNLOAD.get() != null || SHUTDOWN.get() != null) return null;
+        RegistryBatch copy = RECENT.borrowUnload();
+        return copy == null ? null : new UnloadScope(copy, handler, info, copy);
+    }
+
     /** Bind only the intended save on the server thread. A nested bulk save,
      * shutdown pass or unrelated world must not inherit the unload group. */
     public static final class UnloadScope implements AutoCloseable {
         private final UnloadScope previous = UNLOAD.get();
         private final Object handler, info;
         private RegistryBatch group;
+        private final RegistryBatch borrowed;
         private SaveLists visible;
         private boolean claimed;
         private int depth;
 
         public UnloadScope(RegistryBatch group, Object handler, Object info) {
+            this(group, handler, info, null);
+        }
+
+        private UnloadScope(RegistryBatch group, Object handler, Object info, RegistryBatch borrowed) {
+            this.borrowed = borrowed;
             this.group = group;
             this.handler = handler;
             this.info = info;
             UNLOAD.set(this);
         }
 
+        public boolean reused() { return borrowed != null && borrowed.reused(); }
+
         @Override public void close() {
             if (previous == null) UNLOAD.remove();
             else UNLOAD.set(previous);
+            if (borrowed != null && !reused()) RECENT.discard();
         }
     }
 
@@ -160,17 +185,18 @@ public final class WorldSaveBatch implements AutoCloseable {
         @Override public void close() {
             owner.visible = previous;
             owner.depth--;
+            if (owner.borrowed != null && owner.depth == 0 && owner.claimed) owner.group = null;
         }
     }
 
     public static MetadataScope enterMetadata(Object handler, Object info) {
-        if (!UNLOAD_LISTS) return null;
+        if (!UNLOAD_LISTS && RECENT == null) return null;
         UnloadScope current = UNLOAD.get();
-        if (current == null || CURRENT.get() != null) return null;
+        if (current == null || CURRENT.get() != null || (current.borrowed == null && !UNLOAD_LISTS)) return null;
         if (current.depth == 0 && current.handler == handler && current.info == info
                 && current.group != null && !current.claimed) {
             current.claimed = true;
-            return new MetadataScope(current, current.group.unloadLists());
+            return new MetadataScope(current, current.borrowed == null ? current.group.unloadLists() : null);
         }
         return new MetadataScope(current, null);
     }
@@ -178,10 +204,13 @@ public final class WorldSaveBatch implements AutoCloseable {
     public static RegistryBatch registry(Object handler, Object info) {
         WorldSaveBatch batch = CURRENT.get();
         if (batch != null) return batch.registry;
-        if (!PACK_UNLOAD) return null;
+        if (!PACK_UNLOAD && RECENT == null) return null;
         UnloadScope current = UNLOAD.get();
         if (current == null || current.handler != handler || current.info != info) return null;
-        if (current.depth != 0 && current.visible == null) return null;
+        if (current.borrowed != null) {
+            // Only the first outer metadata callback may take this copy.
+            if (current.depth != 1 || !current.claimed) return null;
+        } else if (!PACK_UNLOAD || (current.depth != 0 && current.visible == null)) return null;
         RegistryBatch result = current.group;
         current.group = null; // at most one matching FML write per actual unload
         return result;
@@ -259,7 +288,10 @@ public final class WorldSaveBatch implements AutoCloseable {
             ++attempts;
             base.save();
         }
-        if (complete && eligible) HANDOFF.publish(registry);
+        if (complete && eligible) {
+            if (HANDOFF != null) HANDOFF.publish(registry);
+            if (RECENT != null) RECENT.publish(registry);
+        }
         if (!TIMINGS) return;
         long end = now();
         if (merge) configs += end - start;

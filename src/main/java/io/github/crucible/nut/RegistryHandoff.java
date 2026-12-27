@@ -39,6 +39,27 @@ public final class RegistryHandoff {
         return new RegistryBatch();
     }
 
+    /** A separate slot for a burst of synchronous unloads. Do not consume
+     * an inter-autosave handoff. No borrower can mutate or renew this image. */
+    public RegistryBatch borrowUnload() {
+        return borrowUnload(System.nanoTime());
+    }
+
+    RegistryBatch borrowUnload(long now) {
+        Slot slot = next.get();
+        if (slot == null || slot.owner.get() != Thread.currentThread()) return null;
+        long age = now - slot.published;
+        if (age < 0 || age >= TimeUnit.SECONDS.toNanos(60)) {
+            next.compareAndSet(slot, null);
+            return null;
+        }
+        return slot.copy.borrow();
+    }
+
+    public void discard() {
+        next.set(null);
+    }
+
     public void publish(RegistryBatch finished) {
         publish(finished, System.nanoTime());
     }
