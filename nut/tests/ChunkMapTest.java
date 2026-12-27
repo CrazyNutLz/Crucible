@@ -104,6 +104,44 @@ public final class ChunkMapTest {
         return tracked.isEmpty() && (summary[0] | summary[1]) == 0;
     }
 
+    // The original Trove cursor only checks size. A re-entrant caller may
+    // clear and rebuild a table of the same size while retaining a cursor.
+    // Four dense clears switch off the side index until the next sparse clear.
+    static void retainedSparseCursor() {
+        for (boolean consume : new boolean[]{false, true}) {
+            TLongShortHashMap a = map(false, 3250), b = map(true, 3250);
+            for (long key : new long[]{0, 63, 65, 4095, 4159, 4160}) {
+                same(a.put(key, (short) 1), b.put(key, (short) 1));
+            }
+            TLongShortIterator x = a.iterator(), y = b.iterator();
+            if (consume) {
+                x.advance();
+                y.advance();
+                same(x.key(), y.key());
+            }
+            a.clear();
+            b.clear();
+            enterDenseMode(a, b);
+            for (long key : new long[]{0, 64, 128, 256, 4096, 4161}) {
+                same(a.put(key, (short) 2), b.put(key, (short) 2));
+            }
+            for (int i = 0; x.hasNext(); ++i) {
+                if (!y.hasNext()) throw new AssertionError("lost entry after same-size dense transition");
+                x.advance();
+                if (!ActiveChunkMap.advanceIfPresent(y)) throw new AssertionError("lost step");
+                same(x.key(), y.key());
+                same(x.value(), y.value());
+                if ((i & 1) == 0) {
+                    x.remove();
+                    y.remove();
+                }
+            }
+            if (y.hasNext()) throw new AssertionError("stale cursor");
+            compare(a, b, false);
+        }
+        System.out.println("PASS: reentrant dense transition under a retained sparse cursor");
+    }
+
     static void densityTransitions() throws Exception {
         for (int caseId = 0; caseId < 5; caseId++) {
             TLongShortHashMap a = map(false, 3250), b = map(true, 3250);
@@ -255,6 +293,7 @@ public final class ChunkMapTest {
         verify();
         resetExternal(map(false, 3250), map(true, 3250));
         System.out.println("PASS: smaller external Trove table drops previous tombstones");
+        retainedSparseCursor();
         densityTransitions();
         if (args.length > 0) benchmark();
     }

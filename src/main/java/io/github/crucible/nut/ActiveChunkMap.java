@@ -205,6 +205,12 @@ public final class ActiveChunkMap extends TLongShortHashMap {
             checkSize();
             int i = below(slot);
             while (i >= 0 && _states[i] != FULL) i = below(i);
+            if (i < 0 && denseRuns >= DENSE_LIMIT) {
+                // An older sparse cursor can outlive a same-size rebuild
+                // that disabled tracking. Resume at its original boundary.
+                for (int j = Math.min(slot, _states.length) - 1; j >= 0; --j)
+                    if (_states[j] == FULL) return j;
+            }
             return i;
         }
 
