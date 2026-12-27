@@ -34,7 +34,9 @@ def checkpoints(text, prefix):
 
 
 def audited(text, step, limit, restart_recommended=False):
-    check(not restart_recommended or step == 2, "cold run must reuse the first stopped RC copy")
+    if restart_recommended and step != 2:
+        check(step == 3 and text.count("NutMatrix dispatchProfile=rc1-be5ea55 tick=0") == 1,
+              "expected guarded RC.1 rollback after the stopped RC.2 copy")
     check(step in (1, 2, 3) and 7200 <= limit <= 72000 and limit % 1200 == 0, "run limits")
     beats = [390, *range(700, limit, 400)]
     rows = checkpoints(text, "audit table=")

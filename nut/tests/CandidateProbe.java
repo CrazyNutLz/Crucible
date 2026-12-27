@@ -28,7 +28,7 @@ public final class CandidateProbe extends JavaPlugin implements Runnable, Listen
     private final long[] clocks = new long[sites.length];
     private final int[] saves = new int[sites.length];
     private int tick, pass, limit, total, added;
-    private boolean done, grids, restartRecommended;
+    private boolean done, grids, restartRecommended, embedded;
     private Path root;
     private IndustrialProbe gt;
     private AeProbe ae;
@@ -77,11 +77,22 @@ public final class CandidateProbe extends JavaPlugin implements Runnable, Listen
             pass = Integer.parseInt(marker(".pass"));
             restartRecommended = Boolean.getBoolean("nut.lab.restartRecommended");
             if (restartRecommended) {
-                need(pass == 2 && Boolean.getBoolean("nut.sparseChunks")
+                embedded = Files.exists(root.resolve(".dispatch"));
+                boolean rollback = pass == 3 && embedded && marker(".rollback-rc1").equals("be5ea55");
+                need((pass == 2 || rollback) && Boolean.getBoolean("nut.sparseChunks")
                         && Boolean.getBoolean("nut.bulkRegionHeaders")
                         && Boolean.getBoolean("nut.lab.detachedWatcher")
                         && !Boolean.getBoolean("nut.legacyWorldUpdates")
                         && !Boolean.getBoolean("nut.enderZooChargeRead"), "wrong restart profile");
+                if (embedded) {
+                    need(marker(".dispatch").equals(rollback ? "rc1" : "rc2")
+                            && (rollback ? System.getProperty("nut.stallWatch") == null
+                                      && System.getProperty("nut.singleChunkStep") == null
+                                      && System.getProperty("nut.hotSampleSeconds") == null
+                                  : Boolean.getBoolean("nut.stallWatch") && Boolean.getBoolean("nut.singleChunkStep")
+                                      && Integer.getInteger("nut.hotSampleSeconds", 0) == 10), "dispatch profile");
+                    log("dispatchProfile=" + (rollback ? "rc1-be5ea55" : "rc2"));
+                }
             }
             limit = Integer.getInteger("nut.lab.limit", 0);
             need(pass >= 1 && pass <= 3 && limit >= 7200 && limit <= 72000 && limit % 1200 == 0,
@@ -242,6 +253,10 @@ public final class CandidateProbe extends JavaPlugin implements Runnable, Listen
         // Exercise hot -> dense -> cold using the already generated matrix region.
         int index = tick - (tick < 1130 ? 419 : 1139);
         if (index >= 1 && index <= 35) sites[0].anchorAt(3 * (index / 6), 3 * (index % 6), tick < 1130);
+        if (embedded && tick == 766) {
+            need(restartRecommended && !done && grids && Bukkit.isPrimaryThread(), "dispatch guard");
+            log(new EmbeddedProbe(Bukkit.getServer().getClass().getClassLoader()).exercise(pass == 2));
+        }
         localBackupWindow();
         if (tick >= 700 && tick % 400 == 300) {
             int round = (tick - 300) / 400;

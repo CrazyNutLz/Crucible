@@ -103,6 +103,12 @@ class FixtureTest(unittest.TestCase):
         self.assertEqual(len(c.audited(text, 1, 7200)), 18)
         restart = text.replace("items=53504", "items=67840").replace("37120", "53504").replace("16384", "14336")
         self.assertEqual(len(c.audited(restart, 2, 7200, True)), 18)
+        rollback = restart.replace("items=67840", "items=82176").replace("53504", "67840")
+        mark = "NutMatrix dispatchProfile=rc1-be5ea55 tick=0\n"
+        self.assertEqual(len(c.audited(mark + rollback, 3, 7200, True)), 18)
+        for bad in (rollback, mark * 2 + rollback, mark + restart, mark.replace("rc1", "rc2") + rollback):
+            with self.assertRaises(ValueError):
+                c.audited(bad, 3, 7200, True)
         with self.assertRaises(ValueError):
             c.audited(restart, 2, 7200)
         with self.assertRaises(ValueError):
