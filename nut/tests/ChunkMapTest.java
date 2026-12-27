@@ -77,21 +77,45 @@ public final class ChunkMapTest {
         }
     }
 
-    static void densityTransitions() throws Exception {
+    private static boolean trackingEmpty(TLongShortHashMap map) throws Exception {
+        Class<?> type = ActiveChunkMap.class;
         java.lang.reflect.Field bits = ActiveChunkMap.class.getDeclaredField("touched");
         bits.setAccessible(true);
+        java.util.BitSet tracked = (java.util.BitSet) bits.get(map);
+        if (!Boolean.getBoolean("nut.chunkWords")) return tracked.isEmpty();
+        java.lang.reflect.Field words = type.getDeclaredField("cells");
+        words.setAccessible(true);
+        long[] cells = (long[]) words.get(map);
+        long[] summary = new long[2];
+        if (map.capacity() > 8192) {
+            if (cells != null) throw new AssertionError("large table index");
+        } else {
+            if (cells == null || !tracked.isEmpty()) throw new AssertionError("incorrect word mode");
+            same((map.capacity() + 63) >>> 6, cells.length);
+            for (int i = 0; i < cells.length; i++) {
+                if (cells[i] != 0) summary[i >>> 6] |= 1L << (i & 63);
+            }
+        }
+        for (int i = 0; i < 2; i++) {
+            java.lang.reflect.Field mask = type.getDeclaredField(i == 0 ? "low" : "high");
+            mask.setAccessible(true);
+            same(summary[i], mask.getLong(map));
+        }
+        return tracked.isEmpty() && (summary[0] | summary[1]) == 0;
+    }
+
+    static void densityTransitions() throws Exception {
         for (int caseId = 0; caseId < 5; caseId++) {
             TLongShortHashMap a = map(false, 3250), b = map(true, 3250);
             enterDenseMode(a, b);
-            java.util.BitSet touched = (java.util.BitSet)bits.get(b);
             if (caseId == 4) {
                 // A new table, even if still logically empty, needs a fresh policy.
                 resetExternal(a, b);
-                if (touched.isEmpty()) throw new AssertionError("tracking not reset on readExternal");
+                if (trackingEmpty(b)) throw new AssertionError("tracking not reset on readExternal");
                 continue;
             }
             for (int i = 1; i <= 9; i++) same(a.put(i * 177L, (short) i), b.put(i * 177L, (short) i));
-            if (!touched.isEmpty()) throw new AssertionError("still recording after consecutive dense clears");
+            if (!trackingEmpty(b)) throw new AssertionError("still recording after consecutive dense clears");
             if (caseId == 1) {
                 a.ensureCapacity(12000);
                 b.ensureCapacity(12000);
@@ -117,7 +141,7 @@ public final class ChunkMapTest {
             // compact may itself produce a dense table. One empty clear restores tracking.
             if (caseId == 2) { a.clear(); b.clear(); }
             same(a.put(19L, (short) 1), b.put(19L, (short) 1));
-            if (touched.isEmpty()) throw new AssertionError("tracking not restored");
+            if (trackingEmpty(b)) throw new AssertionError("tracking not restored");
             compare(a, b, false);
         }
         // Sweep both sides of the real 1/16 cutoff. Long runs and short bursts

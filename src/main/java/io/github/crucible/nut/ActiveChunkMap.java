@@ -25,6 +25,66 @@ public final class ActiveChunkMap extends TLongShortHashMap {
     // Include tombstones: clear must restore FREE for those slots too.
     private final transient BitSet touched = new BitSet();
 
+    // Up to 8192 slots, two summaries select the non-empty words. Keep the
+    // BitSet path for larger tables. These bits include removed keys, so they
+    // must never substitute for _states or indicate actual chunk membership.
+    private static final boolean WORDS = Boolean.getBoolean("nut.chunkWords");
+    private transient long[] cells;
+    private transient long low, high;
+
+    private void resetIndex(int capacity) {
+        if (!WORDS) return;
+        cells = capacity <= 8192 ? new long[(capacity + 63) >>> 6] : null;
+        low = high = 0;
+    }
+
+    private void mark(int slot) {
+        if (!WORDS || cells == null) {
+            touched.set(slot);
+            return;
+        }
+        int row = slot >>> 6;
+        cells[row] |= 1L << (slot & 63);
+        if (row < 64) low |= 1L << row;
+        else high |= 1L << (row - 64);
+    }
+
+    // Strict predecessor, recomputed on each iterator call. A same-size
+    // compact() between calls can shrink the backing table under the cursor.
+    private int below(int limit) {
+        if (!WORDS || cells == null) return touched.previousSetBit(limit - 1);
+        if (limit <= 0) return -1;
+        int last = Math.min(limit, _states.length) - 1;
+        int row = last >>> 6;
+        long word = cells[row] & (-1L >>> (63 - (last & 63)));
+        if (word == 0L) {
+            if (row < 64) {
+                long earlier = low & ((1L << row) - 1);
+                row = 63 - Long.numberOfLeadingZeros(earlier);
+            } else {
+                long earlier = high & ((1L << (row - 64)) - 1);
+                row = earlier == 0 ? 63 - Long.numberOfLeadingZeros(low)
+                        : 127 - Long.numberOfLeadingZeros(earlier);
+            }
+            if (row < 0) return -1;
+            word = cells[row];
+        }
+        return (row << 6) + 63 - Long.numberOfLeadingZeros(word);
+    }
+
+    private void wipe(long selected, int offset) {
+        for (; selected != 0; selected &= selected - 1) {
+            int row = offset + Long.numberOfTrailingZeros(selected);
+            for (long bits = cells[row]; bits != 0; bits &= bits - 1) {
+                int i = (row << 6) + Long.numberOfTrailingZeros(bits);
+                _set[i] = no_entry_key;
+                _values[i] = no_entry_value;
+                _states[i] = FREE;
+            }
+            cells[row] = 0;
+        }
+    }
+
     // Tracking always costs a write, even when a dense table will use Trove's
     // bulk methods. After several dense rebuilds skip tracking until a sparse
     // clear. An untracked rebuild must ALWAYS be scanned and cleared in full.
@@ -56,13 +116,15 @@ public final class ActiveChunkMap extends TLongShortHashMap {
         denseRuns = 0;
         clearedBacking = false;
         if (touched != null) touched.clear();
-        return super.setUp(capacity);
+        int n = super.setUp(capacity);
+        resetIndex(n);
+        return n;
     }
 
     @Override
     protected int insertKey(long key) {
         int slot = super.insertKey(key);
-        if (slot >= 0 && denseRuns < DENSE_LIMIT) touched.set(slot);
+        if (slot >= 0 && denseRuns < DENSE_LIMIT) mark(slot);
         return slot;
     }
 
@@ -78,6 +140,7 @@ public final class ActiveChunkMap extends TLongShortHashMap {
     protected void rehash(int capacity) {
         clearedBacking = false;
         touched.clear();
+        resetIndex(capacity);
         super.rehash(capacity); // Trove 3.0.3 reinserts live keys through insertKey
     }
 
@@ -96,17 +159,24 @@ public final class ActiveChunkMap extends TLongShortHashMap {
         int next = !TRIAL && dense() ? Math.min(DENSE_LIMIT, denseRuns + 1) : 0;
         if (!clearedBacking || bulk()) {
             super.clear();
+            if (WORDS && (low | high) != 0) java.util.Arrays.fill(cells, 0L);
             clearedBacking = true;
         } else {
-            for (int i = touched.nextSetBit(0); i >= 0; i = touched.nextSetBit(i + 1)) {
-                _set[i] = no_entry_key;
-                _values[i] = no_entry_value;
-                _states[i] = FREE;
+            if (WORDS && cells != null) {
+                wipe(low, 0);
+                wipe(high, 64);
+            } else {
+                for (int i = touched.nextSetBit(0); i >= 0; i = touched.nextSetBit(i + 1)) {
+                    _set[i] = no_entry_key;
+                    _values[i] = no_entry_value;
+                    _states[i] = FREE;
+                }
             }
             _size = 0;
             _free = capacity();
         }
         touched.clear();
+        if (WORDS) low = high = 0;
         denseRuns = next;
     }
 
@@ -133,8 +203,8 @@ public final class ActiveChunkMap extends TLongShortHashMap {
 
         private int nextSlot() {
             checkSize();
-            int i = touched.previousSetBit(slot - 1);
-            while (i >= 0 && _states[i] != FULL) i = touched.previousSetBit(i - 1);
+            int i = below(slot);
+            while (i >= 0 && _states[i] != FULL) i = below(i);
             return i;
         }
 

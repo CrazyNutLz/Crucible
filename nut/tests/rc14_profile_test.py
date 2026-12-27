@@ -59,7 +59,7 @@ class Profile(unittest.TestCase):
             for bad in (b"", line * 2, line.replace(b"true", b"1")):
                 with self.assertRaises(ValueError):
                     guard.validate_profile(profile.replace(line, bad), rc3=True)
-        for key in ("carryRegistry", "streamSaveLists", "packetSingles", "directRegistryCheck", "chunkSlots"):
+        for key in ("carryRegistry", "packUnloadLists", "packetSingles", "directRegistryCheck", "chunkSlots"):
             with self.assertRaises(ValueError):
                 guard.validate_profile(args({**guard.RC3_RECOMMENDED, key: "true"}), rc3=True)
 

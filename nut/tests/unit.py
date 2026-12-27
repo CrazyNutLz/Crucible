@@ -110,6 +110,12 @@ with tempfile.TemporaryDirectory() as temp:
     run_test("ChunkMapTest", flags=["-Dnut.sparseChunks=false"])
     run_test("ChunkMapTest", flags=["-Dnut.sparseChunks=true"])
     run_test("SparseStorageTest")
+    for step in ("false", "true"):
+        flags = ["-Dnut.sparseChunks=true", "-Dnut.chunkWords=true", "-Dnut.singleChunkStep=" + step]
+        run_test("nut.tests.ChunkTickOrder", flags=flags)
+        run_test("ChunkStepTest", step, flags=flags)
+        run_test("ChunkMapTest", flags=flags)
+        run_test("SparseStorageTest", flags=flags)
     run_test("ChunkMapTest", *(["bench"] if len(sys.argv) > 3 else []))
     with tempfile.TemporaryDirectory(dir=temp, prefix="nut-pack-") as sandbox:
         Path(sandbox, ".isolated").touch()

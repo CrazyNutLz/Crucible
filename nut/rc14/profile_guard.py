@@ -22,7 +22,7 @@ RC2_RECOMMENDED = dict(RECOMMENDED, stallWatch="true", hotSampleSeconds="10", si
 RC2_TOGGLE = frozenset({"stallWatch", "singleChunkStep"})
 RC3_TOGGLE = frozenset("""
     registryLayout registryHeads unloadSnapshot chunkWindow emptyQueue packSaveLists
-    sharedListBlocks compactGzipBuffers rangeChecks singleTicketLookup fastIntervals
+    sharedListBlocks compactGzipBuffers rangeChecks singleTicketLookup fastIntervals streamSaveLists chunkWords
 """.split())
 RC3_RECOMMENDED = dict(RC2_RECOMMENDED, **dict.fromkeys(RC3_TOGGLE, "true"))
 # A deliberately narrower surface than the lab. The operator may switch off

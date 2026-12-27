@@ -69,7 +69,55 @@ public final class ChunkStepTest {
         fails(ConcurrentModificationException.class, () -> ActiveChunkMap.advanceIfPresent(first));
     }
 
-    public static void main(String[] args) {
+    private static void wordEdges() throws Exception {
+        ActiveChunkMap m = new ActiveChunkMap(3250);
+        java.lang.reflect.Field cells = ActiveChunkMap.class.getDeclaredField("cells");
+        cells.setAccessible(true);
+        boolean enabled = Boolean.getBoolean("nut.chunkWords");
+        require((cells.get(m) != null) == enabled);
+        m.setAutoCompactionFactor(0);
+        m.clear();
+        int end = m.capacity() - 1;
+        require(end > 4161 && end < 8192);
+        int[] slots = {0, 1, 62, 63, 64, 65, 127, 128, 4032, 4094, 4095, 4096, 4097, 4159, 4160, end};
+        for (int i : slots) {
+            m.put(i, (short) i);
+            require(m._set[i] == i);
+        }
+        TLongShortIterator cursor = m.iterator();
+        for (int i = slots.length - 1; i >= 0; --i) {
+            require(cursor.hasNext() && ActiveChunkMap.advanceIfPresent(cursor));
+            require(cursor.key() == slots[i] && cursor.value() == (short) slots[i]);
+            if ((i & 1) == 0) cursor.remove();
+        }
+        require(!cursor.hasNext());
+        m.clear();
+        for (int i : slots) require(m._set[i] == Long.MIN_VALUE && !m.containsKey(i));
+
+        m.put(4160, (short) 2);
+        m.put(0, (short) 5);
+        cursor = m.iterator();
+        require(cursor.hasNext());
+        m.compact();
+        require(m.capacity() < 64 && (cells.get(m) != null) == enabled);
+        TLongShortIterator current = m.iterator();
+        while (ActiveChunkMap.advanceIfPresent(current)) {
+            require(ActiveChunkMap.advanceIfPresent(cursor) && cursor.key() == current.key());
+        }
+        require(!ActiveChunkMap.advanceIfPresent(cursor));
+        m.ensureCapacity(10000);
+        require(m.capacity() > 8192 && cells.get(m) == null);
+        m.clear();
+        m.put(8192, (short) 4);
+        m.put(63, (short) 1);
+        cursor = m.iterator();
+        require(ActiveChunkMap.advanceIfPresent(cursor) && cursor.key() == 8192);
+        require(ActiveChunkMap.advanceIfPresent(cursor) && cursor.key() == 63);
+        require(!ActiveChunkMap.advanceIfPresent(cursor));
+    }
+
+    public static void main(String[] args) throws Exception {
+        wordEdges();
         require(Boolean.getBoolean("nut.singleChunkStep") == Boolean.parseBoolean(args[0]));
         external();
         reentry();
