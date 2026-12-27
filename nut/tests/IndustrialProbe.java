@@ -294,8 +294,11 @@ final class IndustrialProbe {
         // receiver on the east edge, and at the receiver on the west edge.
         return i % 3 == 0 ? 1 : i % 3 == 1 ? 15 - (i / 3 % 3) : -3;
     }
-    private static int y(int i) { return 105 + 6 * (i / 15); }
-    private static int z(int i) { return (SPAN && i % 3 == 2 ? 2 : 1) + 3 * ((i / 3) % 5); }
+    private static final boolean DENSE = Boolean.getBoolean("nut.lab.denseIndustry");
+    private static int y(int i) { return 105 + 6 * ((DENSE ? i % 180 : i) / 15); }
+    private static int z(int i) {
+        return (SPAN && i % 3 == 2 ? 2 : 1) + 3 * ((i / 3) % 5) - (DENSE ? 15 * (i / 180) : 0);
+    }
 
     int fill() throws Exception {
         require(Bukkit.isPrimaryThread(), "async fuel");
@@ -449,6 +452,34 @@ final class IndustrialProbe {
                 lanes[j].filled = steamBudget();
             }
             require(audit(true) == target * lines, "restored batch mismatch " + level.getName());
+        }
+
+        // Longer runs without any inventory injection during the timed windows.
+        void runBatch(int size) throws Exception {
+            require(target == 0 && size > 0 && size <= 64 && size % BATCH == 0, "one bounded batch");
+            target = size;
+            require((3072 + 33 * amps()) % euPerUse == 0, "fractional fuel");
+            for (Lane lane : lanes) {
+                require(items(lane.in, Material.COBBLESTONE) == 0, "non-empty hopper");
+                lane.in.setItem(0, new ItemStack(Material.COBBLESTONE, size));
+            }
+            topUpSteam();
+        }
+
+        void topUpSteam() throws Exception {
+            for (Lane lane : lanes) if (lane.filled < steamBudget()) lane.fuel(false);
+        }
+
+        int blastProgress(boolean build) throws Exception {
+            Object tile = blastAt(handle, build);
+            if (build) return 0;
+            Object m = get(tile, "getMetaTileEntity");
+            int step = (Integer) read(m, "mProgresstime");
+            int max = (Integer) read(m, "mMaxProgresstime");
+            require((Boolean) read(m, "mMachine") && (completed(tile)
+                    ? max == 0 && step == 0 : max == duration && step > 0 && step < duration),
+                    "invalid blast output or progress " + step + "/" + max);
+            return max == 0 ? duration : step;
         }
 
         void supply(boolean topUp) throws Exception {
