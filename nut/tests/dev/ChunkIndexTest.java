@@ -62,6 +62,7 @@ public final class ChunkIndexTest {
                 index.remove(c);
             }
             if (reference.size() != index.size() || reference.get(k) != index.get(x, z)
+                    || index.nutHasLoaded(x, z) != reference.containsKey(k)
                     || (reference.get(k) != null) != index.containsRange(x, z, x, z))
                 throw new AssertionError("chunk mismatch at " + j);
         }
@@ -220,6 +221,7 @@ public final class ChunkIndexTest {
                 }
             }
             if (large.size() != size || large.get(x, z) != live[j]
+                    || large.nutHasLoaded(x, z) != (live[j] != null) || large.nutHasLoaded(x + 64, z - 32)
                     || large.get(x + 64, z - 32) != null
                     || large.containsRange(x, z, x, z) != (live[j] != null))
                 throw new AssertionError("wide alias " + i);
@@ -239,7 +241,27 @@ public final class ChunkIndexTest {
         System.out.println("PASS: expanded window, 120000 mutations, alias collisions, complete release and foreign retirement");
     }
 
+    private static void presenceChecks() {
+        int[] coords = {0, 1, -1, Integer.MIN_VALUE, Integer.MAX_VALUE, 16, -16};
+        ChunkBlockHashMap index = new ChunkBlockHashMap();
+        for (int x : coords) for (int z : coords) {
+            Chunk c = new EmptyChunk(null, x, z);
+            if (index.nutHasLoaded(x, z)) throw new AssertionError("empty key");
+            index.put(c);
+            for (int a : coords) for (int b : coords)
+                if (index.nutHasLoaded(a, b) != (a == x && b == z)) throw new AssertionError("signed key");
+            index.remove(c);
+            if (index.nutHasLoaded(x, z)) throw new AssertionError("stale key");
+        }
+        ChunkBlockHashMap custom = new ChunkBlockHashMap() {
+            @Override public Chunk get(int x, int z) { return null; }
+        };
+        custom.put(new EmptyChunk(null, 0, 0));
+        if (custom.nutHasLoaded(0, 0)) throw new AssertionError("bypassed custom get");
+    }
+
     private static void windowChecks() throws Exception {
+        presenceChecks();
         ChunkBlockHashMap index = new ChunkBlockHashMap();
         Chunk[] live = new Chunk[256];
         Chunk[] pool = new Chunk[512];
@@ -266,6 +288,8 @@ public final class ChunkIndexTest {
             }
             int x = c.xPosition, z = c.zPosition;
             if (index.size() != size || index.get(x, z) != live[s]
+                    || index.nutHasLoaded(x, z) != (live[s] != null) || index.nutHasLoaded(x + 16, z)
+                    || index.nutHasLoaded(x, z - 16)
                     || index.get(x + 16, z) != null || index.get(x, z - 16) != null
                     || (live[s] != null) != index.containsRange(x, z, x, z))
                 throw new AssertionError("window mutation " + i);
@@ -302,7 +326,8 @@ public final class ChunkIndexTest {
             int n = 0;
             for (int j = 0; j < values.length; ++j) {
                 if (values[j] != null) ++n;
-                if (overlap.get(all[j].xPosition, all[j].zPosition) != values[j])
+                if (overlap.get(all[j].xPosition, all[j].zPosition) != values[j]
+                        || overlap.nutHasLoaded(all[j].xPosition, all[j].zPosition) != (values[j] != null))
                     throw new AssertionError("alias mutation " + i);
             }
             if (overlap.size() != n || window(overlap) == null) throw new AssertionError("alias accounting");
@@ -342,7 +367,7 @@ public final class ChunkIndexTest {
         bucket[u][v] = pool[256];
         if (raw.get(x, z) != pool[256]) throw new AssertionError("raw replacement hidden");
         bucket[u][v] = null;
-        if (raw.get(x, z) != null) throw new AssertionError("raw removal hidden");
+        if (raw.get(x, z) != null || raw.nutHasLoaded(x, z)) throw new AssertionError("raw removal hidden");
         bucket[u][v] = a;
         raw.put(pool[256]);
         bucket[u][v] = a;

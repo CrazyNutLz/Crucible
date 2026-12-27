@@ -101,7 +101,7 @@
      public boolean chunkExists(int p_73149_1_, int p_73149_2_)
      {
 -        return this.loadedChunkHashMap.containsItem(ChunkCoordIntPair.chunkXZ2Int(p_73149_1_, p_73149_2_));
-+        return this.loadedChunkHashMap_KC.rawThermos().get(p_73149_1_, p_73149_2_) != null; //Thermos Replacement
++        return this.loadedChunkHashMap_KC.rawThermos().nutHasLoaded(p_73149_1_, p_73149_2_);
      }
  
 -    public List func_152380_a()

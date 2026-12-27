@@ -172,9 +172,20 @@ public class ChunkBlockHashMap {
     // allow a negative answer unless the initial projection is complete.
     // Never keep a negative answer after external exposure or foreign mutation.
     private static final boolean WINDOW = !SLOTS && Boolean.getBoolean("nut.chunkWindow");
+    private static final boolean DIRECT = WINDOW && Boolean.getBoolean("nut.directPresence");
     private static final class Window {
         final Thread owner = Thread.currentThread();
         Chunk[] chunks = new Chunk[256];
+        final long[] keys = DIRECT ? blank() : null;
+
+        // ((long)x << 32) ^ z is one-to-one, including negative z. Key 0
+        // belongs only in cell 0, key 1 only in cell 16. Use each as an
+        // impossible value outside its own cell. No reserved coordinate.
+        private static long[] blank() {
+            long[] cells = new long[256];
+            cells[0] = 1L;
+            return cells;
+        }
         int unindexed; // only for 256 cells: live entries without a corresponding cell
     }
     private volatile Window window = WINDOW ? new Window() : null;
@@ -207,6 +218,7 @@ public class ChunkBlockHashMap {
         if (local.chunks[i] == previous) {
             // A vacant slot accepted its first key, or its occupant changed.
             local.chunks[i] = next;
+            if (DIRECT) local.keys[i] = next != null ? ((long) x << 32) ^ z : (i == 0 ? 1L : 0L);
         } else if (previous == null) {
             // Keep the occupant until there are too many unindexed keys.
             if (++local.unindexed > 64) {
@@ -217,6 +229,21 @@ public class ChunkBlockHashMap {
             // Removing an unindexed key. Replacing it keeps the count intact.
             if (--local.unindexed < 0) window = null;
         }
+    }
+
+    // A complete 16x16 projection can answer presence without dereferencing
+    // Chunk objects. The first alias makes unindexed nonzero. Expansion
+    // leaves that count permanently positive until the window is retired.
+    // Preserve virtual get(), per-query diagnostics and all other fallbacks.
+    public final boolean nutHasLoaded(int x, int z) {
+        if (DIRECT && !TickProfile.QUERIES && getClass() == ChunkBlockHashMap.class) {
+            Window local = window;
+            if (local != null && local.owner == Thread.currentThread() && local.unindexed == 0) {
+                int k = cell(x, z);
+                return local.keys[k] == (((long) x << 32) ^ z);
+            }
+        }
+        return get(x, z) != null;
     }
 
     public Chunk get(int x, int z) {
