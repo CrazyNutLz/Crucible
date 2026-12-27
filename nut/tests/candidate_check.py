@@ -33,6 +33,18 @@ def checkpoints(text, prefix):
     return [dict(re.findall(r"(\w+)=(\S+)", row)) for row in text.splitlines() if "NutMatrix " + prefix in row]
 
 
+def dedicated_dispatch(text, step):
+    """Only for this frozen pack. Hodgepodge 2.7.221 registers the time limit on the client."""
+    expected = {2: "rc2", 3: "rc1-be5ea55"}
+    check(step in expected and "Service=LaunchWrapper Env=SERVER" in text, "expected dedicated server")
+    check(checkpoints(text, "dispatchProfile=") == [dict(dispatchProfile=expected[step], tick="0")],
+          "missing or repeated dispatch guard")
+    rows = checkpoints(text, "embedded ")
+    check(rows == [dict(first="55", next="0", ticks="2", disconnect="1", tick="766")],
+          "unexpected synthetic dispatch")
+    return rows[0]
+
+
 def audited(text, step, limit, restart_recommended=False):
     if restart_recommended and step != 2:
         check(step == 3 and text.count("NutMatrix dispatchProfile=rc1-be5ea55 tick=0") == 1,

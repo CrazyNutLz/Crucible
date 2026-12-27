@@ -61,6 +61,22 @@ class StallRing(unittest.TestCase):
         self.assertEqual(q["slowest"][1]["stacks"][0]["lock"], "a.Monitor")
         self.assertEqual(q["observedMs"]["packet"], 2500)
 
+    def test_network_order_is_independent_of_saves(self):
+        self.slot(0, line(), line(id=46, tick=47, elapsedNs=4100000000, phase="save", phaseNs=4000000000,
+                                  saveNs=4000000000, queueNs=100000000, packetNs=0, worldsNs=0, packet="-",
+                                  handler="-", networkPhase="queue", networkNs=90000000),
+                  line("stack", id=47, tick=48, elapsedNs=1300000000))
+        q = self.check_read(1)
+        self.assertEqual(q["slowest"][0]["phasesMs"], {"save": 4000, "queue": 100})
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            self.assertEqual(st.main([str(self.root), "--network", "--json"]), 1)
+        z = json.loads(buf.getvalue())
+        self.assertEqual(z["rankedBy"], "networkMs")
+        self.assertEqual((z["completed"], z["missingEnd"], z["network250"]), (2, 1, 1))
+        self.assertEqual([r["tick"] for r in z["slowest"]], [46])
+        self.assertEqual(z["slowest"][0]["phasesMs"], {"packet": 700, "queue": 100, "worlds": 100})
+
     def test_missing_end_and_moving_sample(self):
         self.slot(0, line("stack", phase="-", phaseNs=-1, packet="-", handler="-"), tail="broken")
         q = self.check_read(1)
@@ -111,6 +127,11 @@ class StallRing(unittest.TestCase):
         result = st.sample_report(rows, torn)
         self.assertEqual(result["retained"], 3)
         self.assertEqual(result["costlyRetained"], 1)
+        costly = st.parse_sample(c)
+        split = [dict(costly, runMs=costly["runMs"] + i) for i in range(3)]
+        self.assertEqual(st.sample_report(split)["runsWithThreeCostly"], 0)
+        joined = [dict(costly, id=20 + i, tick=21 + i, chances=6 + i) for i in range(3)]
+        self.assertEqual(st.sample_report(joined)["runsWithThreeCostly"], 1)
         self.assertEqual(result["phases"]["worlds"]["inclusive"], {"X#m": 2, "Y#worker": 2})
         self.assertEqual(result["phases"]["serverEnd"]["head"], {"X#m": 1})
         self.assertEqual(result["phases"]["worlds"]["states"], {"RUNNABLE": 1, "BLOCKED": 1})

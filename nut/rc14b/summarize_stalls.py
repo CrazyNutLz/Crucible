@@ -128,7 +128,11 @@ def sample_report(rows, torn=0, top=12):
         for key in ("chances", "other", "moving", "failures"):
             totals[key] += ordered[-1][key]
     result = {"retained": len(rows), "runs": len(runs), "tornTail": torn, **totals}
-    result["costlyRetained"] = sum(r["captureNs"] >= 20000000 for r in rows)
+    costly = Counter(r["runMs"] for r in rows if r["captureNs"] >= 20000000)
+    result["costlyRetained"] = sum(costly.values())
+    # The engine stops sampling after three expensive captures in one process.
+    # A rejected capture can count there without producing a row here.
+    result["runsWithThreeCostly"] = sum(count >= 3 for count in costly.values())
     result["phases"] = {}
     for phase, items in by_phase.items():
         heads, inclusive, states = Counter(), Counter(), Counter()
@@ -186,7 +190,7 @@ def read(folder, *, samples=False):
     return data, torn
 
 
-def report(rows, torn=0, top=12):
+def report(rows, torn=0, top=12, *, network=False):
     groups, counters, ready = defaultdict(list), {}, set()
     for row in rows:
         run = row["runMs"]
@@ -224,6 +228,7 @@ def report(rows, torn=0, top=12):
         sampled += len(samples)
         cases.append(dict(runMs=run, id=ident, tick=last["tick"], epochMs=last["epochMs"],
                           completed=bool(final), elapsedMs=last["elapsedNs"] / 1e6, phase=last["phase"],
+                          phasesMs={p: last[p + "Ns"] / 1e6 for p in PHASES if last[p + "Ns"] > 0} if final else {},
                           phaseMs=None if last["phaseNs"] < 0 else last["phaseNs"] / 1e6,
                           networkMs=None if total is None else total / 1e6,
                           networkPhase=last["networkPhase"], networkPeakMs=last["networkNs"] / 1e6 if final else None,
@@ -232,17 +237,24 @@ def report(rows, torn=0, top=12):
                           stacks=[dict(ms=r["elapsedNs"] / 1e6, state=r["state"], phase=r["phase"],
                                        lock=r["lock"], packet=r["packet"], handler=r["handler"],
                                        frames=[] if r["frames"] == "-" else r["frames"].split("|")) for r in samples]))
-    cases.sort(key=lambda v: (-v["elapsedMs"], v["runMs"], v["id"]))
+    if network:
+        # The normal top-N by entire tick is often full of saves. Keep all
+        # global counters, but rank these cases by connection time alone.
+        cases = [c for c in cases if c["completed"] and c["networkMs"] >= 250]
+    key = "networkMs" if network else "elapsedMs"
+    cases.sort(key=lambda v: (-v[key], v["runMs"], v["id"]))
     return dict(runs=len(counters), ready=len(ready), completed=ends, samples=sampled, missingEnd=pending,
                 tornTail=torn, network250=net_slow, network1000=net_seconds, **issues,
                 observedMs={k: x / 1e6 for k, x in totals.most_common() if x},
-                networkPeakCount=dict(steps.most_common()), slowest=cases[:top])
+                networkPeakCount=dict(steps.most_common()), rankedBy=key, slowest=cases[:top])
 
 
 def print_report(value):
     print("Retained slow ticks only. Network peak = one step. Network total = all connection steps.")
     print(" ".join(f"{k}={n}" for k, n in value.items() if isinstance(n, int)))
     print("Completed ms:", " ".join(f"{k}={n:.2f}" for k, n in value["observedMs"].items()))
+    if value["rankedBy"] == "networkMs":
+        print("Cases ranked by connection time >= 250 ms. Summary counters include the entire ring.")
     for case in value["slowest"]:
         time = datetime.fromtimestamp(case["epochMs"] / 1000).astimezone().isoformat(timespec="milliseconds")
         label = "end" if case["completed"] else "last sample, end missing"
@@ -262,12 +274,16 @@ def main(argv=None):
     parser.add_argument("folder", type=Path)
     parser.add_argument("--top", type=int, default=12)
     parser.add_argument("--json", action="store_true")
-    parser.add_argument("--samples", action="store_true", help="read periodic wall-time samples only")
+    view = parser.add_mutually_exclusive_group()
+    view.add_argument("--samples", action="store_true", help="read periodic wall-time samples only")
+    view.add_argument("--network", action="store_true", help="rank completed ticks with >= 250 ms of connection work")
     args = parser.parse_args(argv)
     try:
         need(1 <= args.top <= 100, "top must be between 1 and 100")
-        fn = sample_report if args.samples else report
-        result = fn(*read(args.folder, samples=args.samples), top=args.top)
+        if args.samples:
+            result = sample_report(*read(args.folder, samples=True), top=args.top)
+        else:
+            result = report(*read(args.folder), top=args.top, network=args.network)
     except OSError:
         print("Unable to open local copy.", file=sys.stderr)
         return 2
@@ -281,7 +297,7 @@ def main(argv=None):
     else:
         print_report(result)
     if args.samples:
-        return int(bool(result["failures"] or result["tornTail"] or result["costlyRetained"] >= 3))
+        return int(bool(result["failures"] or result["tornTail"] or result["runsWithThreeCostly"]))
     return int(any(result[k] for k in (*ISSUES, "tornTail", "missingEnd")))
 
 

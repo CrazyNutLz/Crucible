@@ -91,6 +91,17 @@ class FixtureTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 c.transfers(damaged, 1, 7200)
 
+    def test_sided_delivery(self):
+        text = ("Service=LaunchWrapper Env=SERVER\nNutMatrix dispatchProfile=rc2 tick=0\n"
+                "NutMatrix embedded first=55 next=0 ticks=2 disconnect=1 tick=766\n")
+        a = c.dedicated_dispatch(text, 2)
+        self.assertEqual(a, c.dedicated_dispatch(text.replace("rc2", "rc1-be5ea55"), 3))
+        for corrupt in (text.replace("SERVER", "CLIENT"), text * 2, text.replace("rc2", "rc1-be5ea55"),
+                        text.replace("55 next=0", "50 next=5"), text.replace("766", "767"),
+                        text.replace("disconnect=1", "disconnect=2"), text.replace("ticks=2", "ticks=1")):
+            with self.assertRaises(ValueError):
+                c.dedicated_dispatch(corrupt, 2)
+
     def test_anchor_transition(self):
         rows = []
         for tick in [390, *range(700, 7200, 400)]:
