@@ -41,8 +41,9 @@ def verify(folder, seed, log, prior=None):
         charge += sum(values)
     return dict(levels=levels, chunks=total, grids=128, energy=charge, rollback=bool(prior))
 
+
 def blast_state(folder, clocks, log, *, require_current=False, previous=None):
-    """Check all 168 in-progress recipes at stop or at the RC.3 reload checkpoint.
+    """Check all 168 in-progress recipes at stop or at the older core's reload checkpoint.
 
     Use after verify() and candidate_check.personal() for the same stopped
     worlds. The fixture samples site d before world tick 5700+d or 1350+d.
@@ -84,6 +85,6 @@ def blast_state(folder, clocks, log, *, require_current=False, previous=None):
         # This pack needs two initialization ticks. Observe the existing rate
         # without compensating for it in the game or writing any machine state.
         check(all(value == previous[d] + clocks[d] - 2 for d, value in enumerate(current)),
-              "RC.3 reloaded different recipe progress")
+              "rollback reloaded different recipe progress")
         check(total == sum(previous[d] + 1350 + d - 3 for d in range(168)), "cold recipe checkpoint")
     return progress, lags
