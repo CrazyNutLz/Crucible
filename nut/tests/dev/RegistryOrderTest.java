@@ -139,14 +139,33 @@ public final class RegistryOrderTest {
         e.setValue(oldName + "x");
         require(!view.matches(registry));
         check(false);
+        // Restore the name first. An unrelated invalid mapping must not be
+        // able to hide a failed equality guard.
+        inverse.put(e.getKey(), oldName);
+        check(true);
+        snapshot();
         Object custom = new Object() { @Override public int hashCode() { return 987; } };
         slots.set(ids[0], custom);
         inverse.remove(first);
         inverse.put(custom, names[0]);
         reverse.remove(first);
         reverse.put(custom, ids[0]);
+        check(true);
+        require(NutRegistryLayout.capture(registry, names, ids, ids.length) == null);
+        Object inherited = new CustomChild();
+        slots.set(ids[0], inherited);
+        inverse.remove(custom);
+        inverse.put(inherited, names[0]);
+        reverse.remove(custom);
+        reverse.put(inherited, ids[0]);
+        check(true);
         require(NutRegistryLayout.capture(registry, names, ids, ids.length) == null);
     }
+
+    public static class CustomParent {
+        @Override public boolean equals(Object peer) { return this == peer; }
+    }
+    public static final class CustomChild extends CustomParent {}
 
     void bench() {
         long[][] values = new long[2][11];

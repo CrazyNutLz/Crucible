@@ -256,6 +256,7 @@ final class WorldQueryFixture {
     for mode in ("true", "false"):
         run_test("cpw.mods.fml.common.registry.ItemDataTest", flags=["-Dnut.packItemData=true",
                  "-Dnut.packUnloadItemData=true", "-Dnut.packSaveLists=true", "-Dnut.packUnloadLists=" + mode,
+                 "-Dnut.sharedListBlocks=true", "-Dnut.compactGzipBuffers=" + mode,
                  "-Dnut.saveTimings=false"], classpath=dev_cp)
     for mode in ("true", "false"):
         run_test("io.github.crucible.nut.RegistryHandoffTest", classpath=dev_cp,

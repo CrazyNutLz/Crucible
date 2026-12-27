@@ -168,7 +168,9 @@ public final class GzipTest {
         for (int n : new int[]{4095, 4096, 13715, 44633, block - 1}) {
             byte[] data = new byte[n];
             random.nextBytes(data);
-            ByteArrayOutputStream rows = new ByteArrayOutputStream();
+            // Exercise a small list, oversize hints and expansion past an estimate.
+            ByteArrayOutputStream rows = ParallelGzip.listBuffer(
+                    n < 4096 ? 511 : n == 4096 ? Integer.MAX_VALUE : 512, n == 44633 ? 10 : 8);
             rows.write(data);
             ParallelGzip.Payload list = new ParallelGzip.Payload(rows);
             for (int gap : new int[]{0, 1, 11, 47, 111, 127, 128, 255, 256, 257, 2047, 8193, block + 17}) {

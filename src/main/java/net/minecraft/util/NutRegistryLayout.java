@@ -3,6 +3,9 @@ package net.minecraft.util;
 import com.google.common.collect.HashBiMap;
 import cpw.mods.fml.common.registry.FMLControlledNamespacedRegistry;
 
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
+import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -17,9 +20,20 @@ public final class NutRegistryLayout {
     private static final ClassValue<Boolean> IDENTITY = new ClassValue<Boolean>() {
         @Override protected Boolean computeValue(Class<?> type) {
             try {
+                if (Modifier.isPublic(type.getModifiers())) {
+                    // Class.getMethod may link every declared method, including
+                    // unrelated signatures from optional client dependencies.
+                    // Resolve only the two virtual methods, without invoking them.
+                    MethodHandles.Lookup lookup = MethodHandles.publicLookup();
+                    return lookup.revealDirect(lookup.findVirtual(type, "hashCode",
+                            MethodType.methodType(int.class))).getDeclaringClass() == Object.class
+                            && lookup.revealDirect(lookup.findVirtual(type, "equals",
+                            MethodType.methodType(boolean.class, Object.class))).getDeclaringClass() == Object.class;
+                }
+                // Anonymous and package-private blocks are not public lookup targets.
                 return type.getMethod("hashCode").getDeclaringClass() == Object.class
                         && type.getMethod("equals", Object.class).getDeclaringClass() == Object.class;
-            } catch (ReflectiveOperationException | SecurityException | LinkageError unknown) {
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError unknown) {
                 return false;
             }
         }

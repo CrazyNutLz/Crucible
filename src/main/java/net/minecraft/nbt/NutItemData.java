@@ -23,10 +23,11 @@ public final class NutItemData extends AbstractList<NBTBase> {
 
         public Image(NBTTagList source) throws IOException {
             int id = source.func_150303_d();
-            if (source.tagCount() == 0 || (id != 8 && id != 10))
+            int count = source.tagCount();
+            if (count == 0 || (id != 8 && id != 10))
                 throw new IllegalArgumentException("Expected a nonempty list of strings or compounds");
             type = (byte) id;
-            ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+            ByteArrayOutputStream buffer = ParallelGzip.listBuffer(count, id);
             source.write(new DataOutputStream(buffer));
             payload = new ParallelGzip.Payload(buffer);
             size = source.tagCount();

@@ -97,6 +97,15 @@ public final class ParallelGzip extends OutputStream {
         }
     }
 
+    /** Scratch for a validated list before the separate immutable copy.
+     * One bounded estimate avoids a chain of doubled temporary arrays.
+     * Capacity is a hint only. Longer names still use normal stream growth. */
+    public static ByteArrayOutputStream listBuffer(int count, int type) {
+        if (!SMALL || count < 512) return new ByteArrayOutputStream();
+        int expected = Math.min(count, 65536) * (type == 10 ? 56 : 40);
+        return new ByteArrayOutputStream(Math.min(1024 * 1024, expected));
+    }
+
     public static boolean enabledFor(OutputStream target) {
         // Leave packet buffers and mod-defined wrappers alone.
         return WORKERS > 0 && target.getClass() == FileOutputStream.class;
