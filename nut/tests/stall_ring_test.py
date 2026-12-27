@@ -94,6 +94,40 @@ class StallRing(unittest.TestCase):
         self.slot(0, line()).write_bytes(b"\0" * (st.LIMIT + 1))
         self.check_read(2)
 
+    def test_periodic(self):
+        def sample(**extra):
+            fields = dict(epochMs=1798349820000, runMs=1798349800000, id=1, tick=1,
+                          phase="worlds", elapsedNs=30000000, state="RUNNABLE", lock="-", captureNs=120000,
+                          chances=4, other=2, moving=1, failures=0, frames="X#m:42|X#m:43|Y#worker:6")
+            fields.update(extra)
+            return ",".join(str(fields[k]) for k in st.SAMPLES)
+        a = sample()
+        b = sample(id=9, tick=10, chances=5, state="BLOCKED", lock="a.b.Lock")
+        c = sample(id=20, tick=21, chances=6, phase="serverEnd", captureNs=24000000)
+        self.slot(1, line("ready"))
+        out = self.root / "samples-7.csv"
+        out.write_text("\n".join([",".join(st.SAMPLES), c, a, b, ""]), encoding="ascii", newline="\n")
+        rows, torn = st.read(self.root, samples=True)
+        result = st.sample_report(rows, torn)
+        self.assertEqual(result["retained"], 3)
+        self.assertEqual(result["costlyRetained"], 1)
+        self.assertEqual(result["phases"]["worlds"]["inclusive"], {"X#m": 2, "Y#worker": 2})
+        self.assertEqual(result["phases"]["serverEnd"]["head"], {"X#m": 1})
+        self.assertEqual(result["phases"]["worlds"]["states"], {"RUNNABLE": 1, "BLOCKED": 1})
+        self.assertEqual(self.check_read(0)["completed"], 0)
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            self.assertEqual(st.main([str(self.root), "--samples", "--json"]), 0)
+        self.assertEqual(json.loads(buf.getvalue()), result)
+        with self.assertRaises(ValueError):
+            st.sample_report(rows + [rows[0]])
+        with self.assertRaises(ValueError):
+            st.sample_report([st.parse_sample(a), st.parse_sample(sample(id=8, chances=5, moving=2))])
+        for value in (sample(phase="packet"), sample(elapsedNs=250000000), sample(captureNs=-1),
+                      sample(chances=3), sample(lock="bad lock"), sample(frames="bad trace"), sample(state="oops")):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                st.parse_sample(value)
+
     def test_redirect_and_outside_files(self):
         self.slot(1, line("ready"))
         (self.root / "ticks-0.csv").write_text("ignored")

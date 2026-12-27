@@ -18,7 +18,7 @@ PILOT_ONLY = {
 }
 RECOMMENDED = dict(PILOT_ONLY, sparseChunks="true", bulkRegionHeaders="true", flushTimings="true",
                    mergeShutdownConfigs="false", legacyWorldUpdates="false", enderZooChargeRead="false")
-RC2_RECOMMENDED = dict(RECOMMENDED, stallWatch="true")
+RC2_RECOMMENDED = dict(RECOMMENDED, stallWatch="true", hotSampleSeconds="10")
 RC2_TOGGLE = frozenset({"stallWatch"})
 # A deliberately narrower surface than the lab. The operator may switch off
 # targeted optimizations, without removing named safeguards or the shared pool limit.
@@ -32,6 +32,8 @@ TOGGLE = frozenset("""
 def accepted(name, value, *, rc2=False):
     if name in TOGGLE or (rc2 and name in RC2_TOGGLE):
         return value in ("true", "false")
+    if rc2 and name == "hotSampleSeconds":
+        return value in {"0", "10", "30", "60"}
     if name == "gzipWorkers":
         return value in ("0", "2")
     if name == "unloadDelayTicks":

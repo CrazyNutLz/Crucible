@@ -31,6 +31,12 @@ final class StallHistory implements Runnable {
 
     public void run() {
         append(new Event("ready", 0, 0, 0));
+        HotSamples samples = null;
+        try {
+            samples = HotSamples.create(watch, this::read);
+        } catch (RuntimeException | LinkageError problem) {
+            warning("periodic-init", problem);
+        }
         for (;;) {
             boolean done = watch.closing() || !watch.owner.isAlive();
             if (!done) observe();
@@ -38,7 +44,8 @@ final class StallHistory implements Runnable {
             if (e != null) append(e);
             else if (done) break;
             else {
-                LockSupport.parkNanos(100_000_000L);
+                if (samples != null) samples.observe(System.nanoTime());
+                LockSupport.parkNanos(samples == null ? 100_000_000L : samples.sleepNanos());
                 Thread.interrupted(); // A stray interrupt must not spin the observer.
             }
         }
@@ -69,7 +76,7 @@ final class StallHistory implements Runnable {
         void read(Thread owner, Event e);
     }
 
-    private void read(Thread owner, Event e) {
+    void read(Thread owner, Event e) {
         if (bean == null) bean = ManagementFactory.getThreadMXBean();
         ThreadInfo info = bean.getThreadInfo(owner.getId(), DEPTH);
         if (info == null) throw new IllegalStateException();
@@ -87,10 +94,13 @@ final class StallHistory implements Runnable {
         }
     }
 
-    private static void warning(String stage, Throwable problem) {
+    static void warning(String stage, Throwable problem) {
+        warning(stage, symbol(problem.getClass().getName()));
+    }
+
+    static void warning(String stage, String reason) {
         try {
-            LogManager.getLogger("NutStall").warn("[NutStall] unavailable=" + stage
-                    + " reason=" + symbol(problem.getClass().getName()));
+            LogManager.getLogger("NutStall").warn("[NutStall] unavailable=" + stage + " reason=" + reason);
         } catch (RuntimeException | LinkageError ignored) {
             // Logging may itself be unavailable during shutdown.
         }

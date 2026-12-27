@@ -23,6 +23,7 @@ STATES = {"NEW", "RUNNABLE", "BLOCKED", "WAITING", "TIMED_WAITING", "TERMINATED"
 SYMBOL = r"[A-Za-z0-9_.$]{1,160}"
 FRAME = re.compile(SYMBOL + "#" + SYMBOL + r":-?[0-9]{1,10}")
 LIMIT = 1024 * 1024
+SAMPLES = "epochMs runMs id tick phase elapsedNs state lock captureNs chances other moving failures frames".split()
 
 
 def need(condition, reason):
@@ -86,28 +87,99 @@ def safe(path):
     return st
 
 
-def read(folder):
+def parse_sample(line):
+    parts = line.split(",")
+    need(len(parts) == len(SAMPLES), "wrong sample width")
+    row = dict(zip(SAMPLES, parts))
+    for k in SAMPLES:
+        if k in TEXT:
+            continue
+        need(re.fullmatch(r"-?[0-9]{1,19}", row[k]), "invalid sample number")
+        row[k] = int(row[k])
+        need((-2**31 <= row[k] < 2**31) if k == "tick" else (0 <= row[k] < 2**63), "sample out of range")
+    for k in ("epochMs", "runMs"):
+        need(946684800000 <= row[k] < 4102444800000, "unexpected sample clock")
+    need(row["phase"] in ("worlds", "serverEnd") and row["state"] in STATES and row["id"] > 0,
+         "invalid sample context")
+    need(row["elapsedNs"] < 250000000, "sample already slow")
+    need(row["other"] + row["moving"] + row["failures"] < row["chances"], "sample counters")
+    need(row["lock"] == "-" or re.fullmatch(SYMBOL, row["lock"]), "bad lock class")
+    trace = [] if row["frames"] == "-" else row["frames"].split("|")
+    need(len(trace) <= 24 and all(FRAME.fullmatch(f) for f in trace), "bad sample stack")
+    row["frames"] = [frame.partition(":")[0] for frame in trace]
+    return row
+
+
+def sample_report(rows, torn=0, top=12):
+    by_phase = defaultdict(list)
+    runs = defaultdict(list)
+    for item in rows:
+        by_phase[item["phase"]].append(item)
+        runs[item["runMs"]].append(item)
+    totals = Counter()
+    for group in runs.values():
+        ordered = sorted(group, key=lambda q: q["chances"])
+        for a, b in zip(ordered, ordered[1:]):
+            missed = 0
+            for key in ("other", "moving", "failures"):
+                need(a[key] <= b[key], "decreasing counters")
+                missed += b[key] - a[key]
+            need(a["chances"] + missed < b["chances"] and a["id"] < b["id"], "repeated or misordered sample")
+        for key in ("chances", "other", "moving", "failures"):
+            totals[key] += ordered[-1][key]
+    result = {"retained": len(rows), "runs": len(runs), "tornTail": torn, **totals}
+    result["costlyRetained"] = sum(r["captureNs"] >= 20000000 for r in rows)
+    result["phases"] = {}
+    for phase, items in by_phase.items():
+        heads, inclusive, states = Counter(), Counter(), Counter()
+        for item in items:
+            frames = item["frames"]
+            states[item["state"]] += 1
+            if frames:
+                heads[frames[0]] += 1
+                inclusive.update(dict.fromkeys(frames, 1))
+        cost = sorted(r["captureNs"] for r in items)
+        result["phases"][phase] = dict(retained=len(items), states=dict(states), head=dict(heads.most_common(top)),
+                                      inclusive=dict(inclusive.most_common(top)),
+                                      captureP95Us=cost[(95 * len(cost) - 1) // 100] / 1000,
+                                      captureMaxUs=cost[-1] / 1000)
+    return result
+
+
+def print_samples(value):
+    print("Wall-clock samples. Counts are not CPU time or call totals. Inclusive methods overlap.")
+    print(" ".join(f"{k}={n}" for k, n in value.items() if isinstance(n, int)))
+    for phase, data in value["phases"].items():
+        print(phase, data["retained"], "states", data["states"], "observer p95 us", data["captureP95Us"])
+        for kind in ("head", "inclusive"):
+            for name, count in data[kind].items():
+                print(f"  {kind} {count:6} {name}")
+
+
+def read(folder, *, samples=False):
     root = Path(os.path.abspath(folder))
     need(root.resolve(strict=True) == root and stat.S_ISDIR(safe(root).st_mode), "expected a local directory")
     data, torn, used = [], 0, 0
-    for i in range(4):
-        path = root / ("stalls-%d.csv" % i)
+    stem, slots, size, header, decode = (("samples", 8, 2 * LIMIT, ",".join(SAMPLES), parse_sample) if samples
+                                          else ("stalls", 4, LIMIT, HEADER, parse))
+    for i in range(slots):
+        path = root / (f"{stem}-{i}.csv")
         try:
             entry = safe(path)
         except FileNotFoundError:
             continue
-        need(stat.S_ISREG(entry.st_mode) and entry.st_nlink == 1 and entry.st_size <= LIMIT, "unsafe file or size")
+        need(stat.S_ISREG(entry.st_mode) and entry.st_nlink == 1 and entry.st_size <= size, "unsafe file or size")
         with path.open("rb") as f:
-            raw = f.read(LIMIT + 1)
+            raw = f.read(size + 1)
         need(len(raw) == entry.st_size, "file changed")
         head, *lines, tail = raw.split(b"\n") if b"\n" in raw else [b"", b""]
-        need(head == HEADER.encode("ascii"), "wrong header")
+        need(head == header.encode("ascii"), "wrong header")
         torn += bool(tail)
         used += 1
         for n, line in enumerate(lines, 2):
             try:
                 need(0 < len(line) <= 12288 and line.isascii(), "invalid line")
-                data.append(parse(line.decode("ascii")))
+                data.append(decode(line.decode("ascii")))
             except ValueError as exc:
                 raise ValueError(f"slot {i}, row {n}: {exc}") from None
     need(used and data, "no complete records")
@@ -190,10 +262,12 @@ def main(argv=None):
     parser.add_argument("folder", type=Path)
     parser.add_argument("--top", type=int, default=12)
     parser.add_argument("--json", action="store_true")
+    parser.add_argument("--samples", action="store_true", help="read periodic wall-time samples only")
     args = parser.parse_args(argv)
     try:
         need(1 <= args.top <= 100, "top must be between 1 and 100")
-        result = report(*read(args.folder), top=args.top)
+        fn = sample_report if args.samples else report
+        result = fn(*read(args.folder, samples=args.samples), top=args.top)
     except OSError:
         print("Unable to open local copy.", file=sys.stderr)
         return 2
@@ -202,8 +276,12 @@ def main(argv=None):
         return 2
     if args.json:
         print(json.dumps(result, indent=2))
+    elif args.samples:
+        print_samples(result)
     else:
         print_report(result)
+    if args.samples:
+        return int(bool(result["failures"] or result["tornTail"] or result["costlyRetained"] >= 3))
     return int(any(result[k] for k in (*ISSUES, "tornTail", "missingEnd")))
 
 

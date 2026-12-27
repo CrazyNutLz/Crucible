@@ -164,6 +164,7 @@ public final class StallWatch {
     long dropped() { return dropped; }
     long current() { return section; }
     long elapsed() { return System.nanoTime() - began; }
+    boolean ordinary() { return HotSamples.selected(phase) && elapsed() < SLOW; }
 
     Event poll() {
         long i = taken;
