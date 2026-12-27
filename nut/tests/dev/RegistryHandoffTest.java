@@ -22,16 +22,54 @@ public final class RegistryHandoffTest {
         if (!ok) throw new AssertionError();
     }
 
-    private static RegistryBatch seed(RegistryBatch batch) throws Exception {
-        check(batch.reuse() == null);
-        Map<String, Integer> entries = GameData.buildItemDataList().idMap;
-        original = new NBTTagList();
+    private static NBTTagList list(Map<String, Integer> entries) {
+        NBTTagList result = new NBTTagList();
         for (Map.Entry<String, Integer> pair : entries.entrySet()) {
             NBTTagCompound row = new NBTTagCompound();
             row.setString("K", pair.getKey());
             row.setInteger("V", pair.getValue());
-            original.appendTag(row);
+            result.appendTag(row);
         }
+        return result;
+    }
+
+    private static final class ChangingItem extends Item {
+        int calls;
+        int hash = 1701;
+
+        @Override public int hashCode() {
+            ++calls;
+            return hash;
+        }
+    }
+
+    private static void mixed() throws Exception {
+        ChangingItem special = new ChangingItem();
+        add.invoke(GameData.getItemRegistry(), 23057, "lab:mixed", special);
+        Map<String, Integer> entries = GameData.buildItemDataList().idMap;
+        NBTTagList source = list(entries);
+        RegistryBatch batch = new RegistryBatch();
+        special.calls = 0;
+        batch.capture(entries, source);
+        check(special.calls == 1);
+        check(batch.reuse().equals(source) && special.calls == 2);
+        if (Boolean.getBoolean("nut.registryLayout") && Boolean.getBoolean("nut.registryHeads"))
+            check(batch.stats().contains("layoutChecks=2 headLayouts=2 dynamicEntries=1 "));
+        RegistryBatch next = batch.nextPass();
+        check(next != null && next.reuse().equals(source) && special.calls == 3);
+        if (Boolean.getBoolean("nut.registryLayout")) check(next.stats().contains("dynamicEntries=0 "));
+        ++special.hash;
+        check(batch.reuse() == null && special.calls == 4);
+        check(batch.reuse() == null && special.calls == 4 && !batch.reused());
+        check(batch.stats().contains("itemDataInvalidations=1 "));
+        check(next.reuse() == null && special.calls == 5);
+        --special.hash;
+    }
+
+    private static RegistryBatch seed(RegistryBatch batch) throws Exception {
+        check(batch.reuse() == null);
+        Map<String, Integer> entries = GameData.buildItemDataList().idMap;
+        original = list(entries);
         check(entries.size() == 2);
         check(batch.captureForWrite(entries, original) == original); // small list
         NBTTagList foreign = new NBTTagList();
@@ -53,13 +91,7 @@ public final class RegistryHandoffTest {
     private static void largeList() throws Exception {
         boolean split = Boolean.getBoolean("nut.splitItemImage");
         Map<String, Integer> entries = GameData.buildItemDataList().idMap;
-        NBTTagList big = new NBTTagList();
-        for (Map.Entry<String, Integer> pair : entries.entrySet()) {
-            NBTTagCompound row = new NBTTagCompound();
-            row.setString("K", pair.getKey());
-            row.setInteger("V", pair.getValue());
-            big.appendTag(row);
-        }
+        NBTTagList big = list(entries);
         big.getCompoundTagAt(0).setByteArray("padding", new byte[524288]);
         RegistryBatch batch = new RegistryBatch();
         NBTTagList result = batch.captureForWrite(entries, big);
@@ -240,6 +272,7 @@ public final class RegistryHandoffTest {
         ownership();
         timedBorrow();
         lifecycle();
+        mixed();
         System.out.println("PASS: verified registry handoff, first-world mutation, detach, age, nested, abort and shutdown");
     }
 }

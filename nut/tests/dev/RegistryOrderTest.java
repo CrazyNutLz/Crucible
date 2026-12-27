@@ -167,6 +167,126 @@ public final class RegistryOrderTest {
     }
     public static final class CustomChild extends CustomParent {}
 
+    private static final class Probe {
+        final StringBuilder visits;
+        final char label;
+        int hash;
+        Runnable action;
+
+        Probe(StringBuilder visits, char label, int hash) {
+            this.visits = visits;
+            this.label = label;
+            this.hash = hash;
+        }
+
+        @Override public int hashCode() {
+            visits.append(label);
+            if (action != null) action.run();
+            return hash;
+        }
+
+        @Override public boolean equals(Object other) {
+            visits.append(Character.toLowerCase(label));
+            return this == other;
+        }
+    }
+
+    // Execute mutations in a lookup, not just before entering the check.
+    @SuppressWarnings("unchecked")
+    String mixed(int op, boolean optimized) throws Exception {
+        Object index = access(RegistryNamespaced.class, "underlyingIntegerMap").get(registry);
+        List<Object> slots = (List<Object>) access(ObjectIntIdentityMap.class, "field_148748_b").get(index);
+        IdentityHashMap<Object,Integer> reverse = (IdentityHashMap<Object,Integer>) access(
+                ObjectIntIdentityMap.class, "field_148749_a").get(index);
+        Map<Object,String> inverse = (Map<Object,String>) access(RegistryNamespaced.class, "field_148758_b").get(registry);
+        Object first = slots.get(ids[0]), upcoming = slots.get(ids[2]);
+        StringBuilder visits = new StringBuilder();
+        Probe a = new Probe(visits, 'A', first.hashCode());
+        Probe b = new Probe(visits, 'B', first.hashCode());
+        for (int p : new int[]{1, 3}) {
+            Object old = slots.set(ids[p], p == 1 ? a : b);
+            Object replacement = slots.get(ids[p]);
+            reverse.put(replacement, reverse.remove(old));
+            inverse.put(replacement, inverse.remove(old));
+        }
+        require(reference());
+        visits.setLength(0);
+        NutRegistryLayout view = NutRegistryLayout.captureBatch(registry, names, ids, ids.length);
+        require(visits.length() == 0);
+        if (!Boolean.getBoolean("nut.registryHeads")) {
+            require(view == null);
+            return "fallback";
+        }
+        require(view != null && !view.matches(registry) && view.dynamicEntries() == 2);
+        switch (op) {
+            case 0: break;
+            case 1: reverse.put(first, 999); break;
+            case 2: a.action = () -> inverse.put(upcoming, "test:changed"); break;
+            case 3: a.action = () -> reverse.put(upcoming, 1234); break;
+            case 4: a.action = () -> slots.set(ids[2], null); break;
+            case 5: a.action = () -> Collections.swap(slots, ids[2], ids[4]); break;
+            case 6: a.action = () -> slots.add(null); break;
+            case 7: a.action = () -> { throw new IllegalStateException("probe"); }; break;
+            case 8: a.action = () -> inverse.put(first, "test:seen"); break;
+            case 9: b.hash ^= 1; break;
+            case 10: a.action = () -> {
+                Object next = new Probe(visits, 'C', first.hashCode());
+                slots.set(ids[2], next);
+                reverse.put(next, reverse.remove(upcoming));
+                inverse.put(next, inverse.remove(upcoming));
+            }; break;
+            case 11: inverse.put(upcoming, "test:changed"); break;
+            case 12: a.action = () -> inverse.put(upcoming, new String(names[2])); break;
+            case 13: a.action = () -> slots.set(ids[0], null); break;
+            case 14: reverse.put(a, 888); break;
+            case 15: a.action = () -> { slots.add(null); slots.remove(slots.size() - 1); }; break;
+            case 16: b.action = () -> reverse.put(slots.get(ids[5]), 1234); break;
+            case 17: a.action = () -> reverse.put(b, 4567); break;
+            case 18: a.action = () -> reverse.put(first, 999); break;
+            case 19: b.action = () -> inverse.put(slots.get(ids[5]), "test:changed"); break;
+            case 20: a.action = () -> {
+                try {
+                    IdentityHashMap<Object,Integer> replacement = new IdentityHashMap<>(reverse);
+                    replacement.put(upcoming, 1234);
+                    access(ObjectIntIdentityMap.class, "field_148749_a").set(index, replacement);
+                } catch (Exception error) {
+                    throw new AssertionError(error);
+                }
+            }; break;
+            case 21:
+                reverse.put(upcoming, 1234);
+                int[] incorrectSlot = ids.clone();
+                incorrectSlot[2] = 1234;
+                require(NutRegistryLayout.captureBatch(registry, names, incorrectSlot, ids.length) == null);
+                break;
+            default: throw new AssertionError();
+        }
+        int result = -1;
+        try {
+            if (optimized) result = view.checkOrder(registry, names, ids, ids.length);
+            if (result == -1) {
+                require(visits.length() == 0);
+                result = reference() ? 1 : 0;
+            }
+        } catch (java.util.ConcurrentModificationException expected) {
+            require(op == 6 || op == 15);
+            result = 2;
+        } catch (IllegalStateException expected) {
+            require(op == 7 && "probe".equals(expected.getMessage()));
+            result = 3;
+        }
+        return result + "/" + visits;
+    }
+
+    private static void callbacks() throws Exception {
+        for (int op = 0; op <= 21; ++op) {
+            String baseline = new RegistryOrderTest(6).mixed(op, false);
+            String actual = new RegistryOrderTest(6).mixed(op, true);
+            if (!baseline.equals(actual)) throw new AssertionError(op + " " + baseline + " vs " + actual);
+            if (op == 0 && Boolean.getBoolean("nut.registryHeads")) require(actual.equals("1/AaB"));
+        }
+    }
+
     void bench() {
         long[][] values = new long[2][11];
         for (int pass = -8; pass < 11; pass++) {
@@ -191,7 +311,8 @@ public final class RegistryOrderTest {
     public static void main(String[] args) throws Exception {
         new RegistryOrderTest(0).check(true);
         new RegistryOrderTest(257).mutate();
+        callbacks();
         if (args.length > 0) new RegistryOrderTest(15601).bench();
-        System.out.println("PASS: real FML slot order, holes, same-hash replacement, changed reverse IDs and custom list");
+        System.out.println("PASS: real FML slot order, mixed callbacks, holes, same-hash replacement, changed reverse IDs and custom list");
     }
 }

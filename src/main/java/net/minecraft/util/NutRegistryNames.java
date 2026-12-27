@@ -50,7 +50,15 @@ final class NutRegistryNames {
 
     private static Fields discover() {
         try {
-            if (!known("HashBiMap", "bbd9d681b211becc59d95d77cb15b89fcc8a46b32fb02e4a7878b1c2f3c8429f")
+            // In particular seekByValue uses equal(query, stored), never
+            // stored.equals(query). This matters for mixed registries.
+            // The 1.7.10 server library also embeds Objects. Only these
+            // two class files have been checked for the same equal() code.
+            String equal = "/com/google/common/base/Objects";
+            if ((!known(equal, "0f02e911c3b88610e32eb22bcf7dbe7318a45f9475cef66ae8bcb928c3e0b6ff")
+                    && !known(equal, "e620957ee3715a6091f51aee5ed8655f1747048ddce158e18de221337b81625c"))
+                    || !known("Hashing", "2fd4da1311d06c5f85f2bcd9fa228a09906f7460b71d8dfa24619a060d4124f0")
+                    || !known("HashBiMap", "bbd9d681b211becc59d95d77cb15b89fcc8a46b32fb02e4a7878b1c2f3c8429f")
                     || !known("HashBiMap$BiEntry", "a7ba2b637eda6fb24db232bc4a85bfb56b2891d038bd1ee58132ec99c3806267")
                     || !known("ImmutableEntry", "8463d2e2a0fba3ae7c8c58c2baf1b2e08ae56fb39a6993531fb1cec651fafe97")
                     || !known("HashBiMap$Inverse", "435ffb9b25eb115c3404d313eea79736d0ca6970ba804a5cf296ff794ea28318"))

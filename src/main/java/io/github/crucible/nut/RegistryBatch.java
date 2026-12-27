@@ -109,7 +109,8 @@ public final class RegistryBatch {
         return "itemDataHits=" + hits + " itemDataInvalidations=" + invalidations
                 + " directRegistryChecks=" + (blocks == null || items == null ? 0 : blocks.direct + items.direct)
                 + (LAYOUT ? " layoutChecks=" + (blocks == null || items == null ? 0 : blocks.indexed + items.indexed)
-                    + " headLayouts=" + (blocks == null || items == null ? 0 : blocks.heads + items.heads) : "")
+                    + " headLayouts=" + (blocks == null || items == null ? 0 : blocks.heads + items.heads)
+                    + " dynamicEntries=" + (blocks == null || items == null ? 0 : blocks.dynamic + items.dynamic) : "")
                 + (SPLIT_IMAGE ? " firstItemPacked=" + firstPacked : "")
                 + " itemDataAge=" + generation + (unloadLists == null ? "" : unloadLists.stats());
     }
@@ -119,7 +120,7 @@ public final class RegistryBatch {
         final String[] names;
         final int[] ids;
         private NutRegistryLayout layout;
-        int size, direct, indexed, heads;
+        int size, direct, indexed, heads, dynamic;
         boolean valid;
 
         Order(Order<T> source) {
@@ -142,16 +143,20 @@ public final class RegistryBatch {
                 ids[size++] = expected;
             }
             valid = true;
-            if (LAYOUT) layout = NutRegistryLayout.capture(registry, names, ids, size);
+            if (LAYOUT) {
+                layout = NutRegistryLayout.captureBatch(registry, names, ids, size);
+                if (layout != null) dynamic = layout.dynamicEntries();
+            }
         }
 
         boolean matches(FMLControlledNamespacedRegistry<T> registry) {
             if (registry.nutDiscriminator() != prefix) return false;
             if (LAYOUT && layout != null) {
-                if (layout.matches(registry)) {
+                int match = layout.checkOrder(registry, names, ids, size);
+                if (match >= 0) {
                     ++indexed;
                     if (layout.hasHeads()) ++heads;
-                    return true;
+                    return match == 1;
                 }
                 layout = null;
             }
