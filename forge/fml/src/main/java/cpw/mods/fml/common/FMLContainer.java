@@ -133,7 +133,7 @@ public class FMLContainer extends DummyModContainer implements WorldAccessContai
                 tag.setInteger("V",item.getValue());
                 dataList.appendTag(tag);
             }
-            if (batch != null) batch.capture(dataSnapshot.idMap, dataList);
+            if (batch != null) dataList = batch.captureForWrite(dataSnapshot.idMap, dataList);
         }
         else
         {

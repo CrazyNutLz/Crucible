@@ -22,6 +22,12 @@ public final class NutItemData extends AbstractList<NBTBase> {
         private final byte type;
 
         public Image(NBTTagList source) throws IOException {
+            this(source, false);
+        }
+
+        public boolean split() { return payload.split(); }
+
+        public Image(NBTTagList source, boolean split) throws IOException {
             int id = source.func_150303_d();
             int count = source.tagCount();
             if (count == 0 || (id != 8 && id != 10))
@@ -29,7 +35,7 @@ public final class NutItemData extends AbstractList<NBTBase> {
             type = (byte) id;
             ByteArrayOutputStream buffer = ParallelGzip.listBuffer(count, id);
             source.write(new DataOutputStream(buffer));
-            payload = new ParallelGzip.Payload(buffer);
+            payload = new ParallelGzip.Payload(buffer, split);
             size = source.tagCount();
         }
 

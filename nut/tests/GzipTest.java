@@ -199,6 +199,77 @@ public final class GzipTest {
         System.out.println("PASS: " + checks + " list thresholds and DEFLATE gap sizes");
     }
 
+    private static void roundTrip(ParallelGzip.Payload payload, byte[] raw) throws Exception {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        ParallelGzip.writeFile(out, data -> {
+            data.writeByte(28);
+            if (!payload.writeTo(data)) throw new AssertionError("missing payload");
+            data.writeByte(38);
+            if (data.size() != raw.length + 2) throw new AssertionError("payload length");
+        });
+        byte[] expected = new byte[raw.length + 2];
+        expected[0] = 28;
+        expected[expected.length - 1] = 38;
+        System.arraycopy(raw, 0, expected, 1, raw.length);
+        verify(expected, out.toByteArray());
+    }
+
+    private static void splitLists() throws Exception {
+        boolean enabled = Integer.getInteger("nut.gzipWorkers", 0) >= 2;
+        for (int length : new int[]{4 * block - 1, 4 * block, 691345, 4 << 20, (4 << 20) + 1}) {
+            byte[] raw = new byte[length];
+            if (length < (4 << 20)) new Random(length).nextBytes(raw);
+            ByteArrayOutputStream buf = new ByteArrayOutputStream(length);
+            buf.write(raw);
+            ParallelGzip.Payload payload = new ParallelGzip.Payload(buf, true);
+            if (payload.split() != (enabled && length >= 4 * block && length <= (4 << 20)))
+                throw new AssertionError("unexpected split " + length);
+            buf.reset();
+            buf.write(new byte[length]);
+            roundTrip(payload, raw);
+            if (length == 691345) {
+                java.util.concurrent.FutureTask<Void> reader = new java.util.concurrent.FutureTask<>(() -> {
+                    roundTrip(payload, raw);
+                    return null;
+                });
+                Thread other = new Thread(reader);
+                other.start();
+                roundTrip(payload, raw);
+                reader.get(10, java.util.concurrent.TimeUnit.SECONDS);
+            }
+        }
+        if (!enabled) return;
+        java.lang.reflect.Field field = Class.forName("io.github.crucible.nut.ParallelGzip$Pool")
+                .getDeclaredField("executor");
+        field.setAccessible(true);
+        java.util.concurrent.ThreadPoolExecutor pool = (java.util.concurrent.ThreadPoolExecutor) field.get(null);
+        byte[] raw = new byte[4 * block + 1];
+        new Random(176).nextBytes(raw);
+        for (int free = 1; free >= 0; --free) {
+            CountDownLatch running = new CountDownLatch(pool.getCorePoolSize());
+            CountDownLatch release = new CountDownLatch(1);
+            ParallelGzip.Payload payload;
+            try {
+                for (int i = 0; i < pool.getCorePoolSize(); ++i) pool.execute(() -> {
+                    running.countDown();
+                    try { release.await(); }
+                    catch (InterruptedException stop) { Thread.currentThread().interrupt(); }
+                });
+                if (!running.await(10, java.util.concurrent.TimeUnit.SECONDS)) throw new AssertionError("pool busy");
+                while (pool.getQueue().remainingCapacity() > free) pool.execute(() -> {});
+                ByteArrayOutputStream buf = new ByteArrayOutputStream(raw.length);
+                buf.write(raw);
+                payload = new ParallelGzip.Payload(buf, true);
+                if (payload.split() || pool.getQueue().remainingCapacity() != 0)
+                    throw new AssertionError("partial result");
+            } finally {
+                release.countDown();
+            }
+            roundTrip(payload, raw);
+        }
+        if (!ParallelGzip.stats().contains(" gzipSplitDeclinedTotal=2 ")) throw new AssertionError(ParallelGzip.stats());
+    }
+
     private static long crcBytes() {
         for (String part : ParallelGzip.stats().split(" ")) {
             if (part.startsWith("gzipCrcBytesTotal=")) return Long.parseLong(part.split("=")[1]);
@@ -272,6 +343,7 @@ public final class GzipTest {
         shared();
         listFragments();
         lateChecksum();
+        splitLists();
         failures();
         contention();
         String stats = ParallelGzip.stats();

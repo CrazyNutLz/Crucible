@@ -95,7 +95,7 @@ public final class CandidateProbe extends JavaPlugin implements Runnable, Listen
                                       && Integer.getInteger("nut.hotSampleSeconds", 0) == 10), "dispatch profile");
                     for (String key : new String[]{"registryLayout", "registryHeads", "unloadSnapshot",
                             "chunkWindow", "emptyQueue", "packSaveLists", "sharedListBlocks", "compactGzipBuffers",
-                            "rangeChecks", "singleTicketLookup", "fastIntervals", "streamSaveLists", "chunkWords", "smallEntityQueries"})
+                            "rangeChecks", "singleTicketLookup", "fastIntervals", "streamSaveLists", "chunkWords", "smallEntityQueries", "splitItemImage"})
                         need(Boolean.getBoolean("nut." + key) == rc3, "wrong candidate switch " + key);
                     log("dispatchProfile=" + (rollback ? "rc1-be5ea55" : dispatch));
                 }

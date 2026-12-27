@@ -23,6 +23,8 @@ import java.util.Map;
 public final class RegistryBatch {
     private static final boolean DIRECT = Boolean.getBoolean("nut.directRegistryCheck");
     private static final boolean LAYOUT = Boolean.getBoolean("nut.registryLayout");
+    private static final boolean SPLIT_IMAGE = Boolean.getBoolean("nut.splitItemImage");
+    private boolean firstPacked;
     private NutItemData.Image image;
     private Order<Block> blocks;
     private Order<Item> items;
@@ -75,6 +77,19 @@ public final class RegistryBatch {
         return image.newList();
     }
 
+    /**
+     * FML still owns the freshly built list. If both compression tasks
+     * were accepted, let the first writer consume its own detachable view
+     * of the sealed bytes. Only reuse() can validate a later handoff.
+     */
+    public NBTTagList captureForWrite(Map<String, Integer> mapping, NBTTagList original) {
+        if (attempted) return original;
+        capture(mapping, original);
+        if (image == null || !image.split()) return original;
+        firstPacked = true;
+        return image.newList();
+    }
+
     public void capture(Map<String, Integer> mapping, NBTTagList original) {
         if (attempted) return;
         attempted = true;
@@ -84,7 +99,7 @@ public final class RegistryBatch {
         items = new Order<>(GameData.getItemRegistry(), remaining);
         if (!blocks.valid || !items.valid || !remaining.isEmpty()) return;
         try {
-            image = new NutItemData.Image(original);
+            image = new NutItemData.Image(original, SPLIT_IMAGE);
         } catch (IOException e) {
             LogManager.getLogger("NutSave").warn("Cannot pack ItemData, keeping normal FML serialization", e);
         }
@@ -95,6 +110,7 @@ public final class RegistryBatch {
                 + " directRegistryChecks=" + (blocks == null || items == null ? 0 : blocks.direct + items.direct)
                 + (LAYOUT ? " layoutChecks=" + (blocks == null || items == null ? 0 : blocks.indexed + items.indexed)
                     + " headLayouts=" + (blocks == null || items == null ? 0 : blocks.heads + items.heads) : "")
+                + (SPLIT_IMAGE ? " firstItemPacked=" + firstPacked : "")
                 + " itemDataAge=" + generation + (unloadLists == null ? "" : unloadLists.stats());
     }
 

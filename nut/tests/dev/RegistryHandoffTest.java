@@ -33,7 +33,14 @@ public final class RegistryHandoffTest {
             original.appendTag(row);
         }
         check(entries.size() == 2);
-        batch.capture(entries, original);
+        check(batch.captureForWrite(entries, original) == original); // small list
+        NBTTagList foreign = new NBTTagList();
+        // A second request or an unsuitable source must stay on its own path.
+        check(batch.captureForWrite(entries, foreign) == foreign);
+        RegistryBatch rejected = new RegistryBatch();
+        check(rejected.captureForWrite(entries, foreign) == foreign);
+        check(rejected.captureForWrite(entries, original) == original && rejected.reuse() == null);
+        check(!batch.reused() && batch.stats().contains("itemDataHits=0 "));
         check(batch.nextPass() == null); // a one-world pass never confirmed its own image
         check(batch.reuse().equals(original));
         if (Boolean.getBoolean("nut.registryLayout")) {
@@ -41,6 +48,31 @@ public final class RegistryHandoffTest {
             check(batch.stats().contains("headLayouts=" + (Boolean.getBoolean("nut.registryHeads") ? "2" : "0")));
         }
         return batch;
+    }
+
+    private static void largeList() throws Exception {
+        boolean split = Boolean.getBoolean("nut.splitItemImage");
+        Map<String, Integer> entries = GameData.buildItemDataList().idMap;
+        NBTTagList big = new NBTTagList();
+        for (Map.Entry<String, Integer> pair : entries.entrySet()) {
+            NBTTagCompound row = new NBTTagCompound();
+            row.setString("K", pair.getKey());
+            row.setInteger("V", pair.getValue());
+            big.appendTag(row);
+        }
+        big.getCompoundTagAt(0).setByteArray("padding", new byte[524288]);
+        RegistryBatch batch = new RegistryBatch();
+        NBTTagList result = batch.captureForWrite(entries, big);
+        boolean enabled = split && Integer.getInteger("nut.gzipWorkers", 0) >= 2;
+        check(enabled == (result != big));
+        check(!batch.reused() && batch.nextPass() == null && result.equals(big));
+        if (enabled) {
+            check(batch.stats().contains("firstItemPacked=true"));
+            result.getCompoundTagAt(0).setString("K", "first copy only");
+            check(!result.equals(big));
+        }
+        check(batch.reuse().equals(big));
+        check(batch.captureForWrite(entries, big) == big);
     }
 
     private static void ownership() throws Exception {
@@ -204,6 +236,7 @@ public final class RegistryHandoffTest {
         add.setAccessible(true);
         add.invoke(GameData.getBlockRegistry(), 81, "lab:stone", new BlockStone());
         add.invoke(GameData.getItemRegistry(), 17000, "lab:test", new Item());
+        largeList();
         ownership();
         timedBorrow();
         lifecycle();

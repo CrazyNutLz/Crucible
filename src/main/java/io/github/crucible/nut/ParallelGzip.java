@@ -50,6 +50,7 @@ public final class ParallelGzip extends OutputStream {
     private static final AtomicLong regionBlocks = new AtomicLong();
     private static final Fallbacks regionFallbacks = new Fallbacks();
     private static final AtomicLong sharedWrites = new AtomicLong();
+    private static final AtomicLong splitDeclined = new AtomicLong();
     private static final AtomicLong sharedJobs = new AtomicLong();
     private static final AtomicLong sharedCrcBytes = new AtomicLong();
     // At most one private gather buffer in the entire process. Concurrent
@@ -121,6 +122,7 @@ public final class ParallelGzip extends OutputStream {
                 + (CHECKSUMS ? " gzipCrcBytesTotal=" + sharedCrcBytes.get() : "")
                 + (GATHER == null ? "" : " gzipGatherFilesTotal=" + gatheredFiles.get()
                         + " gzipAvoidedWritesTotal=" + avoidedWrites.get() + " gzipGatherBusyTotal=" + busyFiles.get())
+                + (splitDeclined.get() == 0 ? "" : " gzipSplitDeclinedTotal=" + splitDeclined.get())
                 + fallbacks.stats("gzip") + (ACTIVITY == null ? "" : ACTIVITY.stats());
     }
 
@@ -202,16 +204,42 @@ public final class ParallelGzip extends OutputStream {
      */
     public static final class Payload {
         private final Block original;
-        private final Part shared;
+        private final Part shared, second;
 
         public Payload(ByteArrayOutputStream source) throws IOException {
+            this(source, false);
+        }
+
+        public Payload(ByteArrayOutputStream source, boolean split) throws IOException {
             original = new Block(source.size());
             source.writeTo(original);
             int n = original.size();
-            Part part = WORKERS > 0 && n >= SHARED_MIN && n <= 4 * 1024 * 1024 ? original.seal(true) : null;
-            shared = part != null && part.future != null ? part : null;
-            if (shared != null) sharedJobs.incrementAndGet();
+            boolean ok = WORKERS > 0 && n >= SHARED_MIN && n <= 4 * 1024 * 1024;
+            if (ok && split && WORKERS >= 2 && n >= 4 * BLOCK) {
+                // Submit at most two jobs. Workers only read disjoint ranges
+                // in the sealed private array and never wait for each other.
+                int half = n >>> 1;
+                Part first = original.slice(0, half);
+                Part last = first.future == null ? null : original.slice(half, n - half);
+                if (last != null && last.future != null) {
+                    shared = first;
+                    second = last;
+                    sharedJobs.addAndGet(2);
+                } else {
+                    // Never publish a half-image. A previously submitted task
+                    // may still finish reading the immutable backing array.
+                    shared = second = null;
+                    splitDeclined.incrementAndGet();
+                }
+            } else {
+                Part part = ok ? original.seal(true) : null;
+                shared = part != null && part.future != null ? part : null;
+                second = null;
+                if (shared != null) sharedJobs.incrementAndGet();
+            }
         }
+
+        public boolean split() { return second != null; }
 
         public DataInputStream open() {
             return original.open();
@@ -220,6 +248,7 @@ public final class ParallelGzip extends OutputStream {
         public boolean writeTo(DataOutput out) throws IOException {
             if (out instanceof EncoderStream && shared != null) {
                 ((EncoderStream) out).append(shared);
+                if (second != null) ((EncoderStream) out).append(second);
             } else if (out instanceof EncoderStream) {
                 original.writeTo((DataOutputStream) out);
             } else if (out.getClass() == DataOutputStream.class) {
@@ -257,6 +286,8 @@ public final class ParallelGzip extends OutputStream {
         Block(int initialSize) { super(initialSize); }
 
         DataInputStream open() { return new DataInputStream(new ByteArrayInputStream(buf, 0, count)); }
+
+        Part slice(int offset, int length) { return new Part(buf, offset, length, true); }
 
         Part seal(boolean shared) { return new Part(buf, 0, count, shared); }
 
