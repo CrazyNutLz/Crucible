@@ -1,0 +1,211 @@
+"""Read a local copy of a Nut RC.2 stall ring. Never open live game data or issue commands."""
+import argparse
+from collections import Counter, defaultdict
+from datetime import datetime
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import sys
+
+NET = "entry lock select channel disconnect outbound transition queue packet report handler flush failure join exit".split()
+PHASES = NET + "start scheduler worlds unload players save tally serverEnd tail".split()
+BASE = ("epochMs runMs id tick kind elapsedNs phase phaseNs networkPhase networkNs handler packet "
+        "managers packets errors state lock dropped writeFailures sampleFailures").split()
+COUNTS = ("managers", "packets", "errors")
+ISSUES = ("dropped", "writeFailures", "sampleFailures")
+COSTS = [name + "Ns" for name in PHASES]
+COLUMNS = [*BASE, *COSTS, "frames"]
+TEXT = {"kind", "phase", "networkPhase", "handler", "packet", "state", "lock", "frames"}
+HEADER = ",".join(COLUMNS)
+STATES = {"NEW", "RUNNABLE", "BLOCKED", "WAITING", "TIMED_WAITING", "TERMINATED"}
+SYMBOL = r"[A-Za-z0-9_.$]{1,160}"
+FRAME = re.compile(SYMBOL + "#" + SYMBOL + r":-?[0-9]{1,10}")
+LIMIT = 1024 * 1024
+
+
+def need(condition, reason):
+    if not condition:
+        raise ValueError(reason)
+
+
+def parse(line):
+    parts = line.split(",")
+    need(len(parts) == len(COLUMNS), "wrong width")
+    row = dict(zip(COLUMNS, parts))
+    for key in COLUMNS:
+        if key in TEXT:
+            continue
+        need(re.fullmatch(r"-?[0-9]{1,19}", row[key]), "invalid number")
+        row[key] = int(row[key])
+        lo = -(2 ** 31) if key == "tick" else (-1 if key in (*COSTS, *COUNTS, "networkNs", "phaseNs") else 0)
+        hi = 2 ** 31 if key == "tick" else 2 ** 63
+        need(lo <= row[key] < hi, "out of range")
+    for k in ("epochMs", "runMs"):
+        need(946684800000 <= row[k] < 4102444800000, "unexpected clock")
+    kind, phase, net = row["kind"], row["phase"], row["networkPhase"]
+    need(kind in ("ready", "end", "stack") and (kind == "ready") == (row["id"] == 0), "invalid kind or id")
+    need(phase in PHASES + ["-"] and net in NET + ["-"], "unregistered phase")
+    for name in ("handler", "packet", "lock"):
+        need(row[name] == "-" or re.fullmatch(SYMBOL, row[name]), "invalid symbol")
+    if kind == "end":
+        need(row["elapsedNs"] >= 250_000_000, "end below threshold")
+        need(min(row[k] for k in (*COSTS, *COUNTS)) >= 0, "negative total")
+        need(sum(row[k] for k in COSTS) == row["elapsedNs"], "stage totals do not add up")
+        need(phase != "-" and 0 < row["phaseNs"] <= row[phase + "Ns"], "bad peak")
+        need(0 <= row["networkNs"] <= row["phaseNs"], "bad connection cost")
+        need((net == "-" and row["networkNs"] == sum(row[p + "Ns"] for p in NET) == 0)
+             or (net != "-" and 0 < row["networkNs"] <= row[net + "Ns"]), "bad network peak")
+        if phase in NET:
+            need(phase == net and row["phaseNs"] == row["networkNs"], "disagreeing maxima")
+    else:
+        need(net == "-" and all(row[k] == -1 for k in (*COSTS, *COUNTS, "networkNs")), "premature totals")
+        need((phase == "-" and row["phaseNs"] == -1) or (phase != "-" and
+             0 <= row["phaseNs"] <= row["elapsedNs"]), "bad current interval")
+        if kind == "ready":
+            need(phase == "-" and row["tick"] == row["elapsedNs"] == 0, "bad startup")
+    if kind == "stack":
+        need(row["state"] in STATES, "unknown thread state")
+        if row["frames"] != "-":
+            trace = row["frames"].split("|")
+            need(len(trace) <= 24 and all(FRAME.fullmatch(f) for f in trace), "bad frames")
+    else:
+        need(row["state"] == row["frames"] == row["lock"] == "-", "unexpected trace")
+    source = net if kind == "end" else phase
+    if source not in ("packet", "report"):
+        need(row["packet"] == "-", "unrelated packet")
+    if source not in ("outbound", "transition", "packet", "report", "handler"):
+        need(row["handler"] == "-", "unrelated handler")
+    return row
+
+
+def safe(path):
+    st = path.lstat()
+    need(not stat.S_ISLNK(st.st_mode) and not getattr(st, "st_file_attributes", 0) & 0x400, "redirected path")
+    return st
+
+
+def read(folder):
+    root = Path(os.path.abspath(folder))
+    need(root.resolve(strict=True) == root and stat.S_ISDIR(safe(root).st_mode), "expected a local directory")
+    data, torn, used = [], 0, 0
+    for i in range(4):
+        path = root / ("stalls-%d.csv" % i)
+        try:
+            entry = safe(path)
+        except FileNotFoundError:
+            continue
+        need(stat.S_ISREG(entry.st_mode) and entry.st_nlink == 1 and entry.st_size <= LIMIT, "unsafe file or size")
+        with path.open("rb") as f:
+            raw = f.read(LIMIT + 1)
+        need(len(raw) == entry.st_size, "file changed")
+        head, *lines, tail = raw.split(b"\n") if b"\n" in raw else [b"", b""]
+        need(head == HEADER.encode("ascii"), "wrong header")
+        torn += bool(tail)
+        used += 1
+        for n, line in enumerate(lines, 2):
+            try:
+                need(0 < len(line) <= 12288 and line.isascii(), "invalid line")
+                data.append(parse(line.decode("ascii")))
+            except ValueError as exc:
+                raise ValueError(f"slot {i}, row {n}: {exc}") from None
+    need(used and data, "no complete records")
+    return data, torn
+
+
+def report(rows, torn=0, top=12):
+    groups, counters, ready = defaultdict(list), {}, set()
+    for row in rows:
+        run = row["runMs"]
+        values = counters.setdefault(run, Counter())
+        for k in ISSUES:
+            values[k] = max(values[k], row[k])
+        if row["kind"] == "ready":
+            need(run not in ready, "duplicate startup")
+            ready.add(run)
+        else:
+            groups[run, row["id"]].append(row)
+    totals, steps = Counter(), Counter()
+    ends = net_slow = net_seconds = pending = sampled = 0
+    issues = {k: sum(c[k] for c in counters.values()) for k in ISSUES}
+    cases = []
+    for (run, ident), items in groups.items():
+        need(len({r["tick"] for r in items}) == 1, "tick mismatch")
+        final = [r for r in items if r["kind"] == "end"]
+        samples = sorted((r for r in items if r["kind"] == "stack"), key=lambda x: x["elapsedNs"])
+        need(len(final) <= 1 and len(samples) <= 6, "duplicate end or too many samples")
+        need(len({r["elapsedNs"] for r in samples}) == len(samples), "duplicate sample")
+        last = final[0] if final else samples[-1]
+        if final:
+            need(not samples or samples[-1]["elapsedNs"] <= last["elapsedNs"], "sample past completion")
+            ends += 1
+            total = sum(last[p + "Ns"] for p in NET)
+            net_slow += total >= 250_000_000
+            net_seconds += total >= 1_000_000_000
+            if total >= 250_000_000:
+                steps[last["networkPhase"]] += 1
+            totals.update({p: last[p + "Ns"] for p in PHASES})
+        else:
+            total = None  # A missing end is neither a completed tick nor proof of a crash.
+            pending += 1
+        sampled += len(samples)
+        cases.append(dict(runMs=run, id=ident, tick=last["tick"], epochMs=last["epochMs"],
+                          completed=bool(final), elapsedMs=last["elapsedNs"] / 1e6, phase=last["phase"],
+                          phaseMs=None if last["phaseNs"] < 0 else last["phaseNs"] / 1e6,
+                          networkMs=None if total is None else total / 1e6,
+                          networkPhase=last["networkPhase"], networkPeakMs=last["networkNs"] / 1e6 if final else None,
+                          packet=last["packet"], handler=last["handler"], packets=last["packets"],
+                          managers=last["managers"], errors=last["errors"],
+                          stacks=[dict(ms=r["elapsedNs"] / 1e6, state=r["state"], phase=r["phase"],
+                                       lock=r["lock"], packet=r["packet"], handler=r["handler"],
+                                       frames=[] if r["frames"] == "-" else r["frames"].split("|")) for r in samples]))
+    cases.sort(key=lambda v: (-v["elapsedMs"], v["runMs"], v["id"]))
+    return dict(runs=len(counters), ready=len(ready), completed=ends, samples=sampled, missingEnd=pending,
+                tornTail=torn, network250=net_slow, network1000=net_seconds, **issues,
+                observedMs={k: x / 1e6 for k, x in totals.most_common() if x},
+                networkPeakCount=dict(steps.most_common()), slowest=cases[:top])
+
+
+def print_report(value):
+    print("Retained slow ticks only. Network peak = one step. Network total = all connection steps.")
+    print(" ".join(f"{k}={n}" for k, n in value.items() if isinstance(n, int)))
+    print("Completed ms:", " ".join(f"{k}={n:.2f}" for k, n in value["observedMs"].items()))
+    for case in value["slowest"]:
+        time = datetime.fromtimestamp(case["epochMs"] / 1000).astimezone().isoformat(timespec="milliseconds")
+        label = "end" if case["completed"] else "last sample, end missing"
+        print(f'{time} tick={case["tick"]} {label} {case["elapsedMs"]:.2f}ms phase={case["phase"]}')
+        if case["completed"]:
+            print(f'  network={case["networkMs"]:.2f}ms peak={case["networkPhase"]} {case["networkPeakMs"]:.2f}ms'
+                  f' managers={case["managers"]} packets={case["packets"]} errors={case["errors"]}'
+                  f' packet={case["packet"]} handler={case["handler"]}')
+        for s in case["stacks"]:
+            print(f'  +{s["ms"]:.1f}ms {s["state"]} phase={s["phase"]} lock={s["lock"]}'
+                  f' packet={s["packet"]} handler={s["handler"]}')
+            print("    " + " > ".join(s["frames"][:8]))
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("folder", type=Path)
+    parser.add_argument("--top", type=int, default=12)
+    parser.add_argument("--json", action="store_true")
+    args = parser.parse_args(argv)
+    try:
+        need(1 <= args.top <= 100, "top must be between 1 and 100")
+        result = report(*read(args.folder), top=args.top)
+    except OSError:
+        print("Unable to open local copy.", file=sys.stderr)
+        return 2
+    except (ValueError, RuntimeError) as exc:
+        print("Invalid ring:", exc, file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(result, indent=2))
+    else:
+        print_report(result)
+    return int(any(result[k] for k in (*ISSUES, "tornTail", "missingEnd")))
+
+
+if __name__ == "__main__":
+    sys.exit(main())
