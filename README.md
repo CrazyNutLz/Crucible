@@ -2,6 +2,13 @@
 ![](https://img.shields.io/github/actions/workflow/status/CrucibleMC/Crucible/staging-build.yml?style=flat-square)
 ![](https://img.shields.io/discord/682358465175355393?color=blue&label=Discord&logo=Discord&style=flat-square)
 ![Crucible](logo.png)
+
+## Crucible Nut
+
+[Crucible Nut 1.5.0 RC.1](https://github.com/CrazyNutLz/Crucible/tree/nut/rc-1.5.0-1/nut/rc15) 是面向 GTNH 的服务端核心分支，负责世界调度、自动保存和停服存档。这里的 `main` 保留通用核心的说明，Nut 版本请从上面的版本链接进入。
+
+[GTNut](https://github.com/CrazyNutLz/GTNut) 是配套的独立服务端 Mixin 补丁，针对 GregTech 电力传输和机器更新进行优化。核心可独立使用。组合测试前，请先核对 GTNut 的适配版本、测试进度和回退说明。
+
 ### What's Crucible?
 
 Crucible, a fork of [Thermos](https://github.com/CyberdyneCC/Thermos),
