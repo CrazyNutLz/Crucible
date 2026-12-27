@@ -227,6 +227,8 @@ final class WorldQueryFixture {
                  flags=["-Dnut.compactChunkIndex=" + mode], classpath=dev_cp)
         run_test("ChunkIndexTest", flags=["-Dnut.compactChunkIndex=" + mode, "-Dnut.chunkSlots=true"],
                  classpath=dev_cp)
+        run_test("ChunkIndexTest", flags=["-Dnut.compactChunkIndex=" + mode, "-Dnut.chunkWindow=true"],
+                 classpath=dev_cp)
     for flags in ([], ["-Dnut.flushTimings=true"]):
         run_test("FlushTest", flags=flags, classpath=dev_cp + os.pathsep + str(next(libs.rglob("jopt-simple-4.5.jar"))))
     run_test("AsyncReadTest", classpath=dev_cp)

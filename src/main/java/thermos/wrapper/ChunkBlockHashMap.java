@@ -48,6 +48,7 @@ public class ChunkBlockHashMap {
         // A caller can retain a bucket. After exposing it do not replace the
         // array merely because its last occupied slot was removed.
         if (SLOTS) slots = null;
+        if (WINDOW) window = null;
         exposed = true;
         return this.map;
     }
@@ -161,7 +162,40 @@ public class ChunkBlockHashMap {
         else local.chunks[slot(x, z)] = null;
     }
 
+    // A complete, write-through projection for small, spatially local worlds.
+    // Low bits select a cell, full coordinates decide membership. There are no
+    // evictions: the first alias permanently returns this map to ordinary reads.
+    // Never keep a negative answer after external exposure or foreign mutation.
+    private static final boolean WINDOW = !SLOTS && Boolean.getBoolean("nut.chunkWindow");
+    private static final class Window {
+        final Thread owner = Thread.currentThread();
+        final Chunk[] chunks = new Chunk[256];
+    }
+    private volatile Window window = WINDOW ? new Window() : null;
+
+    private static int cell(int x, int z) { return (x & 15) | ((z & 15) << 4); }
+
+    private void changed(int x, int z, Chunk previous, Chunk next) {
+        Window local = window;
+        if (local == null) return;
+        int i = cell(x, z);
+        if (local.owner != Thread.currentThread() || local.chunks[i] != previous) window = null;
+        else local.chunks[i] = next;
+    }
+
     public Chunk get(int x, int z) {
+        if (WINDOW) {
+            Window local = window;
+            if (local != null && local.owner == Thread.currentThread()) {
+                Chunk c = local.chunks[cell(x, z)];
+                if (c != null && c.xPosition == x && c.zPosition == z) {
+                    if (TickProfile.QUERIES) TickProfile.query(TileQueries.LOCAL, x, z);
+                    return c;
+                }
+                // Diagnostics distinguish a missing bucket from an empty cell.
+                return TickProfile.QUERIES ? fromTable(x, z, null) : null;
+            }
+        }
         if (SLOTS && TickTrial.enabled("chunkSlots", FIXED)) {
             Slots local = slots;
             if (local != null && local.owner == Thread.currentThread()) {
@@ -250,6 +284,7 @@ public class ChunkBlockHashMap {
         }
         temp_chunk_bunch[x][z] = chunk;
         if (fresh) this.map.put(chunkhash, temp_chunk_bunch);
+        if (WINDOW) changed(chunk.xPosition, chunk.zPosition, previous, chunk);
         last4 = last3;
         last3 = last2;
         last2 = last1;
@@ -286,6 +321,7 @@ public class ChunkBlockHashMap {
         // removal for a replaced chunk must never detach its successor.
         if (temp_chunk_bunch == null || temp_chunk_bunch[x][z] != chunk) return;
         temp_chunk_bunch[x][z] = null;
+        if (WINDOW) changed(chunk.xPosition, chunk.zPosition, chunk, null);
         size--;
         forget(chunk);
         if (COMPACT && !exposed && empty(temp_chunk_bunch)) map.remove(key);

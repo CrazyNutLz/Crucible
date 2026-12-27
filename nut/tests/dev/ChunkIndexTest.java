@@ -162,6 +162,73 @@ public final class ChunkIndexTest {
         System.out.println("PASS: direct chunk slots, signed collision, stale removal, foreign mutation and raw exposure");
     }
 
+    private static Object window(ChunkBlockHashMap index) throws Exception {
+        java.lang.reflect.Field field = ChunkBlockHashMap.class.getDeclaredField("window");
+        field.setAccessible(true);
+        return field.get(index);
+    }
+
+    private static void windowChecks() throws Exception {
+        ChunkBlockHashMap index = new ChunkBlockHashMap();
+        Chunk[] live = new Chunk[256];
+        Chunk[] pool = new Chunk[512];
+        for (int i = 0; i < pool.length; i++) {
+            pool[i] = new EmptyChunk(null, i % 16 - 7, (i / 16) % 16 - 13);
+            if (i < live.length) index.put(live[i] = pool[i]);
+        }
+        Random random = new Random(15666);
+        int size = live.length;
+        for (int i = 0; i < 100000; i++) {
+            int p = random.nextInt(pool.length);
+            int s = p % live.length;
+            Chunk c = pool[p];
+            if (random.nextBoolean()) {
+                index.put(c);
+                if (live[s] == null) size++;
+                live[s] = c;
+            } else {
+                index.remove(c);
+                if (live[s] == c) {
+                    live[s] = null;
+                    size--;
+                }
+            }
+            int x = c.xPosition, z = c.zPosition;
+            if (index.size() != size || index.get(x, z) != live[s]
+                    || index.get(x + 16, z) != null || index.get(x, z - 16) != null
+                    || (live[s] != null) != index.containsRange(x, z, x, z))
+                throw new AssertionError("window mutation " + i);
+        }
+        if (window(index) == null) throw new AssertionError("signed square detached");
+        Chunk a = pool[0], b = new EmptyChunk(null, a.xPosition + 16, a.zPosition);
+        index.put(a);
+        index.put(b);
+        if (window(index) != null || index.get(a.xPosition, a.zPosition) != a
+                || index.get(b.xPosition, b.zPosition) != b)
+            throw new AssertionError("alias");
+        index.remove(a);
+        if (index.get(b.xPosition, b.zPosition) != b || window(index) != null)
+            throw new AssertionError("reactivated");
+        ChunkBlockHashMap other = new ChunkBlockHashMap();
+        other.put(a);
+        Thread read = new Thread(() -> { if (other.get(a.xPosition, a.zPosition) != a) error = true; });
+        read.start();
+        read.join();
+        if (error || window(other) == null) throw new AssertionError("foreign read");
+        Thread write = new Thread(() -> { other.remove(a); other.put(pool[256]); });
+        write.start();
+        write.join();
+        if (window(other) != null || other.get(a.xPosition, a.zPosition) != pool[256])
+            throw new AssertionError("foreign mutation");
+        ChunkBlockHashMap raw = new ChunkBlockHashMap();
+        raw.put(a);
+        raw.raw();
+        raw.put(pool[256]);
+        if (window(raw) != null || raw.get(a.xPosition, a.zPosition) != pool[256])
+            throw new AssertionError("raw exposure");
+        System.out.println("PASS: chunk window, 100000 mutations, signed aliases, foreign access and raw exposure");
+    }
+
     private static volatile boolean error;
 
     public static void main(String[] args) throws Exception {
@@ -170,6 +237,9 @@ public final class ChunkIndexTest {
         if ((slots(new ChunkBlockHashMap()) != null) != (enabled && direct))
             throw new AssertionError("unexpected chunk cache");
         if (enabled && direct) slotChecks();
+        boolean projected = Boolean.getBoolean("nut.chunkWindow") && !(enabled && direct);
+        if ((window(new ChunkBlockHashMap()) != null) != projected) throw new AssertionError("window mode");
+        if (projected) windowChecks();
         replace(enabled);
         churn(enabled);
         wrapper(enabled);
