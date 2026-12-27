@@ -2,6 +2,7 @@ package cpw.mods.fml.common.registry;
 
 import net.minecraft.util.ObjectIntIdentityMap;
 import net.minecraft.util.RegistryNamespaced;
+import net.minecraft.util.NutRegistryLayout;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -55,6 +56,13 @@ public final class RegistryOrderTest {
         return i == ids.length;
     }
 
+    private NutRegistryLayout snapshot() {
+        NutRegistryLayout view = NutRegistryLayout.capture(registry, names, ids, ids.length);
+        require(view != null && view.matches(registry));
+        require(view.hasHeads() == Boolean.getBoolean("nut.registryHeads"));
+        return view;
+    }
+
     void check(boolean expected) {
         require(reference() == expected);
         require(registry.nutMatchOrder(names, ids, ids.length) == (expected ? 1 : 0));
@@ -69,33 +77,75 @@ public final class RegistryOrderTest {
                 ObjectIntIdentityMap.class, "field_148749_a").get(index);
         Map<Object,String> inverse = (Map<Object,String>) access(RegistryNamespaced.class, "field_148758_b").get(registry);
         check(true);
+        NutRegistryLayout original = snapshot();
         Object first = slots.get(ids[0]);
         inverse.put(first, "test:BB");
+        require(!original.matches(registry));
         check(false);
         inverse.put(first, new String(names[0]));
         check(true);
+        NutRegistryLayout resized = snapshot();
         slots.add(first);
+        require(!resized.matches(registry));
         check(false);
         slots.remove(slots.size()-1);
         Random random = new Random(120);
         for (int i = 0; i < 250; i++) {
             int id = ids[random.nextInt(ids.length)];
             Object entry = slots.get(id);
+            NutRegistryLayout view = snapshot();
             reverse.put(entry, id + 1);
+            require(!view.matches(registry));
             check(false);
             reverse.put(entry, id);
+            view = snapshot();
             Collections.swap(slots, id, id == 3 ? 7 : 3);
+            require(!view.matches(registry));
             check(false);
             Collections.swap(slots, id, id == 3 ? 7 : 3);
             slots.set(id, null);
+            require(!view.matches(registry));
             check(false);
             slots.set(id, entry);
             check(true);
         }
+        NutRegistryLayout intact = snapshot();
+        require(!intact.matches(new RegistryOrderTest(257).registry));
         f.set(index, new ArrayList<Object>(slots) {});
+        require(!intact.matches(registry));
+        require(NutRegistryLayout.capture(registry, names, ids, ids.length) == null);
         require(registry.nutMatchOrder(names, ids, ids.length) == -1);
         f.set(index, slots);
         check(true);
+        // Same contents, different backing map, no structural reuse allowed.
+        Field map = access(ObjectIntIdentityMap.class, "field_148749_a");
+        map.set(index, new IdentityHashMap<>(reverse));
+        require(!intact.matches(registry));
+        map.set(index, reverse);
+        // Exercise all mutation directions of the inverse and its views.
+        for (int i = 0; i < 128; ++i) {
+            Object key = slots.get(ids[i]);
+            NutRegistryLayout old = snapshot();
+            String name = inverse.remove(key);
+            inverse.put(key, name + "mod");
+            require(!old.matches(registry));
+            check(false);
+            inverse.put(key, name);
+            check(true);
+        }
+        NutRegistryLayout view = snapshot();
+        Map.Entry<Object, String> e = inverse.entrySet().iterator().next();
+        String oldName = e.getValue();
+        e.setValue(oldName + "x");
+        require(!view.matches(registry));
+        check(false);
+        Object custom = new Object() { @Override public int hashCode() { return 987; } };
+        slots.set(ids[0], custom);
+        inverse.remove(first);
+        inverse.put(custom, names[0]);
+        reverse.remove(first);
+        reverse.put(custom, ids[0]);
+        require(NutRegistryLayout.capture(registry, names, ids, ids.length) == null);
     }
 
     void bench() {

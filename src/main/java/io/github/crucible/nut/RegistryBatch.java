@@ -6,6 +6,7 @@ import net.minecraft.block.Block;
 import net.minecraft.item.Item;
 import net.minecraft.nbt.NBTTagList;
 import net.minecraft.nbt.NutItemData;
+import net.minecraft.util.NutRegistryLayout;
 import org.apache.logging.log4j.LogManager;
 
 import java.io.IOException;
@@ -15,11 +16,13 @@ import java.util.Map;
 /**
  * One saveAllWorlds call or one group of simultaneous automatic unload
  * requests. Keep only strings, primitive IDs and sealed NBT bytes between
- * requests. Compare every input to serializeInto (including iteration order)
+ * handoffs. A layout may additionally hold registry objects inside its local
+ * batch only. Compare every input to serializeInto (including iteration order)
  * for each world. A count or hash alone is unsafe even within one tick.
  */
 public final class RegistryBatch {
     private static final boolean DIRECT = Boolean.getBoolean("nut.directRegistryCheck");
+    private static final boolean LAYOUT = Boolean.getBoolean("nut.registryLayout");
     private NutItemData.Image image;
     private Order<Block> blocks;
     private Order<Item> items;
@@ -78,6 +81,8 @@ public final class RegistryBatch {
     public String stats() {
         return "itemDataHits=" + hits + " itemDataInvalidations=" + invalidations
                 + " directRegistryChecks=" + (blocks == null || items == null ? 0 : blocks.direct + items.direct)
+                + (LAYOUT ? " layoutChecks=" + (blocks == null || items == null ? 0 : blocks.indexed + items.indexed)
+                    + " headLayouts=" + (blocks == null || items == null ? 0 : blocks.heads + items.heads) : "")
                 + " itemDataAge=" + generation + (unloadLists == null ? "" : unloadLists.stats());
     }
 
@@ -85,7 +90,8 @@ public final class RegistryBatch {
         final char prefix;
         final String[] names;
         final int[] ids;
-        int size, direct;
+        private NutRegistryLayout layout;
+        int size, direct, indexed, heads;
         boolean valid;
 
         Order(Order<T> source) {
@@ -108,10 +114,19 @@ public final class RegistryBatch {
                 ids[size++] = expected;
             }
             valid = true;
+            if (LAYOUT) layout = NutRegistryLayout.capture(registry, names, ids, size);
         }
 
         boolean matches(FMLControlledNamespacedRegistry<T> registry) {
             if (registry.nutDiscriminator() != prefix) return false;
+            if (LAYOUT && layout != null) {
+                if (layout.matches(registry)) {
+                    ++indexed;
+                    if (layout.hasHeads()) ++heads;
+                    return true;
+                }
+                layout = null;
+            }
             if (DIRECT && registry.getClass() == FMLControlledNamespacedRegistry.class) {
                 int match = registry.nutMatchOrder(names, ids, size);
                 if (match >= 0) {

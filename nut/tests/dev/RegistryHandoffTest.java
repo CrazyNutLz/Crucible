@@ -36,6 +36,10 @@ public final class RegistryHandoffTest {
         batch.capture(entries, original);
         check(batch.nextPass() == null); // a one-world pass never confirmed its own image
         check(batch.reuse().equals(original));
+        if (Boolean.getBoolean("nut.registryLayout")) {
+            check(batch.stats().contains("layoutChecks=2 "));
+            check(batch.stats().contains("headLayouts=" + (Boolean.getBoolean("nut.registryHeads") ? "2" : "0")));
+        }
         return batch;
     }
 
@@ -48,6 +52,8 @@ public final class RegistryHandoffTest {
         check(warm != cold && warm.stats().contains("itemDataAge=1"));
         check(warm.stats().contains("itemDataHits=0 "));
         NBTTagList edited = warm.reuse();
+        if (Boolean.getBoolean("nut.registryLayout"))
+            check(warm.stats().contains("layoutChecks=0 "));
         edited.getCompoundTagAt(0).setInteger("V", -123);
         check(!edited.equals(original) && cold.reuse().equals(original) && warm.reuse().equals(original));
         check(handoff.take(true, start + 25).reuse() == null);

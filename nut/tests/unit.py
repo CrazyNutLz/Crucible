@@ -236,7 +236,11 @@ final class WorldQueryFixture {
                  classpath=dev_cp)
     run_test("cpw.mods.fml.common.registry.RegistryOrderTest",
              *(["bench"] if len(sys.argv) > 3 else []), classpath=dev_cp)
+    run_test("cpw.mods.fml.common.registry.RegistryOrderTest", flags=["-Dnut.registryHeads=true"], classpath=dev_cp)
     for mode in ("true", "false"):
+        run_test("io.github.crucible.nut.RegistryHandoffTest", classpath=dev_cp,
+                 flags=["-Dnut.packItemData=true", "-Dnut.packUnloadItemData=true", "-Dnut.saveTimings=false",
+                        "-Dnut.registryLayout=true", "-Dnut.registryHeads=" + mode, "-Dnut.carryRegistry=true"])
         run_test("FileQueueTest", flags=["-Dnut.notifyIO=" + mode], classpath=dev_cp)
         run_test("FileQueueTest", flags=["-Dnut.notifyIO=" + mode, "-Dnut.flushTimings=true"], classpath=dev_cp)
     for mode in ("true", "false"):
