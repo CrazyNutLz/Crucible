@@ -258,7 +258,12 @@ def print_report(value):
     for case in value["slowest"]:
         time = datetime.fromtimestamp(case["epochMs"] / 1000).astimezone().isoformat(timespec="milliseconds")
         label = "end" if case["completed"] else "last sample, end missing"
-        print(f'{time} tick={case["tick"]} {label} {case["elapsedMs"]:.2f}ms phase={case["phase"]}')
+        spent = case["phaseMs"]
+        phase_time = "unknown" if spent is None else f"{spent:.2f}ms"
+        print(f'{time} run={case["runMs"]} tick={case["tick"]} {label} {case["elapsedMs"]:.2f}ms'
+              f' phase={case["phase"]} step={phase_time}')
+        if case["phase"] == "players":
+            print("  This interval also includes later tasks and dedicated console commands. Check their frames.")
         if case["completed"]:
             print(f'  network={case["networkMs"]:.2f}ms peak={case["networkPhase"]} {case["networkPeakMs"]:.2f}ms'
                   f' managers={case["managers"]} packets={case["packets"]} errors={case["errors"]}'
@@ -266,7 +271,9 @@ def print_report(value):
         for s in case["stacks"]:
             print(f'  +{s["ms"]:.1f}ms {s["state"]} phase={s["phase"]} lock={s["lock"]}'
                   f' packet={s["packet"]} handler={s["handler"]}')
-            print("    " + " > ".join(s["frames"][:8]))
+            # The operation that led to a registry write or a dispatch may be
+            # much deeper than the first few IO or collection frames.
+            print("    " + " > ".join(s["frames"]))
 
 
 def main(argv=None):

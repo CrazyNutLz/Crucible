@@ -84,6 +84,17 @@ class StallRing(unittest.TestCase):
         self.assertIsNone(q["slowest"][0]["networkMs"])
         self.assertEqual(q["observedMs"], {})
 
+    def test_enclosing_command_is_visible_after_deep_registry_frames(self):
+        frames = ["a.Class#serialize:137"] * 11 + ["org.bukkit.command.defaults.SaveCommand#execute:30"]
+        self.slot(0, line("stack", phase="players", packet="-", handler="-", frames="|".join(frames)),
+                  line(phase="players", playersNs=500000000, elapsedNs=1400000000))
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            self.assertEqual(st.main([str(self.root)]), 0)
+        self.assertIn("phase=players step=500.00ms", buf.getvalue())
+        self.assertIn("dedicated console commands", buf.getvalue())
+        self.assertIn(frames[-1], buf.getvalue())
+
     def test_lost_counters_are_per_process(self):
         self.slot(2, line("end", writeFailures=1, sampleFailures=1),
                   line("end", id=88, tick=89, dropped=1, writeFailures=3, sampleFailures=1))
