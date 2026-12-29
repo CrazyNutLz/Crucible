@@ -220,6 +220,9 @@ final class WorldQueryFixture {
                     "-cp", listener_cp, "-d", temp, queries, dispatch, *sorted((root / "nut/tests/dev").glob("*Test.java"))],
                    cwd=temp, check=True)
     run_test("HookShapeTest", str(dev), str(jar), classpath=listener_cp)
+    run_test("SectionIndexTest", "false", classpath=dev_cp)
+    for mode in ("false", "true"):
+        run_test("SectionIndexTest", mode, flags=["-Dnut.sectionIndex=" + mode], classpath=dev_cp)
     run_test("WatcherInventoryTest", classpath=dev_cp)
     run_test("WatcherLockTest", classpath=dev_cp)
     hopper_cp = dev_cp + os.pathsep + str(next(libs.rglob("fastutil-*.jar")))

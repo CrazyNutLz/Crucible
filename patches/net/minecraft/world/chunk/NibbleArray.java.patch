@@ -1,6 +1,6 @@
 --- ../src-base/minecraft/net/minecraft/world/chunk/NibbleArray.java
 +++ ../src-work/minecraft/net/minecraft/world/chunk/NibbleArray.java
-@@ -1,47 +1,215 @@
+@@ -1,47 +1,219 @@
  package net.minecraft.world.chunk;
  
 +import java.util.Arrays; // Spigot
@@ -11,6 +11,7 @@
 +    public byte[] data; // Spigot - remove final // Cauldron - make public
      private final int depthBits;
      private final int depthBitsPlusFour;
++    private static final boolean NUT_SECTION_INDEX = Boolean.getBoolean("nut.sectionIndex");
      private static final String __OBFID = "CL_00000371";
  
 -    public NibbleArray(int p_i1992_1_, int p_i1992_2_)
@@ -186,7 +187,10 @@
 +            return this.trivialValue;    // Spigot
 +        }
 +
-+        int l = par2 << this.depthBitsPlusFour | par3 << this.depthBits | par1;
++        // Standard section layout. Keep the original shifts for all other depths.
++        int l = NUT_SECTION_INDEX && this.depthBits == 4 && this.depthBitsPlusFour == 8
++                ? (par2 << 8 | par3 << 4 | par1)
++                : (par2 << this.depthBitsPlusFour | par3 << this.depthBits | par1);
          int i1 = l >> 1;
          int j1 = l & 1;
          return j1 == 0 ? this.data[i1] & 15 : this.data[i1] >> 4 & 15;
