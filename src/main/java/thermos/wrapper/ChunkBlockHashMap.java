@@ -173,6 +173,22 @@ public class ChunkBlockHashMap {
     // Never keep a negative answer after external exposure or foreign mutation.
     private static final boolean WINDOW = !SLOTS && Boolean.getBoolean("nut.chunkWindow");
     private static final boolean DIRECT = WINDOW && Boolean.getBoolean("nut.directPresence");
+    // Optional second occupant for small, separated groups of loaded
+    // chunks. No allocation for a world that has never seen a conflict.
+    private static final boolean ALIASES = DIRECT && Boolean.getBoolean("nut.chunkAliases");
+
+    private static final class Aliases {
+        final Chunk[] second = new Chunk[256];
+        int indexed;
+
+        void changed(int i, Chunk previous, Chunk next) {
+            if (second[i] != previous) return;
+            second[i] = next;
+            if (previous == null) indexed++;
+            if (next == null) indexed--;
+        }
+    }
+
     private static final class Window {
         final Thread owner = Thread.currentThread();
         Chunk[] chunks = new Chunk[256];
@@ -186,6 +202,7 @@ public class ChunkBlockHashMap {
             cells[0] = 1L;
             return cells;
         }
+        Aliases aliases;
         int unindexed; // only for 256 cells: live entries without a corresponding cell
     }
     private volatile Window window = WINDOW ? new Window() : null;
@@ -224,10 +241,15 @@ public class ChunkBlockHashMap {
             if (++local.unindexed > 64) {
                 local.chunks = new Chunk[1024];
                 local.chunks[wideCell(x, z, 1024)] = next;
+                local.aliases = null;
+            } else if (ALIASES) {
+                if (local.aliases == null) local.aliases = new Aliases();
+                local.aliases.changed(i, null, next);
             }
-        } else if (next == null) {
+        } else {
+            if (ALIASES && local.aliases != null) local.aliases.changed(i, previous, next);
             // Removing an unindexed key. Replacing it keeps the count intact.
-            if (--local.unindexed < 0) window = null;
+            if (next == null && --local.unindexed < 0) window = null;
         }
     }
 
@@ -257,7 +279,16 @@ public class ChunkBlockHashMap {
                     return c;
                 }
                 // Diagnostics distinguish a missing bucket from an empty cell.
-                return TickProfile.QUERIES || local.unindexed != 0 ? fromTable(x, z, null) : null;
+                if (!TickProfile.QUERIES && local.unindexed == 0) return null;
+                if (ALIASES && !TickProfile.QUERIES && local.aliases != null) {
+                    Aliases extra = local.aliases;
+                    Chunk other = extra.second[cell(x, z)];
+                    if (other != null && other.xPosition == x && other.zPosition == z) return other;
+                    // No third occupant anywhere, including after a replacement
+                    // or removal. Otherwise the backing table is authoritative.
+                    if (extra.indexed == local.unindexed) return null;
+                }
+                return fromTable(x, z, null);
             }
             if (exposed) return fromTable(x, z, null);
         }

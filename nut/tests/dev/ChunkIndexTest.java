@@ -378,6 +378,29 @@ public final class ChunkIndexTest {
         System.out.println("PASS: chunk window, 100000 mutations, signed aliases, foreign access and raw exposure");
     }
 
+    private static void pairedRead() {
+        ChunkBlockHashMap index = new ChunkBlockHashMap();
+        // Simulate a reentrant callback between the guard and the actual
+        // provider read, with two distinct chunks mapped to the same cell.
+        for (int x : new int[] { Integer.MIN_VALUE, -17, -1, 0, 1, 16, Integer.MAX_VALUE }) {
+            int z = ~x;
+            Chunk a = new EmptyChunk(null, x, z), b = new EmptyChunk(null, x, z);
+            Chunk other = new EmptyChunk(null, x + 16, z - 16);
+            if (index.nutHasLoaded(x, z)) throw new AssertionError("initial guard");
+            index.put(a);
+            index.put(other);
+            if (!index.nutHasLoaded(x, z)) throw new AssertionError("first guard");
+            index.put(b);
+            if (index.get(x, z) != b || !index.nutHasLoaded(x, z)) throw new AssertionError("replacement");
+            index.remove(b);
+            if (index.get(x, z) != null || !index.nutHasLoaded(x + 16, z - 16)) throw new AssertionError("removal");
+            index.put(a);
+            if (index.get(x + 16, z - 16) != other) throw new AssertionError("alias");
+            index.remove(other);
+            index.remove(a);
+        }
+    }
+
     private static volatile boolean error;
 
     public static void main(String[] args) throws Exception {
@@ -388,7 +411,7 @@ public final class ChunkIndexTest {
         if (enabled && direct) slotChecks();
         boolean projected = Boolean.getBoolean("nut.chunkWindow") && !(enabled && direct);
         if ((window(new ChunkBlockHashMap()) != null) != projected) throw new AssertionError("window mode");
-        if (projected) windowChecks();
+        if (projected) { windowChecks(); pairedRead(); }
         replace(enabled);
         churn(enabled);
         wrapper(enabled);
