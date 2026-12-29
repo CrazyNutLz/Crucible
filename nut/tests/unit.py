@@ -1,4 +1,5 @@
 """Run with a JDK 21, a server jar and the matching libraries directory."""
+import lzma
 import os
 from pathlib import Path
 import subprocess
@@ -67,6 +68,20 @@ with tempfile.TemporaryDirectory() as temp:
     def run_test(target, *args, flags=(), classpath=cp):
         subprocess.run(["java", "-Xmx384M", "-XX:ActiveProcessorCount=3", *flags, "-cp", classpath, target, *args],
                        cwd=temp, check=True, timeout=120)
+    # Alternate two small SRG inputs to invalidate the previous mapping.
+    descriptor_cp = os.pathsep.join([cp] + [str(next(libs.rglob(name))) for name in (
+        "asm-all-5.0.3.jar", "launchwrapper-1.12.jar", "lzma-0.0.1.jar",
+        "jopt-simple-4.5.jar", "commons-lang3-3.12.0.jar")])
+    for prefix in ("first", "second"):
+        raw = (f"CL: x {prefix}/X\nCL: Aa {prefix}/One\nCL: BB {prefix}/Two\nCL: x$y {prefix}/Nested\n").encode()
+        data = lzma.compress(raw, format=lzma.FORMAT_ALONE, preset=1)
+        # LZMA's size field in the legacy reader cannot use an unknown length.
+        Path(temp, prefix + ".lzma").write_bytes(data[:5] + len(raw).to_bytes(8, "little") + data[13:])
+    subprocess.run(["javac", "--release", "17", "-proc:none", "-cp", descriptor_cp, "-d", temp,
+                    root / "nut/tests/tools/DescriptorTest.java"], cwd=temp, check=True)
+    for setting in ("true", "false"):
+        run_test("DescriptorTest", "first.lzma", "second.lzma",
+                 flags=["-Dnut.fastRemap=" + setting], classpath=descriptor_cp)
     run_test("UnloadQueueTest")
     run_test("li.cil.oc.common.OcSweepTest", flags=["-Dnut.saveTimings=false"])
     run_test("li.cil.oc.common.OcSweepTest", flags=["-Dgtnut.ocSweep=true", "-Dnut.saveTimings=false"])

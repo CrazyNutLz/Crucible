@@ -20,6 +20,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicReferenceArray;
 
 import net.minecraft.launchwrapper.LaunchClassLoader;
 
@@ -48,7 +49,65 @@ import cpw.mods.fml.common.patcher.ClassPatchManager;
 import cpw.mods.fml.relauncher.FMLRelaunchLog;
 
 public class FMLDeobfuscatingRemapper extends Remapper {
+    private static final boolean FAST_REMAP = Boolean.getBoolean("nut.fastRemap");
     public static final FMLDeobfuscatingRemapper INSTANCE = new FMLDeobfuscatingRemapper();
+
+    // ASM descriptor translation uses only the immutable class-name map.
+    // Never memoize owner lookups, hierarchy merges or complete classes.
+    private volatile Descriptors descriptors;
+
+    private static final class Descriptors
+    {
+        private final BiMap<String, String> generation;
+        // Direct-mapped and length-limited. A collision or a stale entry
+        // triggers a normal ASM call. Publish both strings together.
+        private final AtomicReferenceArray<Pair> values = new AtomicReferenceArray<Pair>(4096);
+
+        private Descriptors(BiMap<String, String> generation)
+        {
+            this.generation = generation;
+        }
+    }
+
+    private static final class Pair
+    {
+        private final boolean method;
+        private final String key, mapped;
+
+        private Pair(boolean method, String key, String mapped)
+        {
+            this.method = method;
+            this.key = key;
+            this.mapped = mapped;
+        }
+    }
+
+    @Override
+    public String mapMethodDesc(String descriptor)
+    {
+        return FAST_REMAP ? remapDescriptor(descriptor, true) : super.mapMethodDesc(descriptor);
+    }
+
+    @Override
+    public String mapDesc(String descriptor)
+    {
+        return FAST_REMAP ? remapDescriptor(descriptor, false) : super.mapDesc(descriptor);
+    }
+
+    private String remapDescriptor(String input, boolean method)
+    {
+        Descriptors local = descriptors;
+        if (local == null || local.generation != classNameBiMap || input == null || input.length() > 192)
+            return method ? super.mapMethodDesc(input) : super.mapDesc(input);
+        int hash = input.hashCode();
+        int slot = (hash ^ (hash >>> 16)) & (local.values.length() - 1);
+        Pair hit = local.values.get(slot);
+        if (hit != null && hit.method == method && input.equals(hit.key)) return hit.mapped;
+        String output = method ? super.mapMethodDesc(input) : super.mapDesc(input);
+        if (local.generation == classNameBiMap && output != null && output.length() <= 512)
+            local.values.lazySet(slot, new Pair(method, input, output));
+        return output;
+    }
 
     private BiMap<String, String> classNameBiMap;
 
@@ -100,6 +159,7 @@ public class FMLDeobfuscatingRemapper extends Remapper {
                 }
             }
             classNameBiMap = builder.build();
+            if (FAST_REMAP) descriptors = new Descriptors(classNameBiMap);
         }
         catch (IOException ioe)
         {
@@ -140,6 +200,7 @@ public class FMLDeobfuscatingRemapper extends Remapper {
                 }
             }
             classNameBiMap = builder.build();
+            if (FAST_REMAP) descriptors = new Descriptors(classNameBiMap);
         }
         catch (IOException ioe)
         {
@@ -250,7 +311,20 @@ public class FMLDeobfuscatingRemapper extends Remapper {
             return name;
         }
         Map<String, String> fieldMap = getFieldMap(owner);
+        if (FAST_REMAP && (fieldMap == null || fieldMap.isEmpty())) return name;
         return fieldMap!=null && fieldMap.containsKey(name+":"+desc) ? fieldMap.get(name+":"+desc) : name;
+    }
+
+    // ASM wraps the internal name twice as a Type for non-array input.
+    // Preserve its null, malformed-input and array handling verbatim.
+    @Override
+    public String mapType(String internalName)
+    {
+        if (FAST_REMAP && internalName != null && !internalName.isEmpty() && internalName.charAt(0) != '[')
+        {
+            return map(internalName);
+        }
+        return super.mapType(internalName);
     }
 
     @Override
@@ -300,6 +374,9 @@ public class FMLDeobfuscatingRemapper extends Remapper {
             return name;
         }
         Map<String, String> methodMap = getMethodMap(owner);
+        // Keep the normal recursive owner lookup and its side effects.
+        // An empty owner has no descriptor keys to build.
+        if (FAST_REMAP && (methodMap == null || methodMap.isEmpty())) return name;
         String methodDescriptor = name+desc;
         return methodMap!=null && methodMap.containsKey(methodDescriptor) ? methodMap.get(methodDescriptor) : name;
     }
