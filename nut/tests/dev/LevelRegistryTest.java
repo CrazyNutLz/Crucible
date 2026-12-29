@@ -72,6 +72,66 @@ public final class LevelRegistryTest {
         }
     }
 
+    private static byte[] zipped(byte[] bytes, int start, int len) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try (GZIPOutputStream body = new GZIPOutputStream(out)) { body.write(bytes, start, len); }
+        return out.toByteArray();
+    }
+
+    private static String outcome(Path p, boolean next, byte[] raw) throws Exception {
+        NBTTagCompound nbt;
+        try {
+            if (next) nbt = read(p);
+            else try (InputStream in = new FileInputStream(p.toFile())) {
+                nbt = CompressedStreamTools.readCompressed(in);
+            }
+        } catch (IOException | RuntimeException e) {
+            return e.getClass().getName();
+        }
+        if (!Arrays.equals(raw, bytes(nbt))) throw new AssertionError("accepted changed level");
+        return "read";
+    }
+
+    private static int members(Path p, byte[] raw, String kind, byte[] encoded) throws Exception {
+        Files.write(p, encoded);
+        String old = outcome(p, false, raw), candidate = outcome(p, true, raw);
+        if (!old.equals(candidate)) throw new AssertionError(kind + " legacy " + old + " candidate " + candidate);
+        return old.equals("read") ? 1 : 0;
+    }
+
+    private static void gzipCases(Path file, byte[] raw) throws Exception {
+        int allowed = 0, attempts = 0;
+        byte[] encoded = zipped(raw, 0, raw.length);
+        check(members(file, raw, "regular", encoded) == 1);
+        for (int i : new int[] {0,1,2,3,4,7,9,10,11,12,31,512,4096}) {
+            if (i >= encoded.length) continue;
+            attempts++;
+            allowed += members(file, raw, "cut at " + i, Arrays.copyOf(encoded, i));
+        }
+        for (int i = 1; i <= 64; ++i) {
+            attempts++;
+            allowed += members(file, raw, "cut tail " + i, Arrays.copyOf(encoded, encoded.length - i));
+        }
+        for (int i = 1; i <= 8; ++i) {
+            byte[] wrong = encoded.clone();
+            wrong[wrong.length - i] ^= 32;
+            attempts++;
+            allowed += members(file, raw, "trailer " + i, wrong);
+        }
+        for (int k : new int[]{0, 1, 2, 3, 7, 27, 511, 512, 513, 8191, 8192, 8193, 32766,
+                32768, raw.length / 2, raw.length - 27, raw.length - 1, raw.length}) {
+            byte[] a = zipped(raw, 0, k);
+            byte[] b = zipped(raw, k, raw.length - k);
+            byte[] both = Arrays.copyOf(a, a.length + b.length);
+            System.arraycopy(b, 0, both, a.length, b.length);
+            check(members(file, raw, "members " + k, both) == 1);
+            both[a.length - 8] ^= 1;
+            attempts++;
+            allowed += members(file, raw, "member trailer " + k, both);
+        }
+        System.out.println("PASS GZIP boundary parity, legacy reads of modified streams=" + allowed + "/" + attempts);
+    }
+
     public static void main(String[] args) throws Exception {
         Path file = Files.createTempFile(Paths.get("."), "synthetic-level", ".dat");
         try {
@@ -99,6 +159,12 @@ public final class LevelRegistryTest {
             compare(file, changed, true);
             for (int end : new int[]{0, 1, 27, 8192, large.length - 32, large.length - 1})
                 invalid(file, Arrays.copyOf(large, end));
+            store(file, large);
+            // The legacy reader does not require the end of the final GZIP
+            // member after the root. Check parity on both exact and replayed
+            // prefixes; accepting a root alone does not establish CRC validity.
+            gzipCases(file, large);
+            gzipCases(file, bytes(root(count, count - 1, false, "FML")));
             store(file, large);
             NBTTagCompound left = read(file), right = read(file);
             NBTTagList edited = items(left);
