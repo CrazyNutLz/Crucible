@@ -3,7 +3,7 @@
 ![](https://img.shields.io/discord/682358465175355393?color=blue&label=Discord&logo=Discord&style=flat-square)
 ![Crucible](logo.png)
 
-**Crucible Nut 1.6 研发中** · [GTNut](https://github.com/CrazyNutLz/GTNut) · [AENut](https://github.com/CrazyNutLz/AENut) · [上一个试运行版本](nut/rc15/README.md)
+**[Crucible Nut 1.6 RC.1 联合验证](nut/rc16/README.md)** · [GTNut](https://github.com/CrazyNutLz/GTNut) · [AENut](https://github.com/CrazyNutLz/AENut) · [上一个试运行版本](nut/rc15/README.md)
 
 **Crucible Nut 1.3.0-dev** · [日常 MSPT 研发](nut/1.3研发记录.md) · [隔离实测](nut/1.3验证记录.md) · [核心使用与回退](nut/README.md)
 
