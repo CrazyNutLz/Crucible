@@ -176,6 +176,7 @@ public class ChunkBlockHashMap {
     // Optional second occupant for small, separated groups of loaded
     // chunks. No allocation for a world that has never seen a conflict.
     private static final boolean ALIASES = DIRECT && Boolean.getBoolean("nut.chunkAliases");
+    private static final boolean PRESENCE = ALIASES && Boolean.getBoolean("nut.aliasPresence");
 
     private static final class Aliases {
         final Chunk[] second = new Chunk[256];
@@ -192,7 +193,7 @@ public class ChunkBlockHashMap {
     private static final class Window {
         final Thread owner = Thread.currentThread();
         Chunk[] chunks = new Chunk[256];
-        final long[] keys = DIRECT ? blank() : null;
+        long[] keys = DIRECT ? blank() : null;
 
         // ((long)x << 32) ^ z is one-to-one, including negative z. Key 0
         // belongs only in cell 0, key 1 only in cell 16. Use each as an
@@ -241,6 +242,9 @@ public class ChunkBlockHashMap {
             if (++local.unindexed > 64) {
                 local.chunks = new Chunk[1024];
                 local.chunks[wideCell(x, z, 1024)] = next;
+                // The new view is a hint only. Never look at keys from the
+                // retired 16x16 view, even if the world later shrinks.
+                if (PRESENCE) local.keys = null;
                 local.aliases = null;
             } else if (ALIASES) {
                 if (local.aliases == null) local.aliases = new Aliases();
@@ -253,19 +257,37 @@ public class ChunkBlockHashMap {
         }
     }
 
-    // A complete 16x16 projection can answer presence without dereferencing
-    // Chunk objects. The first alias makes unindexed nonzero. Expansion
-    // leaves that count permanently positive until the window is retired.
+    // The primary keys remain exact even when another cell collides.
+    // A *negative* answer must account for every secondary and third key.
     // Preserve virtual get(), per-query diagnostics and all other fallbacks.
     public final boolean nutHasLoaded(int x, int z) {
         if (DIRECT && !TickProfile.QUERIES && getClass() == ChunkBlockHashMap.class) {
             Window local = window;
-            if (local != null && local.owner == Thread.currentThread() && local.unindexed == 0) {
-                int k = cell(x, z);
-                return local.keys[k] == (((long) x << 32) ^ z);
+            if (local != null && local.owner == Thread.currentThread()) {
+                if (PRESENCE) {
+                    long[] keys = local.keys;
+                    if (keys != null) {
+                        int k = cell(x, z);
+                        if (keys[k] == (((long) x << 32) ^ z)) return true;
+                        if (local.unindexed == 0) return false;
+                        return hasSecondary(local, k, x, z);
+                    }
+                } else if (local.unindexed == 0) {
+                    return local.keys[cell(x, z)] == (((long) x << 32) ^ z);
+                }
             }
         }
         return get(x, z) != null;
+    }
+
+    private boolean hasSecondary(Window local, int k, int x, int z) {
+        Aliases extra = local.aliases;
+        if (extra != null) {
+            Chunk c = extra.second[k];
+            if (c != null && c.xPosition == x && c.zPosition == z) return true;
+            if (extra.indexed == local.unindexed) return false;
+        }
+        return fromTable(x, z, null) != null;
     }
 
     public Chunk get(int x, int z) {

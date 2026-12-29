@@ -4,7 +4,7 @@ import net.minecraft.world.chunk.EmptyChunk;
 import thermos.wrapper.ChunkBlockHashMap;
 import thermos.wrapper.PreviousIndex;
 
-/** Compile beside the current map and an unmodified 1.6 map renamed
+/** Compile beside the current map and the baseline map renamed
  * PreviousIndex in the same package. Methods measure paired lookup
  * batches (24 x 65536), not tick durations or loading operations. */
 public final class GuardBench {
@@ -49,17 +49,29 @@ public final class GuardBench {
         }
         return s;
     }
+    long present(boolean run) {
+        long s=0;
+        for (int pass=0;pass<24;pass++) {
+            if (run) {
+                for(int i=0;i<N;i++) if(a[d[i]].nutHasLoaded(xs[i],zs[i]))s+=i+1;
+            } else {
+                for(int i=0;i<N;i++) if(b[d[i]].nutHasLoaded(xs[i],zs[i]))s+=i+1;
+            }
+        }
+        return s;
+    }
     public static void main(String[] args) {
+        boolean presence=args.length>0 && args[0].equals("presence");
         for(int t=0;t<4;++t) {
             GuardBench bench=new GuardBench(t);
-            for(boolean guard:new boolean[]{true,false})for(int n=-6;n<11;n++) {
+            for(boolean guard:presence?new boolean[]{true}:new boolean[]{true,false})for(int n=-6;n<11;n++) {
                 long prev=-1;
                 for(int i=0;i<2;i++) {
                     int sw=(i+n)&1;
-                    long now=System.nanoTime();long v=bench.query(sw!=0,guard);long time=System.nanoTime()-now;
+                    long now=System.nanoTime();long v=presence?bench.present(sw!=0):bench.query(sw!=0,guard);long time=System.nanoTime()-now;
                     if(i==1 && v!=prev)throw new AssertionError();
                     prev=sink=v;
-                    if(n>=0)System.out.printf("PAIR %s%d %d %d %d 0%n",guard?"guard":"get",t,n,sw,time);
+                    if(n>=0)System.out.printf("PAIR %s%d %d %d %d 0%n",presence?"presence":guard?"guard":"get",t,n,sw,time);
                 }
             }
         }

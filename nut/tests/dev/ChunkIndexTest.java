@@ -260,7 +260,36 @@ public final class ChunkIndexTest {
         if (custom.nutHasLoaded(0, 0)) throw new AssertionError("bypassed custom get");
     }
 
+    private static void aliasPresence() {
+        ChunkBlockHashMap table = new ChunkBlockHashMap();
+        Chunk[] keys = new Chunk[70];
+        for (int n = 0; n < keys.length; n++) {
+            Chunk next = new EmptyChunk(null, -16 * n, 16 * n);
+            keys[n] = next;
+            table.put(next);
+            for (int i = 0; i <= n + 1; i++) {
+                if (table.nutHasLoaded(-16 * i, 16 * i) != (i <= n))
+                    throw new AssertionError("alias depth " + n + " queried " + i);
+            }
+        }
+        // Index 0 contained a real packed zero before expansion. Do not
+        // retain that key after removal, a replacement, or a late unload.
+        table.remove(keys[0]);
+        if (table.nutHasLoaded(0, 0)) throw new AssertionError("retired key");
+        Chunk replacement = new EmptyChunk(null, -16, 16);
+        table.put(replacement);
+        table.remove(keys[1]);
+        if (!table.nutHasLoaded(-16, 16) || table.get(-16, 16) != replacement)
+            throw new AssertionError("alias replacement");
+        table.remove(replacement);
+        for (int n = 2; n < keys.length; n++) table.remove(keys[n]);
+        for (int n = 0; n < keys.length; n++) {
+            if (table.nutHasLoaded(-16 * n, 16 * n)) throw new AssertionError("alias ghost");
+        }
+    }
+
     private static void windowChecks() throws Exception {
+        aliasPresence();
         presenceChecks();
         ChunkBlockHashMap index = new ChunkBlockHashMap();
         Chunk[] live = new Chunk[256];
