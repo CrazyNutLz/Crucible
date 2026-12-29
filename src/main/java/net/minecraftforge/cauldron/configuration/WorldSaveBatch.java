@@ -9,6 +9,8 @@ import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.Future;
+import java.util.concurrent.ScheduledExecutorService;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
@@ -43,6 +45,9 @@ public final class WorldSaveBatch implements AutoCloseable {
     private long chunks, events, configs, slowest;
     private long level, chunkProvider, fml;
     private boolean complete, eligible;
+    private final boolean autoSweep;
+    private boolean savingWorld;
+    private OcFolderSweeps sweeps;
 
     // shutdown calls the virtual saveAllWorlds(false) just like other verbose callers.
     // Match only its own outer pass, once, on this thread and this server.
@@ -78,6 +83,8 @@ public final class WorldSaveBatch implements AutoCloseable {
     }
 
     public WorldSaveBatch(boolean silent, Object server) {
+        autoSweep = silent && server != null && previous == null && SHUTDOWN.get() == null
+                && UNLOAD.get() == null && Boolean.getBoolean("gtnut.ocSweep");
         Shutdown stop = !silent && server != null ? SHUTDOWN.get() : null;
         boolean closing = stop != null && stop.server == server && !stop.claimed
                 && previous == null && UNLOAD.get() == null;
@@ -103,8 +110,20 @@ public final class WorldSaveBatch implements AutoCloseable {
     }
 
     public void expectTickets(Object world) {
+        savingWorld = world != null;
         if (ticketFiles != null) ticketWorld = world;
         if (gtStop != null) gtWorld = world;
+    }
+
+    /** Called only at the pinned OC housekeeping submission site. Retain the
+     * OC executor, per-event submission and original task for every write. */
+    public static Future<?> submitOcSweep(ScheduledExecutorService queue, Runnable work) {
+        WorldSaveBatch batch = CURRENT.get();
+        if (batch == null || !batch.autoSweep || !batch.savingWorld || batch.complete
+                || UNLOAD.get() != null || SHUTDOWN.get() != null || !OcFolderSweeps.accepts(queue, work))
+            return queue.submit(work);
+        if (batch.sweeps == null) batch.sweeps = new OcFolderSweeps();
+        return batch.sweeps.submit(queue, work);
     }
 
     /** At most one comparison in the exact world being saved by the batch. */
@@ -333,6 +352,7 @@ public final class WorldSaveBatch implements AutoCloseable {
                         + (lists == null ? "" : lists.stats())
                         + (ticketFiles == null ? "" : ticketFiles.stats())
                         + " aeExtraAttempts=" + energyCellAttempts
+                        + (sweeps == null ? "" : sweeps.stats())
                         + (gtStop == null ? "" : " gtStopAttempts=" + gtStopAttempts
                                 + " gtStopFailures=" + gtStopFailures)));
     }

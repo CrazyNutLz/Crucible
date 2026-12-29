@@ -61,12 +61,15 @@ with tempfile.TemporaryDirectory() as temp:
                       .replace("    // PROVIDER_LOOKUP\n", provider[c:d]), encoding="utf8")
     subprocess.run(["javac", "--release", "8", "-Xlint:-options", "-proc:none", "-cp", cp, "-d", temp,
                     root / "src/main/java/net/minecraftforge/cauldron/configuration/WorldSaveBatch.java",
+                    root / "src/main/java/net/minecraftforge/cauldron/configuration/OcFolderSweeps.java",
                     *sorted((root / "nut/tests").glob("*Test.java")), tracker, cursor, lookup, save, gt, order, ores, root / "nut/tests/YamlBench.java"],
                    cwd=temp, check=True)
     def run_test(target, *args, flags=(), classpath=cp):
         subprocess.run(["java", "-Xmx384M", "-XX:ActiveProcessorCount=3", *flags, "-cp", classpath, target, *args],
                        cwd=temp, check=True, timeout=120)
     run_test("UnloadQueueTest")
+    run_test("li.cil.oc.common.OcSweepTest", flags=["-Dnut.saveTimings=false"])
+    run_test("li.cil.oc.common.OcSweepTest", flags=["-Dgtnut.ocSweep=true", "-Dnut.saveTimings=false"])
     run_test("UnloadQueueTest", flags=["-Dnut.emptyQueue=true"])
     run_test("UnloadQueueTest", flags=["-Dnut.queueDrain=true"])
     run_test("UnloadQueueTest", flags=["-Dnut.emptyQueue=true", "-Dnut.queueDrain=true"])
