@@ -1,6 +1,8 @@
 # Crucible Nut 1.6.0 RC.1
 
-面向 GTNH 2.9 系列的服务端候选。配套 [GTNut 1.1](https://github.com/CrazyNutLz/GTNut) 和 [AENut 1.0](https://github.com/CrazyNutLz/AENut) 分开构建与回退。完整试运行条件以同批次的[验证记录](验证记录.md)和本地校验单为准。仓库不包含实例脚本、运营数据或 GTNH 整合包。
+面向 GTNH 2.9 系列的服务端候选。配套 [GTNut 1.1 RC.1](https://github.com/CrazyNutLz/GTNut/tree/rc/1.1.0-1) 和 [AENut 1.0 RC.2](https://github.com/CrazyNutLz/AENut/tree/rc/1.0.0-2) 分开构建与回退。完整试运行条件以同批次的[验证记录](验证记录.md)和本地校验单为准。仓库不包含实例脚本、运营数据或 GTNH 整合包。
+
+**仅建议在完成现场预检并准备可恢复的停服副本后小范围试用。** 混合待机组持续段普通 MSPT 降低 2.31%，全供料正反序合并增加 2.88%，固定三核降低 0.47%。结果针对三项联更，不能归为单项收益。
 
 ## 相对 1.5 RC.1
 
