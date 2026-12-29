@@ -168,6 +168,9 @@ with tempfile.TemporaryDirectory() as temp:
     for workers in (0, 1, 2, 4):
         run_test("io.github.crucible.nut.GzipTest", flags=["-Dnut.gzipWorkers=" + str(workers)])
     for mode in ("false", "true"):
+        run_test("io.github.crucible.nut.CompressionBurstTest", flags=["-Dnut.gzipWorkers=2",
+                 "-Dnut.gzipBurst=" + mode, "-Dnut.sharedListBlocks=true", "-Dnut.sharedChecksums=true",
+                 "-Dnut.compactGzipBuffers=true", "-Dnut.reuseDeflaters=true"])
         run_test("io.github.crucible.nut.CompressionFallbackTest", flags=["-Dnut.gzipWorkers=1",
                  "-Dnut.workerTimings=" + mode, "-Dnut.sharedListBlocks=" + mode, "-Dnut.reuseDeflaters=" + mode])
     for workers, switch in [(0, "true"), (2, "false"), (1, "true"), (2, "true"), (3, "true"), (4, "true")]:

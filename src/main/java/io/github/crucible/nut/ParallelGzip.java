@@ -86,8 +86,15 @@ public final class ParallelGzip extends OutputStream {
         static final ThreadPoolExecutor executor = create();
 
         static ThreadPoolExecutor create() {
+            // A split ItemData image plus the two smaller shared lists can
+            // fill four slots before either waiting worker is scheduled.
+            // Reserve one slot for the enclosing file's ordinary block.
+            // Never wait in submit; a full queue still uses the caller.
+            int capacity = WORKERS * 2;
+            if (WORKERS == 2 && LISTS && Boolean.getBoolean("nut.gzipBurst")) capacity++;
+
             ThreadPoolExecutor pool = new ThreadPoolExecutor(WORKERS, WORKERS, 30, TimeUnit.SECONDS,
-                    new ArrayBlockingQueue<Runnable>(WORKERS * 2), task -> {
+                    new ArrayBlockingQueue<Runnable>(capacity), task -> {
                         Thread t = new Thread(task, "Nut-Gzip-" + ids.incrementAndGet());
                         t.setDaemon(true);
                         t.setPriority(Thread.NORM_PRIORITY - 1);
