@@ -48,3 +48,31 @@
          Integer[] tmp = set.toArray(new Integer[set.size()]);
          int[] ret = new int[tmp.length];
          for (int x = 0; x < tmp.length; x++)
+@@ -611,6 +628,25 @@
+         }
+     }
+-
++
++
++    // No recipe, stack, inventory or ore contents survive one test.
++    static final class NutMatch
++    {
++        static final boolean ENABLED = Boolean.getBoolean("nut.oreMatches");
++
++        @SuppressWarnings("unchecked")
++        static boolean choice(Object target, ItemStack slot)
++        {
++            ArrayList<ItemStack> options = (ArrayList<ItemStack>) target;
++            // Only this private wrapper has a redundant read-only iterator.
++            // Do not expose the backing iterator or change the hasNext order.
++            Iterator<? extends ItemStack> it = options.getClass() == UnmodifiableArrayList.class
++                    ? ((UnmodifiableArrayList<ItemStack>) options).list.iterator() : options.iterator();
++            boolean match = false;
++            while (it.hasNext() && !match) match = itemMatches(it.next(), slot, false);
++            return match;
++        }
++    }
+-
++
+     //Pulled from Collections.UnmodifiableList, as we need to explicitly subclass ArrayList for backward compatibility.
+     //Delete this class in 1.8 when we loose the ArrayList specific return types.

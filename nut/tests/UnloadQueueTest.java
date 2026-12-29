@@ -9,6 +9,7 @@ import java.util.Set;
 
 public final class UnloadQueueTest {
     public static void main(String[] args) {
+        popOrder();
         Random r = new Random(85356);
         Set<Long> reference = new HashSet<>();
         LongHashSet actual = new LongHashSet();
@@ -57,5 +58,53 @@ public final class UnloadQueueTest {
                 || !unusual.add(31) || !unusual.remove(5) || !unusual.contains(31))
             throw new AssertionError("collision after clear");
         System.out.println("PASS: live Forge/CraftBukkit unload queue, signed coordinates and removal");
+    }
+
+    private static void popOrder() {
+        // Subclasses keep the original virtual remove and scan.
+        class Plain extends LongHashSet {
+            int removed;
+            @Override public boolean remove(long key) {
+                ++removed;
+                return super.remove(key);
+            }
+        }
+        Plain slow = new Plain();
+        LongHashSet fast = new LongHashSet();
+        Random r = new Random(1801);
+        for (int step = 0; step < 120000; ++step) {
+            long key = 1 + r.nextInt(4096);
+            int action = r.nextInt(100);
+            if (step % 4919 == 0) {
+                slow.clear();
+                fast.clear();
+            } else if (action < 50) {
+                if (slow.add(key) != fast.add(key)) throw new AssertionError("insert");
+            } else if (action < 78) {
+                if (slow.remove(key) != fast.remove(key)) throw new AssertionError("ticket");
+            } else if (action == 78 && !slow.isEmpty()) {
+                Iterator a = slow.iterator(), b = fast.iterator();
+                if (!a.next().equals(b.next())) throw new AssertionError("iterator");
+                a.remove();
+                b.remove();
+            } else if (slow.popFirst() != fast.popFirst()) throw new AssertionError("order " + step);
+            if (slow.size() != fast.size()) throw new AssertionError("size");
+            if (step % 1000 == 0 && !java.util.Arrays.equals(slow.toArray(), fast.toArray()))
+                throw new AssertionError("layout");
+        }
+        if (slow.removed < 1000) throw new AssertionError("virtual remove");
+        while (!slow.isEmpty()) if (slow.popFirst() != fast.popFirst()) throw new AssertionError("drain");
+        if (fast.popFirst() != 0 || !fast.add(-7L) || fast.popFirst() != -7L) throw new AssertionError("refill");
+        int before = slow.removed;
+        slow.remove(5, 17);
+        if (slow.removed != before + 1) throw new AssertionError("subclass");
+        LongHashSet legacy = new LongHashSet(31);
+        legacy.add(5L);
+        legacy.remove(5L);
+        legacy.remove(Integer.MIN_VALUE, Integer.MIN_VALUE);
+        if (legacy.size() != -1) throw new AssertionError("tombstone write");
+        legacy.add(12L);
+        legacy.remove(0, Integer.MIN_VALUE + 12);
+        if (legacy.contains(12L) || legacy.size() != -1) throw new AssertionError("legacy count");
     }
 }

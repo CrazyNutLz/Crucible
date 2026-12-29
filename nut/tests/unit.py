@@ -21,6 +21,8 @@ with tempfile.TemporaryDirectory() as temp:
     from order_fixture import order_fixture
     order = order_fixture(root, temp)
     from tracker_fixture import tracker_test
+    from ore_fixture import ore_test
+    ores = ore_test(root, temp)
     tracker = tracker_test((root / "eclipse/cauldron/src/main/java/net/minecraft/entity/EntityTracker.java")
                            .read_text("utf8"), temp)
     cursor = Path(temp, "TileCursorTest.java")
@@ -49,13 +51,17 @@ with tempfile.TemporaryDirectory() as temp:
                       .replace("    // PROVIDER_LOOKUP\n", provider[c:d]), encoding="utf8")
     subprocess.run(["javac", "--release", "8", "-Xlint:-options", "-proc:none", "-cp", cp, "-d", temp,
                     root / "src/main/java/net/minecraftforge/cauldron/configuration/WorldSaveBatch.java",
-                    *sorted((root / "nut/tests").glob("*Test.java")), tracker, cursor, lookup, save, gt, order, root / "nut/tests/YamlBench.java"],
+                    *sorted((root / "nut/tests").glob("*Test.java")), tracker, cursor, lookup, save, gt, order, ores, root / "nut/tests/YamlBench.java"],
                    cwd=temp, check=True)
     def run_test(target, *args, flags=(), classpath=cp):
         subprocess.run(["java", "-Xmx384M", "-XX:ActiveProcessorCount=3", *flags, "-cp", classpath, target, *args],
                        cwd=temp, check=True, timeout=120)
     run_test("UnloadQueueTest")
     run_test("UnloadQueueTest", flags=["-Dnut.emptyQueue=true"])
+    run_test("UnloadQueueTest", flags=["-Dnut.queueDrain=true"])
+    run_test("UnloadQueueTest", flags=["-Dnut.emptyQueue=true", "-Dnut.queueDrain=true"])
+    run_test("OreGridTest")
+    run_test("OreGridTest", flags=["-Dnut.oreMatches=true"])
     run_test("io.github.crucible.nut.FlushTimingTest", "false")
     run_test("io.github.crucible.nut.FlushTimingTest", "true", flags=["-Dnut.flushTimings=true"])
     run_test("HashedIteratorTest")

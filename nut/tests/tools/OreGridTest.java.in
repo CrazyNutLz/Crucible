@@ -1,0 +1,154 @@
+import java.util.*;
+
+@SuppressWarnings({"unchecked", "rawtypes"})
+public final class OreGridTest {
+    static class World {}
+    static StringBuilder trace;
+    static void note(int n) { if (trace != null) trace.append(n).append('/'); }
+
+    static class ItemStack {
+        int item, damage;
+        Runnable edit;
+        ItemStack(int v, int d) { item = v; damage = d; }
+        int getItem() { note(item); return item; }
+        int getItemDamage() {
+            note(500 + damage);
+            if (edit != null) { Runnable op = edit; edit = null; op.run(); }
+            return damage;
+        }
+        public boolean equals(Object o) {
+            note(700 + item);
+            return damage != 7 && o instanceof ItemStack && item == ((ItemStack) o).item;
+        }
+    }
+    static class InventoryCrafting {
+        ItemStack[] slots = new ItemStack[9];
+        int getSizeInventory() { return slots.length; }
+        ItemStack getStackInSlot(int i) { return slots[i]; }
+        ItemStack getStackInRowAndColumn(int x, int y) { return getStackInSlot(x + 3 * y); }
+    }
+    static class Custom extends InventoryCrafting {
+        int calls;
+        int getSizeInventory() { note(-51); return super.getSizeInventory(); }
+        ItemStack getStackInSlot(int i) {
+            note(-30-i);
+            if (++calls % 5 == 0) slots[0] = null;
+            return super.getStackInSlot(i);
+        }
+    }
+    static class OreDictionary {
+        static final int WILDCARD_VALUE = 32767;
+        // MATCH
+        // CHOICES
+    }
+
+    static final int MAX_CRAFT_GRID_WIDTH = 3, MAX_CRAFT_GRID_HEIGHT = 3;
+    static class Shaped {
+        int width, height;
+        boolean mirrored;
+        Object[] input;
+    }
+    static class Loose { ArrayList<Object> input; }
+    static class OldShape extends Shaped {
+        // OLD_SHAPED
+    }
+    static class NewShape extends Shaped {
+        // NEW_SHAPED
+    }
+    static class OldLoose extends Loose {
+        // OLD_LOOSE
+    }
+    static class NewLoose extends Loose {
+        // NEW_LOOSE
+    }
+    static class SpecialList extends ArrayList<ItemStack> {
+        public Iterator<ItemStack> iterator() {
+            final Iterator<ItemStack> inner = super.iterator();
+            return new Iterator<ItemStack>() {
+                public boolean hasNext() { note(-101); return inner.hasNext(); }
+                public ItemStack next() { note(-102); return inner.next(); }
+            };
+        }
+    }
+
+    static final class Sample {
+        final OldShape a = new OldShape();
+        final NewShape b = new NewShape();
+        final OldLoose c = new OldLoose();
+        final NewLoose d = new NewLoose();
+        final InventoryCrafting grid;
+
+        Sample(int seed, int mode) {
+            Random r = new Random(9862131L * seed);
+            grid = mode == 0 && seed % 7 == 0 ? new Custom() : new InventoryCrafting();
+            int w = a.width = b.width = 1 + r.nextInt(3);
+            int h = a.height = b.height = 1 + r.nextInt(3);
+            a.mirrored = b.mirrored = r.nextBoolean();
+            a.input = b.input = new Object[w*h];
+            c.input = d.input = new ArrayList<>();
+            for (int i = 0; i < grid.slots.length; i++)
+                if (mode == 1 || r.nextInt(3) == 0) grid.slots[i] = new ItemStack(1 + r.nextInt(3), r.nextInt(4));
+            if (mode == 2) grid.slots[0] = null;
+            if (mode == 3) {
+                Arrays.fill(grid.slots, null);
+                grid.slots[4] = new ItemStack(13, 1);
+            }
+            if (mode == 4) {
+                Arrays.fill(grid.slots, null);
+                grid.slots[0] = new ItemStack(13, 1);
+                grid.slots[1] = new ItemStack(14, 1);
+            }
+            for (int i = 0; i < w*h; ++i) {
+                ItemStack t = new ItemStack(1 + r.nextInt(3), r.nextInt(5) == 0 ? 32767 : r.nextInt(8));
+                Object target = t;
+                if (r.nextBoolean()) {
+                    ArrayList<ItemStack> list = mode == 0 && seed % 3 == 0 ? new SpecialList() : new ArrayList<>();
+                    list.add(t);
+                    for (int k = 0; k < seed % 9; k++) list.add(new ItemStack(1 + r.nextInt(4), k));
+                    if (mode == 0 && seed % 19 == 0) list.add(null);
+                    if (mode == 0 && seed % 21 == 0) t.edit = () -> list.add(t);
+                    target = mode != 0 || r.nextBoolean() ? new OreDictionary.UnmodifiableArrayList<>(list) : list;
+                }
+                if (mode == 0) {
+                    if (seed % 17 == 2) t.edit = () -> grid.slots[0] = null;
+                    if (seed % 17 == 7) t.edit = () -> d.input.clear();
+                    if (seed % 17 == 8) t.edit = () -> { throw new IllegalStateException(); };
+                    if (seed % 17 == 5) target = null;
+                }
+                a.input[i] = target;
+                c.input.add(target);
+            }
+            if (mode == 0 && seed % 13 == 0) {
+                Arrays.fill(grid.slots, null);
+                for (int k = 0; k < a.input.length; ++k) {
+                    Object val = a.input[k];
+                    int pos = (k / w) * 3 + (a.mirrored ? w-1-k%w : k%w);
+                    grid.slots[pos] = val instanceof List ? (ItemStack)((List)val).get(0) : (ItemStack)val;
+                }
+            }
+        }
+        boolean run(boolean newer, boolean shape) {
+            return shape ? (newer ? b.matches(grid,null) : a.matches(grid,null))
+                    : (newer ? d.matches(grid,null) : c.matches(grid,null));
+        }
+        String check(boolean newer, boolean shape) {
+            trace = new StringBuilder();
+            try { trace.append(run(newer, shape)); }
+            catch (RuntimeException ex) { trace.append(ex.getClass().getName()); }
+            trace.append(':').append(c.input.size());
+            for (ItemStack t : grid.slots) note(t == null ? -1 : t.item * 9 + t.damage);
+            String text = trace.toString();
+            trace = null;
+            return text;
+        }
+    }
+
+    public static void main(String[] args) {
+        for (int i = 0; i < 54000; ++i) for (int n = 0; n < 2; n++) {
+            int mode = i < 50000 ? 0 : 1 + (i % 4);
+            String a = new Sample(i, mode).check(false,n == 1), b = new Sample(i, mode).check(true,n == 1);
+            if (!a.equals(b)) throw new AssertionError(i + " " + n + "\n" + a + "\n" + b);
+        }
+        System.out.println("PASS 108000 shaped and shapeless pairs, wildcard, custom grids, mutation, removals, exceptions");
+    }
+}

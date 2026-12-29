@@ -33,7 +33,56 @@
          output = recipe.getRecipeOutput();
  
          for(ItemStack ingred : ((List<ItemStack>)recipe.recipeItems))
-@@ -146,4 +153,13 @@
+@@ -89,6 +96,8 @@
+     @Override
+     public boolean matches(InventoryCrafting var1, World world)
+     {
++        if (OreDictionary.NutMatch.ENABLED && input.getClass() == ArrayList.class)
++            return nutMatchArray(var1, input.toArray());
+         ArrayList<Object> required = new ArrayList<Object>(input);
+-
++
+         for (int x = 0; x < var1.getSizeInventory(); x++)
+@@ -137,6 +146,37 @@
+         return required.isEmpty();
+     }
+-
++
++    // Same shallow snapshot and greedy order. remove(Object) can remove an
++    // earlier equal ingredient, or no ingredient for non-reflexive mod keys.
++    private static boolean nutMatchArray(InventoryCrafting grid, Object[] needed)
++    {
++        int size = needed.length;
++        for (int x = 0; x < grid.getSizeInventory(); x++)
++        {
++            ItemStack slot = grid.getStackInSlot(x);
++            if (slot == null) continue;
++            boolean found = false;
++            for (int j = 0; j < size; j++)
++            {
++                Object item = needed[j];
++                if (item instanceof ItemStack ? !OreDictionary.itemMatches((ItemStack) item, slot, false)
++                        : !(item instanceof ArrayList) || !OreDictionary.NutMatch.choice(item, slot)) continue;
++                found = true;
++                for (int i = 0; i < size; ++i)
++                {
++                    if (!item.equals(needed[i])) continue;
++                    int remaining = --size - i;
++                    if (remaining > 0) System.arraycopy(needed, i + 1, needed, i, remaining);
++                    needed[size] = null;
++                    break;
++                }
++                break;
++            }
++            if (!found) return false;
++        }
++        return size == 0;
++    }
++
+     /**
+      * Returns the input for this recipe, any mod accessing this value should never
+      * manipulate the values in this array as it will effect the recipe itself.
+@@ -146,4 +186,13 @@
      {
          return this.input;
      }

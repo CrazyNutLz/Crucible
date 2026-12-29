@@ -29,6 +29,10 @@ public class LongHashSet {
     private final static long REMOVED = Long.MIN_VALUE;
 
     private static final boolean EMPTY_LOOKUP = Boolean.getBoolean("nut.emptyQueue");
+    private static final boolean QUEUE_DRAIN = Boolean.getBoolean("nut.queueDrain");
+    // No live entries before this slot. Insertion can move the bound back,
+    // deletion (including iterator deletion) cannot.
+    private int firstSlot;
     // Legacy callers can pass the two sentinels themselves. After such a
     // write size need not represent the live keys. Until clear(), keep the
     // exact legacy probe, even when the count has returned to zero.
@@ -91,7 +95,7 @@ public class LongHashSet {
     }
 
     public boolean add(long value) {
-        if (EMPTY_LOOKUP && (value == FREE || value == REMOVED)) sentinelWrite = true;
+        if ((EMPTY_LOOKUP || QUEUE_DRAIN) && (value == FREE || value == REMOVED)) sentinelWrite = true;
         int hash = hash(value);
         int index = (hash & 0x7FFFFFFF) % values.length;
         int offset = 1;
@@ -123,6 +127,7 @@ public class LongHashSet {
             modCount++;
             elements++;
             values[index] = value;
+            if (QUEUE_DRAIN && index < firstSlot) firstSlot = index;
 
             if (1 - (freeEntries / (double) values.length) > LOAD_FACTOR) {
                 rehash();
@@ -139,7 +144,7 @@ public class LongHashSet {
     }
 
     public boolean remove(long value) {
-        if (EMPTY_LOOKUP && value == REMOVED) sentinelWrite = true;
+        if ((EMPTY_LOOKUP || QUEUE_DRAIN) && value == REMOVED) sentinelWrite = true;
         int hash = hash(value);
         int index = (hash & 0x7FFFFFFF) % values.length;
         int offset = 1;
@@ -166,6 +171,7 @@ public class LongHashSet {
 
     public void clear() {
         sentinelWrite = false;
+        firstSlot = 0;
         elements = 0;
         for (int ix = 0; ix < values.length; ix++) {
             values[ix] = FREE;
@@ -190,6 +196,27 @@ public class LongHashSet {
     }
 
     public long popFirst() {
+        if (QUEUE_DRAIN && !sentinelWrite && getClass() == LongHashSet.class) {
+            // The first live slot is exactly the one removed by the normal
+            // probe. Keep legacy sentinel handling and virtual remove on the
+            // old path. Never change capacity, probe sequence or pop order.
+            for (int i = firstSlot; i < values.length; ++i) {
+                long value = values[i];
+                if (value != FREE && value != REMOVED) {
+                    firstSlot = i + 1;
+                    values[i] = REMOVED;
+                    ++modCount;
+                    --elements;
+                    return value;
+                }
+            }
+            if (elements == 0) {
+                firstSlot = values.length;
+                return 0;
+            }
+            // A stale bound should never strand a live key.
+            firstSlot = 0;
+        }
         for (long value : values) {
             if (value != FREE && value != REMOVED) {
                 remove(value);
@@ -251,6 +278,7 @@ public class LongHashSet {
         }
 
         values = newValues;
+        firstSlot = 0;
         freeEntries = values.length - elements;
     }
 

@@ -35,7 +35,33 @@
          output = recipe.getRecipeOutput();
          width = recipe.recipeWidth;
          height = recipe.recipeHeight;
-@@ -255,4 +262,13 @@
+@@ -177,6 +184,13 @@
+                 {
+                     return true;
+                 }
++                // Re-read after both attempts: a damage hook may have edited
++                // the grid. All displaced origins must leave cell (0,0) empty.
++                // Overridden accessors still receive every original call.
++                if (OreDictionary.NutMatch.ENABLED && x == 0 && y == 0
++                        && (width < MAX_CRAFT_GRID_WIDTH || height < MAX_CRAFT_GRID_HEIGHT)
++                        && inv.getClass() == InventoryCrafting.class && inv.getStackInRowAndColumn(0, 0) != null)
++                    return false;
+             }
+         }
+-
++
+@@ -214,6 +228,10 @@
+                     {
+                         return false;
+                     }
++                }
++                else if (OreDictionary.NutMatch.ENABLED && target instanceof ArrayList)
++                {
++                    if (!OreDictionary.NutMatch.choice(target, slot)) return false;
+                 }
+                 else if (target instanceof ArrayList)
+                 {
+@@ -255,4 +273,13 @@
      {
          return this.input;
      }
