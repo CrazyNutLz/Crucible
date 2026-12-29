@@ -75,6 +75,23 @@ public final class TileRuleTableTest {
         TileRuleTable<?,?> restored = (TileRuleTable<?,?>)
                 new ObjectInputStream(new ByteArrayInputStream(buffer.toByteArray())).readObject();
         check(restored.get(A).equals(1) && restored.link(A, null) == null);
-        System.out.println("PASS: tile rule linking, reload, replacement, escaped views and serialization");
+        TileRuleTable<Class<?>,Integer> growing = fresh();
+        check(growing.link(null, null) == null);
+        java.util.concurrent.FutureTask<Boolean> read = new java.util.concurrent.FutureTask<>(() -> {
+            for (int i = 0; i < 100000; i++) {
+                TileRuleTable.Link<Integer> first = growing.link(A, null);
+                if (first == null || first.rule != 1 || growing.link(B, first).rule != 2) return false;
+            }
+            return true;
+        });
+        new Thread(read, "rule index reader").start();
+        Class<?> type = Long.class;
+        for (int i = 0; i < 64; i++) {
+            growing.put(type, i);
+            check(growing.link(type, null).rule == i);
+            type = java.lang.reflect.Array.newInstance(type, 0).getClass();
+        }
+        check(read.get());
+        System.out.println("PASS: tile rule linking, publication, reload, replacement, escaped views and serialization");
     }
 }

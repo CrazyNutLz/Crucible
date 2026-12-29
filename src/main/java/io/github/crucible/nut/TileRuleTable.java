@@ -2,9 +2,9 @@ package io.github.crucible.nut;
 
 import java.util.Collection;
 import java.util.HashMap;
-import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -30,20 +30,23 @@ public final class TileRuleTable<K,V> extends HashMap<K,V> {
         }
     }
 
+    // Class keys compare by identity. Publish new associations independently
+    // of the public HashMap, so even a racing read cannot walk an index being
+    // resized. This does not make external map edits or tile ticks thread-safe.
     // Only the registration path writes the index. An old tile never retains
     // a table or any other tile's world when the public field is replaced.
     private final transient Object token = new Object();
-    private transient volatile IdentityHashMap<Class<?>,Link<V>> index = new IdentityHashMap<>();
+    private transient volatile ConcurrentHashMap<Class<?>,Link<V>> index = new ConcurrentHashMap<>();
 
     public Link<V> link(Class<?> type, Link<V> previous) {
-        IdentityHashMap<Class<?>,Link<V>> current = index;
-        if (current == null) return null;
+        ConcurrentHashMap<Class<?>,Link<V>> current = index;
+        if (current == null || type == null) return null;
         if (previous != null && previous.token == token && previous.type == type) return previous;
         return current.get(type);
     }
 
     @Override public V put(K key, V value) {
-        IdentityHashMap<Class<?>,Link<V>> current = index;
+        ConcurrentHashMap<Class<?>,Link<V>> current = index;
         if (current == null || !(key instanceof Class) || value == null || super.containsKey(key)) {
             index = null;
             return super.put(key, value);
