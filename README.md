@@ -9,6 +9,8 @@
 
 [GTNut](https://github.com/CrazyNutLz/GTNut) 是配套的独立服务端 Mixin 补丁，针对 GregTech 电力传输和机器更新进行优化。核心可独立使用。组合测试前，请先核对 GTNut 的适配版本、测试进度和回退说明。
 
+[AENut](https://github.com/CrazyNutLz/AENut) 是独立研发中的服务端 AE2 补丁，关注 ME 网络库存查询和机器交互。适配范围与隔离验证进度见项目说明。
+
 ### What's Crucible?
 
 Crucible, a fork of [Thermos](https://github.com/CyberdyneCC/Thermos),
