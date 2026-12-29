@@ -2,7 +2,7 @@ package net.minecraftforge.cauldron.configuration;
 
 import net.minecraft.server.MinecraftServer;
 import net.minecraftforge.cauldron.CauldronHooks;
-import net.minecraftforge.cauldron.TileEntityCache;
+import io.github.crucible.nut.TileRuleTable;
 import net.minecraftforge.cauldron.command.TileEntityCommand;
 import org.bukkit.configuration.file.YamlConfiguration;
 
@@ -57,10 +57,10 @@ public class TileEntityConfig extends ConfigBase {
             version = getInt("config-version", 1);
             set("config-version", 1);
 
-            for (TileEntityCache teCache : CauldronHooks.tileEntityCache.values()) {
+            TileRuleTable.visitValues(CauldronHooks.tileEntityCache, teCache -> {
                 teCache.tickNoPlayers = config.getBoolean("world-settings." + teCache.worldName + "." + teCache.configPath + ".tick-no-players", config.getBoolean("world-settings.default." + teCache.configPath + ".tick-no-players"));
                 teCache.tickInterval = config.getInt("world-settings." + teCache.worldName + "." + teCache.configPath + ".tick-interval", config.getInt("world-settings.default." + teCache.configPath + ".tick-interval"));
-            }
+            });
             this.saveWorldConfigs();
             this.save();
         } catch (Exception ex) {

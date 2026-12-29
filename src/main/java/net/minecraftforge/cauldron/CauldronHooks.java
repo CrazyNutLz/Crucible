@@ -4,6 +4,7 @@ import com.google.gson.stream.JsonWriter;
 import gnu.trove.map.hash.TObjectIntHashMap;
 import gnu.trove.map.hash.TObjectLongHashMap;
 import io.github.crucible.CrucibleConfigs;
+import io.github.crucible.nut.TileRuleTable;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.EntityLivingBase;
 import net.minecraft.entity.IEntityMultiPart;
@@ -35,7 +36,9 @@ public class CauldronHooks {
     public static boolean craftWorldLoading = false;
     public static int tickingDimension = 0;
     public static ChunkCoordIntPair tickingChunk = null;
-    public static Map<Class<? extends TileEntity>, TileEntityCache> tileEntityCache = new HashMap<Class<? extends TileEntity>, TileEntityCache>();
+    private static final boolean TILE_RULE_LINKS = Boolean.getBoolean("nut.tileRuleLinks");
+    public static Map<Class<? extends TileEntity>, TileEntityCache> tileEntityCache =
+            TILE_RULE_LINKS ? new TileRuleTable<>() : new HashMap<>();
     public static Map<Class<? extends Entity>, SushchestvoCache> sushchestvoCache = new HashMap<Class<? extends Entity>, SushchestvoCache>();
 
     private static final TObjectLongHashMap<CollisionWarning> recentWarnings = new TObjectLongHashMap<CollisionWarning>();
@@ -280,7 +283,17 @@ public class CauldronHooks {
     public static boolean canTileEntityTick(TileEntity tileEntity, World world) {
         if (tileEntity == null || world.tileentityConfig == null) return false;
         if (!MinecraftServer.tileEntityConfig.skipTileEntityTicks.getValue()) return true;
-        TileEntityCache entry = tileEntityCache.get(tileEntity.getClass());
+        Map<Class<? extends TileEntity>, TileEntityCache> table = tileEntityCache;
+        TileEntityCache entry;
+        if (TILE_RULE_LINKS && table instanceof TileRuleTable) {
+            TileRuleTable.Link<TileEntityCache> old = tileEntity.nutRuleLink;
+            TileRuleTable.Link<TileEntityCache> link =
+                    ((TileRuleTable<?, TileEntityCache>) table).link(tileEntity.getClass(), old);
+            if (old != link) tileEntity.nutRuleLink = link;
+            entry = link != null ? link.rule : table.get(tileEntity.getClass());
+        } else {
+            entry = table.get(tileEntity.getClass());
+        }
         if (entry == null) entry = configureTile(tileEntity, world);
 
         // These fields can be reloaded and the map itself is public. Read them
