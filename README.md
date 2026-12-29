@@ -5,12 +5,12 @@
 
 ## Crucible Nut
 
-[Crucible Nut 1.6.0 RC.1](https://github.com/CrazyNutLz/Crucible/tree/nut/rc-1.6.0-1/nut/rc16) 是面向 GTNH 的服务端核心分支。这里的 `main` 保留通用核心说明。请从版本分支查看[隔离验证和限制](https://github.com/CrazyNutLz/Crucible/blob/nut/rc-1.6.0-1/nut/rc16/验证记录.md)。[上一组 1.5 RC.1](https://github.com/CrazyNutLz/Crucible/tree/nut/rc-1.5.0-1/nut/rc15) 保留供对照和回退。
+[Crucible Nut 1.7 RC.1](https://github.com/CrazyNutLz/Crucible/tree/nut/rc-1.7.0-1/nut/rc17) 是本轮 GTNH 服务端核心分支，保留既有存档路径，新增可选区块冲突索引。查看[联合验证与边界](https://github.com/CrazyNutLz/Crucible/blob/nut/rc-1.7.0-1/nut/rc17/验证记录.md)和[上一组 1.6 RC.1](https://github.com/CrazyNutLz/Crucible/tree/nut/rc-1.6.0-1/nut/rc16)。这里的 `main` 保留通用核心说明。
 
-- [GTNut 1.1 RC.1](https://github.com/CrazyNutLz/GTNut) 是独立的 GregTech 补丁，保留电力和机器优化，增加受限的 Tesla 线圈读档保护。
-- [AENut 1.0 RC.2](https://github.com/CrazyNutLz/AENut) 是独立的 AE2 补丁，针对 ME IO 端口填入元件时的扁平网络优先级枚举。
+- [GTNut 1.2 RC.1](https://github.com/CrazyNutLz/GTNut/tree/rc/1.2.0-1) 处理大型标准库存整理和 TST 0.8.3 的特定空槽读档异常。
+- [AENut 1.1 RC.1](https://github.com/CrazyNutLz/AENut/tree/rc/1.1.0-1) 处理单网络库存快照、样板分组和 ME IO 端口优先级枚举。
 
-服务端核心和两个补丁分别构建、核验与回退。联更前先核实整合包原件、其他转换器和停服恢复点。版本更新请重新验证，仓库不提供运营数据或 GTNH 原件。
+服务端核心和补丁分别构建。联更前核对原件、其他转换器、停服恢复点与独立回退方式。换版应先核对上游实现，再决定是否保留对应补丁。仓库不提供运营数据或 GTNH 原件。
 
 ### What's Crucible?
 
