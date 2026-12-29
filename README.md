@@ -5,11 +5,12 @@
 
 ## Crucible Nut
 
-[Crucible Nut 1.5.0 RC.1](https://github.com/CrazyNutLz/Crucible/tree/nut/rc-1.5.0-1/nut/rc15) 是面向 GTNH 的服务端核心分支，负责世界调度、自动保存和停服存档。这里的 `main` 保留通用核心的说明，Nut 版本请从上面的版本链接进入。
+[Crucible Nut 1.6.0 RC.1](https://github.com/CrazyNutLz/Crucible/tree/nut/rc-1.6.0-1/nut/rc16) 是面向 GTNH 的服务端核心分支。这里的 `main` 保留通用核心说明。请从版本分支查看[隔离验证和限制](https://github.com/CrazyNutLz/Crucible/blob/nut/rc-1.6.0-1/nut/rc16/验证记录.md)。[上一组 1.5 RC.1](https://github.com/CrazyNutLz/Crucible/tree/nut/rc-1.5.0-1/nut/rc15) 保留供对照和回退。
 
-[GTNut](https://github.com/CrazyNutLz/GTNut) 是配套的独立服务端 Mixin 补丁，针对 GregTech 电力传输和机器更新进行优化。核心可独立使用。组合测试前，请先核对 GTNut 的适配版本、测试进度和回退说明。
+- [GTNut 1.1 RC.1](https://github.com/CrazyNutLz/GTNut) 是独立的 GregTech 补丁，保留电力和机器优化，增加受限的 Tesla 线圈读档保护。
+- [AENut 1.0 RC.2](https://github.com/CrazyNutLz/AENut) 是独立的 AE2 补丁，针对 ME IO 端口填入元件时的扁平网络优先级枚举。
 
-[AENut](https://github.com/CrazyNutLz/AENut) 是独立研发中的服务端 AE2 补丁，关注 ME 网络库存查询和机器交互。适配范围与隔离验证进度见项目说明。
+服务端核心和两个补丁分别构建、核验与回退。联更前先核实整合包原件、其他转换器和停服恢复点。版本更新请重新验证，仓库不提供运营数据或 GTNH 原件。
 
 ### What's Crucible?
 
