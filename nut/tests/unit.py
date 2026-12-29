@@ -5,9 +5,19 @@ import subprocess
 import sys
 import tempfile
 import shutil
+import zipfile
 
 root = Path(__file__).resolve().parents[2]
 jar, libs = [Path(arg).resolve(strict=True) for arg in sys.argv[1:3]]
+with zipfile.ZipFile(jar) as server:
+    default = server.read("log4j2.xml").decode("utf8").splitlines()
+    terminal = server.read("nut/terminal.xml").decode("utf8").splitlines()
+    before = 'packages="net.minecraft,com.mojang"'
+    after = 'packages="com.mojang.util"'
+    if (sum(s.count(before) for s in default) != 1
+            or terminal != [s.replace(before, after) for s in default]):
+        raise RuntimeError("Recheck optional Log4j discovery and rollover")
+    print("PASS optional terminal config differs only by package discovery")
 deps = [jar, libs / "net/minecraft/server/1.7.10/server-1.7.10.jar"]
 for name in ("guava-17.0.jar", "snakeyaml-1.9.jar", "commons-lang-2.6.jar"):
     deps.append(next(libs.rglob(name)))

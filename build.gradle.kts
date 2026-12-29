@@ -221,6 +221,16 @@ tasks.named<Jar>("jar").configure {
 }
 
 tasks.named<DelayedJar>("packageServer").configure {
+    // Optional profile for the verified dedicated stack. Keep log4j2.xml
+    // and its package discovery intact for other installations. Generate
+    // this from the same file so filters and rollover cannot diverge.
+    from("src/main/resources/log4j2.xml") {
+        into("nut")
+        rename { "terminal.xml" }
+        filter { line: String ->
+            line.replace("packages=\"net.minecraft,com.mojang\"", "packages=\"com.mojang.util\"")
+        }
+    }
     doFirst {
         manifest {
             attributes(
