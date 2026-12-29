@@ -260,7 +260,13 @@ final class WorldQueryFixture {
     run_test("cpw.mods.fml.common.registry.RegistryOrderTest",
              *(["bench"] if len(sys.argv) > 3 else []), classpath=dev_cp)
     run_test("cpw.mods.fml.common.registry.RegistryOrderTest", flags=["-Dnut.registryHeads=true"], classpath=dev_cp)
+    level_fixture = Path(temp) / "level-fixture"
+    level_fixture.mkdir()
+    subprocess.run(["javac", "--release", "8", "-Xlint:-options", "-proc:none", "-cp", dev_cp, "-d", level_fixture,
+                    root / "nut/tests/fixtures/level/FMLCommonHandler.java"], cwd=temp, check=True)
     for mode in ("true", "false"):
+        run_test("net.minecraft.nbt.LevelRegistryTest", classpath=str(level_fixture) + os.pathsep + dev_cp,
+                 flags=["-Dnut.readRegistry=" + mode])
         run_test("io.github.crucible.nut.RegistryHandoffTest", classpath=dev_cp,
                  flags=["-Dnut.packItemData=true", "-Dnut.packUnloadItemData=true", "-Dnut.saveTimings=false",
                         "-Dnut.registryLayout=true", "-Dnut.registryHeads=" + mode,

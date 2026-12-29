@@ -1,7 +1,9 @@
 package net.minecraft.nbt;
 
 import io.github.crucible.nut.ParallelGzip;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
 import java.io.DataOutput;
 import java.io.DataOutputStream;
 import java.io.IOException;
@@ -18,6 +20,7 @@ import java.util.List;
 public final class NutItemData extends AbstractList<NBTBase> {
     public static final class Image {
         private final ParallelGzip.Payload payload;
+        private final byte[] readImage;
         private final int size;
         private final byte type;
 
@@ -25,9 +28,19 @@ public final class NutItemData extends AbstractList<NBTBase> {
             this(source, false);
         }
 
-        public boolean split() { return payload.split(); }
+        // Ownership is transferred by NutLevelInput after a complete ordinary
+        // decode. Never submit a read image to the compression worker pool.
+        Image(byte[] validated, int count) {
+            payload = null;
+            readImage = validated;
+            type = 10;
+            size = count;
+        }
+
+        public boolean split() { return payload != null && payload.split(); }
 
         public Image(NBTTagList source, boolean split) throws IOException {
+            readImage = null;
             int id = source.func_150303_d();
             int count = source.tagCount();
             if (count == 0 || (id != 8 && id != 10))
@@ -53,8 +66,12 @@ public final class NutItemData extends AbstractList<NBTBase> {
 
     byte type() { return image.type; }
 
+    List<NBTBase> forLoadCallback() {
+        return image.readImage == null ? this : list();
+    }
+
     boolean writePacked(DataOutput out) throws IOException {
-        return editable == null && image.payload.writeTo(out);
+        return editable == null && image.payload != null && image.payload.writeTo(out);
     }
 
     private List<NBTBase> list() {
@@ -66,7 +83,9 @@ public final class NutItemData extends AbstractList<NBTBase> {
         if (editable == null) {
             NBTTagList decoded = new NBTTagList();
             try {
-                decoded.func_152446_a(image.payload.open(), 0, NBTSizeTracker.field_152451_a);
+                DataInputStream input = image.readImage == null ? image.payload.open()
+                        : new DataInputStream(new ByteArrayInputStream(image.readImage));
+                decoded.func_152446_a(input, 0, NBTSizeTracker.field_152451_a);
             } catch (IOException e) {
                 throw new IllegalStateException("Cannot decode packed metadata list", e);
             }

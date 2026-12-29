@@ -11,7 +11,7 @@
  
  import com.google.common.base.Joiner;
  import com.google.common.base.Strings;
-@@ -385,10 +389,11 @@
+@@ -385,10 +389,12 @@
          {
              return;
          }
@@ -21,10 +21,11 @@
              return;
          }
 +        // Cauldron - logic below should only be run for overworld as Forge/Vanilla only use 1 SaveHandler
++        net.minecraft.nbt.NutLevelInput.beforeLoadCallbacks(tagCompound);
          handlerSet.add(handler);
          handlerToCheck = new WeakReference<SaveHandler>(handler); // for confirmBackupLevelDatUse
          Map<String,NBTBase> additionalProperties = Maps.newHashMap();
-@@ -496,7 +501,14 @@
+@@ -496,7 +502,14 @@
  
      public String getModName()
      {
@@ -40,7 +41,7 @@
          modNames.add("fml");
          if (!noForge)
          {
-@@ -540,8 +552,21 @@
+@@ -540,8 +553,21 @@
          bus().post(new InputEvent.KeyInputEvent());
      }
  

@@ -82,7 +82,15 @@
          return nbttagcompound;
      }
  
-@@ -407,4 +438,72 @@
+@@ -396,5 +427,7 @@
+         try
+         {
++            if (p_152449_3_ <= 2 && p_152449_2_ instanceof NutLevelInput)
++                return ((NutLevelInput) p_152449_2_).readField(nbtbase, p_152449_1_, p_152449_3_, p_152449_4_);
+             nbtbase.func_152446_a(p_152449_2_, p_152449_3_, p_152449_4_);
+             return nbtbase;
+         }
+@@ -407,4 +440,72 @@
              throw new ReportedException(crashreport);
          }
      }

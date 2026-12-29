@@ -54,7 +54,11 @@
          }
      }
  
-@@ -122,6 +135,7 @@
+@@ -119,9 +132,10 @@
+             try
+             {
+-                nbttagcompound = CompressedStreamTools.readCompressed(new FileInputStream(file1));
++                nbttagcompound = net.minecraft.nbt.NutLevelInput.readLevel(file1);
                  nbttagcompound1 = nbttagcompound.getCompoundTag("Data");
                  worldInfo = new WorldInfo(nbttagcompound1);
                  FMLCommonHandler.instance().handleWorldDataLoad(this, worldInfo, nbttagcompound);
@@ -62,7 +66,11 @@
                  return worldInfo;
              }
              catch (StartupQuery.AbortedException e)
-@@ -145,6 +159,7 @@
+@@ -142,9 +156,10 @@
+             try
+             {
+-                nbttagcompound = CompressedStreamTools.readCompressed(new FileInputStream(file1));
++                nbttagcompound = net.minecraft.nbt.NutLevelInput.readLevel(file1);
                  nbttagcompound1 = nbttagcompound.getCompoundTag("Data");
                  worldInfo = new WorldInfo(nbttagcompound1);
                  FMLCommonHandler.instance().handleWorldDataLoad(this, worldInfo, nbttagcompound);
