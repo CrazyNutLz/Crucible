@@ -101,6 +101,9 @@ with tempfile.TemporaryDirectory() as temp:
     run_test("io.github.crucible.nut.TickProfileTest")
     run_test("io.github.crucible.nut.TickWindowTest")
     run_test("io.github.crucible.nut.TickMetricsTest")
+    for timing in ("true", "false"):
+        run_test("io.github.crucible.nut.NutDiagnosticsTest", flags=["-Dnut.saveGtOnStop=true",
+                 "-Dnut.flushTimings=" + timing, "-Dnut.saveTimings=" + timing])
     run_test("io.github.crucible.nut.StallWatchTest", "false")
     run_test("io.github.crucible.nut.StallWatchTest", "true", flags=["-Dnut.stallWatch=true"])
     run_test("io.github.crucible.nut.HotSamplesTest", flags=["-Dnut.stallWatch=true"])

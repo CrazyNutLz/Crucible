@@ -51,6 +51,9 @@ public final class OcSweepTest {
                 }
                 if (complete) pass.complete();
             }
+            String snapshot = io.github.crucible.nut.NutDiagnostics.nutSnapshotV1();
+            check(snapshot.contains("\"ocSweepRequests\":15") == ON, snapshot);
+            check(snapshot.contains("\"ocSweepFolded\":13") == ON, snapshot);
             gate.countDown();
             for (Future<?> f : futures) {
                 f.get(10, TimeUnit.SECONDS);

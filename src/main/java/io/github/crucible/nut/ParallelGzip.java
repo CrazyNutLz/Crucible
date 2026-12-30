@@ -121,6 +121,14 @@ public final class ParallelGzip extends OutputStream {
 
     static boolean workersEnabled() { return WORKERS > 0; }
 
+    static void snapshotTotals(StringBuilder out) {
+        long r = fallbacks.rejected.get(), i = fallbacks.interrupted.get();
+        long t = fallbacks.timeout.get(), f = fallbacks.failed.get();
+        out.append(",\"gzipFallbacksTotal\":").append(r + i + t + f)
+                .append(",\"gzipTimeoutTotal\":").append(t)
+                .append(",\"gzipWorkerFailureTotal\":").append(f);
+    }
+
     public static String stats() {
         return "gzipWorkers=" + WORKERS + " gzipFilesTotal=" + parallelFiles.get()
                 + " gzipBlocksTotal=" + completed.get() + " gzipSharedJobsTotal=" + sharedJobs.get()

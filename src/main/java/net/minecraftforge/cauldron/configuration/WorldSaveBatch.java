@@ -1,6 +1,7 @@
 package net.minecraftforge.cauldron.configuration;
 
 import io.github.crucible.nut.EmptyTicketFiles;
+import io.github.crucible.nut.NutDiagnostics;
 import io.github.crucible.nut.ParallelGzip;
 import io.github.crucible.nut.RegistryBatch;
 import io.github.crucible.nut.RegistryHandoff;
@@ -38,6 +39,7 @@ public final class WorldSaveBatch implements AutoCloseable {
     private final RegistryBatch registry;
     private final WorldSaveBatch previous = CURRENT.get();
     private final long started = now();
+    private final long observation;
     private final boolean merge;
     private final IdentityHashMap<ConfigBase, Boolean> seen = new IdentityHashMap<>();
     private final List<ConfigBase> pending = new ArrayList<>(3);
@@ -106,6 +108,7 @@ public final class WorldSaveBatch implements AutoCloseable {
         lists = silent && PACK_LISTS ? new SaveLists() : null;
         ticketFiles = COMPARE_TICKETS && silent && previous == null && UNLOAD.get() == null
                 ? new EmptyTicketFiles() : null;
+        observation = previous == null && UNLOAD.get() == null ? NutDiagnostics.beginSave(closing) : 0;
         CURRENT.set(this);
     }
 
@@ -330,16 +333,27 @@ public final class WorldSaveBatch implements AutoCloseable {
         else CURRENT.set(previous);
         // Also flush earlier worlds when a later chunk save or listener throws.
         long start = now();
-        for (ConfigBase base : pending) {
-            ++attempts;
-            base.save();
-        }
-        if (complete && eligible) {
-            if (HANDOFF != null) HANDOFF.publish(registry);
-            if (RECENT != null) RECENT.publish(registry);
+        boolean finished = false;
+        long end;
+        try {
+            for (ConfigBase base : pending) {
+                ++attempts;
+                base.save();
+            }
+            if (complete && eligible) {
+                if (HANDOFF != null) HANDOFF.publish(registry);
+                if (RECENT != null) RECENT.publish(registry);
+            }
+            finished = complete && gtStopFailures == 0;
+        } finally {
+            end = now();
+            if (observation != 0) {
+                NutDiagnostics.endSave(observation, finished, TIMINGS ? end - started : -1,
+                        worlds, gtStop == null ? -1 : gtStopFailures,
+                        sweeps == null ? -1 : sweeps.requests(), sweeps == null ? -1 : sweeps.folded());
+            }
         }
         if (!TIMINGS) return;
-        long end = now();
         if (merge) configs += end - start;
         LOG.info(String.format(Locale.ROOT,
                 "[NutSave] merged=%s complete=%s worlds=%d chunksMs=%.3f eventsMs=%.3f configMs=%.3f "

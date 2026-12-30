@@ -49,6 +49,7 @@ public final class FlushTiming {
     public static Sample start() {
         if (!ENABLED) return null;
         Sample sample = new Sample();
+        NutDiagnostics.flushStarted(sample);
         sample.snapshot(true);
         return sample;
     }
@@ -96,7 +97,9 @@ public final class FlushTiming {
 
         public void finish(boolean interrupted) {
             try {
-                String line = line(System.nanoTime() - drain, interrupted);
+                long now = System.nanoTime();
+                NutDiagnostics.flushCompleted(this, now - start, interrupted);
+                String line = line(now - drain, interrupted);
                 if (line != null) LogManager.getLogger("NutFlush").info(line);
             } catch (RuntimeException | LinkageError ignored) {
                 // Diagnostics must never turn a successful barrier into a failure.

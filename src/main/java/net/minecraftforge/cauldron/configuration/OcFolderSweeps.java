@@ -50,6 +50,9 @@ final class OcFolderSweeps {
         return accepted;
     }
 
+    int requests() { return requests; }
+    int folded() { return folded; }
+
     String stats() {
         return " ocSweepRequests=" + requests + " ocSweepFolded=" + folded;
     }

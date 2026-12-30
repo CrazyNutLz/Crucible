@@ -110,11 +110,15 @@ final class TickMetrics {
             gc = gc < 0 || count < 0 ? -1 : gc + count;
             gcTime = gcTime < 0 || millis < 0 ? -1 : gcTime + millis;
         }
+        double tps = span <= 0 ? 0 : intervals * 1e9 / span;
+        double mean = total / 1e6 / n, p95 = samples[(n * 95 - 1) / 100] / 1e6;
+        double p99 = samples[(n * 99 - 1) / 100] / 1e6, max = samples[n - 1] / 1e6;
+        // Reuse the sorted, sealed window on the existing history writer.
+        NutDiagnostics.window(time, window, n, tps, mean, p95, p99, max, hundred, saves, dropped);
         return String.format(Locale.ROOT,
                 "%d,%d,%d,%d,%d,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%d,%d,%d,%d,%.4f,%.4f,%d,%d,%d,%d,%d,%d\n",
                 time, ManagementFactory.getRuntimeMXBean().getUptime(), window, n, intervals, span / 1e6,
-                span <= 0 ? 0 : intervals * 1e9 / span, total / 1e6 / n, samples[(n * 95 - 1) / 100] / 1e6,
-                samples[(n * 99 - 1) / 100] / 1e6, samples[n - 1] / 1e6, gap / 1e6, over, hundred, second,
+                tps, mean, p95, p99, max, gap / 1e6, over, hundred, second,
                 saves, saves == 0 ? 0 : saveTotal / 1e6 / saves, peakSave / 1e6, used, committed, runtime.maxMemory(),
                 gc, gcTime, dropped);
     }
