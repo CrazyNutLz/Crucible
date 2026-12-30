@@ -3,6 +3,8 @@
 ![](https://img.shields.io/discord/682358465175355393?color=blue&label=Discord&logo=Discord&style=flat-square)
 ![Crucible](logo.png)
 
+[1.8.1-nsm.1 只读摘要与隔离验证](nut/NSM.md) · 联调分支，保留 1.8 RC.2 基线。
+
 **[Crucible Nut 1.8 RC.2](nut/rc18/README.md)** · [隔离结果与回退限制](nut/rc18/验证记录-RC2.md) · [GTNut 1.3 RC.1](https://github.com/CrazyNutLz/GTNut/tree/joint/1.8-rc2) · [AENut 1.2 RC.2](https://github.com/CrazyNutLz/AENut/tree/rc/1.2.0-2) · [首轮候选](nut/rc18/验证记录.md) · [上一个试运行版本](nut/rc17/README.md)
 
 **Crucible Nut 1.3.0-dev** · [日常 MSPT 研发](nut/1.3研发记录.md) · [隔离实测](nut/1.3验证记录.md) · [核心使用与回退](nut/README.md)

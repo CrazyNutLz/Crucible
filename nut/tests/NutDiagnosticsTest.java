@@ -23,10 +23,10 @@ public final class NutDiagnosticsTest {
         long[] samples = new long[100];
         for (int i = 0; i < samples.length; i++) samples[i] = (i + 1) * 1000000L;
         samples[99] = 2300000000L;
-        TickMetrics.row(now, 5, 100, 6250000000L, 0, samples, 1, samples[99], 3);
+        TickMetrics.row(now, 5, 100, 6250000000L, 0, samples, 1, samples[99], samples[99], 3);
         expect("\"window\":5", "\"tps\":16.0", "\"p95Ms\":95.0", "\"p99Ms\":99.0",
                 "\"maxMs\":2300.0", "\"over100\":1", "\"saveTicks\":1", "\"droppedWindows\":3");
-        TickMetrics.row(now - 181000, 6, 100, 6250000000L, 0, samples, 1, samples[99], 3);
+        TickMetrics.row(now - 181000, 6, 100, 6250000000L, 0, samples, 1, samples[99], samples[99], 3);
         expect("!windowAtMs", "!p95Ms");
 
         Object server = new Object();
