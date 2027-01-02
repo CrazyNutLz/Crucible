@@ -7,6 +7,7 @@ import java.util.Map;
 final class ChurnWindow {
     private static final int SIZE = 60, LIMIT = 4096;
     private final Map<Long, Hit> seen = new HashMap<>();
+    long score;
     private int age, streak, peak;
     private Hit hits;
     private long total, previous;
@@ -54,6 +55,7 @@ final class ChurnWindow {
                 && top.cost >= SIZE * 15000000L;
         streak = hot ? (winner.equals(key) ? streak + 1 : 1) : 0;
         key = hot ? winner : null;
+        score = streak >= 3 ? top.cost : 0;
         clearWindow();
         return streak >= 3;
     }
@@ -67,5 +69,5 @@ final class ChurnWindow {
         winner = null;
     }
 
-    void reset() { clearWindow(); streak = 0; key = null; }
+    void reset() { clearWindow(); score=0; streak = 0; key = null; }
 }

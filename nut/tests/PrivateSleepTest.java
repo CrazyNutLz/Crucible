@@ -42,14 +42,25 @@ public final class PrivateSleepTest {
             if (t%4==2) { w.event(t+10,false); w.event(t+10,true); }
             require(!w.step(t%4==2 ? 200000000L : 1000000L,true));
         }
+        SleepPolicy policy=new SleepPolicy("all-private","","77,78",30);
+        require(policy.accepts(1300) && !policy.canPause(77) && !policy.accepts(1));
+        policy.completed(1);
+        require(!policy.available(30000000000L) && policy.available(30000000001L));
+        try { new SleepPolicy("all-private","","2,bad",30); throw new AssertionError(); }
+        catch (IllegalArgumentException ok) {}
         Path dir=Files.createTempDirectory("sleep-test-");
         Path p=dir.resolve("state");
+        Path ticket=dir.resolve("forcedchunks.dat");
+        Files.write(ticket,new byte[]{1,2,3});
         try {
             Set<SleepRecord.Anchor> samples=new HashSet<>();
             samples.add(new SleepRecord.Anchor(-33,0,45));
             samples.add(new SleepRecord.Anchor(11,255,-17));
             SleepRecord.write(p,234,samples);
             require(samples.equals(SleepRecord.read(p,234)));
+            Files.write(ticket,new byte[]{3});
+            try { SleepRecord.read(p,234); throw new AssertionError(); } catch (IOException ok) {}
+            Files.write(ticket,new byte[]{1,2,3});
             try { SleepRecord.read(p,235); throw new AssertionError(); } catch (IOException ok) {}
             try { SleepRecord.write(p,234,samples); throw new AssertionError(); } catch (IOException ok) {}
             byte[] data=Files.readAllBytes(p);
@@ -58,7 +69,17 @@ public final class PrivateSleepTest {
             try { SleepRecord.read(p,234); throw new AssertionError(); } catch (IOException ok) {}
             Files.write(p,Arrays.copyOf(data,8));
             try { SleepRecord.read(p,234); throw new AssertionError(); } catch (IOException ok) {}
-        } finally { Files.deleteIfExists(p); Files.deleteIfExists(dir); }
+            Files.delete(p);
+            samples.clear();
+            for(int i=0;i<512;i++) samples.add(new SleepRecord.Anchor(i,30,10,true));
+            SleepRecord.write(p,234,samples,true);
+            require(SleepRecord.load(p,234).su && SleepRecord.read(p,234).equals(samples));
+            Files.delete(p);
+            samples.add(new SleepRecord.Anchor(512,30,10,true));
+            try { SleepRecord.write(p,234,samples,true); throw new AssertionError(); } catch (IOException ok) {}
+            SleepRecord.write(p,234,Collections.<SleepRecord.Anchor>emptySet(),true);
+            require(SleepRecord.load(p,234).anchors.isEmpty());
+        } finally { Files.deleteIfExists(p); Files.deleteIfExists(ticket); Files.deleteIfExists(dir); }
         System.out.println("OK detector, capacity, occupancy, continuity, recovery identity and corruption");
     }
 }

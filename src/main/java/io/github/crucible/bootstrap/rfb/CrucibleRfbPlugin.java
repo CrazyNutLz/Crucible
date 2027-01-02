@@ -17,6 +17,10 @@ public class CrucibleRfbPlugin implements RfbPlugin {
 
     @Override
     public @Nullable RfbClassTransformer @Nullable [] makeTransformers() {
+        String sleepMode = System.getProperty("nut.privateSleep", "off");
+        if ("auto".equals(sleepMode) || "recover".equals(sleepMode)) {
+            return new RfbClassTransformer[]{new JoptSimpleCompatTransformer(), new NutSuAdmission()};
+        }
         return new RfbClassTransformer[]{new JoptSimpleCompatTransformer()};
     }
 }

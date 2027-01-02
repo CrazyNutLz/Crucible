@@ -412,6 +412,7 @@ public class ForgeChunkManager
         File chunkDir = worldServer.getChunkSaveLocation();
         File chunkLoaderData = new File(chunkDir, "forcedchunks.dat");
 
+        if (io.github.crucible.nut.PrivateSleep.ENABLED && io.github.crucible.nut.PrivateSleep.dormant(worldServer)) return;
         if (chunkLoaderData.exists() && chunkLoaderData.isFile())
         {
             ArrayListMultimap<String, Ticket> loadedTickets = ArrayListMultimap.<String, Ticket>create();
@@ -840,6 +841,8 @@ public class ForgeChunkManager
 
         Multimap<String, Ticket> ticketSet = tickets.get(worldServer);
         if (ticketSet == null) return;
+        if (ticketSet.isEmpty() && io.github.crucible.nut.PrivateSleep.ENABLED
+                && io.github.crucible.nut.PrivateSleep.preserve(worldServer)) return;
         for (String modId : ticketSet.keySet())
         {
             NBTTagCompound ticketHolder = new NBTTagCompound();
