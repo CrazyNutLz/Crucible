@@ -277,6 +277,23 @@ public final class PrivateSleep {
         FMLLog.warning("[NutSleep] dim=%d disarmed: %s",id,reason);
     }
 
+    // eBackup holds isInBackup from before obtaining its world snapshot on
+    // this thread until archive completion. A detach between that snapshot and
+    // a later save would invalidate the queued World identity and abort backup.
+    // No new snapshot can interleave between this check and synchronous detach.
+    private static boolean backupInProgress() throws ReflectiveOperationException {
+        org.bukkit.plugin.Plugin plugin=org.bukkit.Bukkit.getPluginManager().getPlugin("eBackup");
+        if (plugin==null) return false;
+        if (!"dev.espi.ebackup.eBackup".equals(plugin.getClass().getName()) || !plugin.isEnabled())
+            throw new IllegalStateException("Unknown backup adapter");
+        java.lang.reflect.Field field=plugin.getClass().getDeclaredField("isInBackup");
+        field.setAccessible(true);
+        Object flag=field.get(plugin);
+        if (!(flag instanceof java.util.concurrent.atomic.AtomicBoolean))
+            throw new IllegalStateException("Unexpected backup state");
+        return ((java.util.concurrent.atomic.AtomicBoolean)flag).get();
+    }
+
     private static void defer(State s,int id) {
         // No change has been submitted. Require entirely fresh evidence, back off
         // under repeated IO pressure, and bound alert volume per world.
@@ -298,6 +315,16 @@ public final class PrivateSleep {
             s.cancelled=false;
             if (!supported() || !SuBindings.installed()) { fail(s,id,"version or missing SU gate"); return; }
             if (!safe(w,s)) { defer(s,id); return; }
+            try {
+                if (backupInProgress()) {
+                    FMLLog.info("[NutSleep] dim=%d backup active",id);
+                    defer(s,id);
+                    return;
+                }
+            } catch (ReflectiveOperationException | IllegalStateException | SecurityException unknown) {
+                fail(s,id,"unverified backup state");
+                return;
+            }
             if (Files.exists(record(w),LinkOption.NOFOLLOW_LINKS)) { fail(s,id,"pending record"); return; }
             s.tickets=ForgeChunkManager.nutTickets(w);
             if (s.tickets.isEmpty() || w.getPersistentChunks().isEmpty()) { s.grace=600; return; }
