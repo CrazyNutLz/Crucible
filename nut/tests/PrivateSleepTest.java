@@ -35,6 +35,13 @@ public final class PrivateSleepTest {
         require(!w.step(5000,false));
         require(!feed(w,120,1,450,true));
         require(feed(w,60,1,450,true));
+        w.reset();
+        // A busy dimension with coincidental reloads elsewhere must not heat up a cold winner.
+        for (int t=0;t<240;t++) {
+            if (t%4==0) { w.event(1,false); w.event(1,true); }
+            if (t%4==2) { w.event(t+10,false); w.event(t+10,true); }
+            require(!w.step(t%4==2 ? 200000000L : 1000000L,true));
+        }
         Path dir=Files.createTempDirectory("sleep-test-");
         Path p=dir.resolve("state");
         try {

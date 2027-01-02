@@ -79,7 +79,7 @@ group = "io.github.cruciblemc"
 
 val crucibleVersion = "5.4" // TODO: Not hardcode
 version = if (gitInfo("branch") == "nut/weak-load-1.9") {
-    "${extra["mcVersion"]}-nut-1.9.0-dev-${gitInfo("hash")}"
+    "${extra["mcVersion"]}-nut-1.9.0-rc.1-${gitInfo("hash")}"
 } else if (gitInfo("branch") == "nut/rc-1.8.1-1") {
     "${extra["mcVersion"]}-nut-1.8.1-rc.1-${gitInfo("hash")}"
 } else if (gitInfo("branch") == "nsm/readonly-v1") {

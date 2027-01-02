@@ -110,7 +110,7 @@ public final class PrivateSleep {
             } catch (Exception failure) { fail(s,id,"restore "+failure.getClass().getSimpleName()); }
             finally { s.visiting=0; s.targets=s.permitted=null; }
         }
-        if (s.blocked) return;
+        if (s.blocked || RECOVER) return;
         if (!w.playerEntities.isEmpty() || s.grace>0 || w.levelSaving) {
             if (s.grace>0) s.grace--;
             s.detector.reset();
@@ -134,7 +134,9 @@ public final class PrivateSleep {
     private static Anchor position(NBTTagCompound tag) throws IOException {
         for (String axis:new String[]{"xCoord","yCoord","zCoord"})
             if (!tag.hasKey(axis,99)) throw new IOException("Missing coordinate");
-        return new Anchor(tag.getInteger("xCoord"),tag.getInteger("yCoord"),tag.getInteger("zCoord"));
+        try {
+            return new Anchor(tag.getInteger("xCoord"),tag.getInteger("yCoord"),tag.getInteger("zCoord"));
+        } catch (IllegalArgumentException invalid) { throw new IOException("Invalid coordinates"); }
     }
 
     private static boolean passive(TileEntity te) {
@@ -273,7 +275,7 @@ public final class PrivateSleep {
         s.grace=60;
         if (candidate==s) candidate=null;
         if (saving==s) { s.cancelled=true; return; }
-        if (!(AUTO || RECOVER) || s.visiting!=0 || !supported()) return;
+        if (!(AUTO || RECOVER) || s.visiting!=0 || !supported() || s.blocked) return;
         try {
             Path path=record(w);
             if (!Files.exists(path,LinkOption.NOFOLLOW_LINKS)) return;
@@ -311,8 +313,9 @@ public final class PrivateSleep {
     }
 
     public static boolean visiting(TileEntity te,World w) {
-        if (w==null || !passive(te) || Thread.currentThread()!=MinecraftServer.getServer().primaryThread) return false;
+        if (!(w instanceof WorldServer) || Thread.currentThread()!=MinecraftServer.getServer().primaryThread) return false;
+        if (!PASSIVE.equals(te.getClass().getName())) return false;
         State s=states.get(w.provider.dimensionId);
-        return s!=null && s.visiting>0 && s.instance.get()==w && s.permitted.remove(new Anchor(te.xCoord,te.yCoord,te.zCoord));
+        return s!=null && s.visiting>0 && s.instance.get()==w && passive(te) && s.permitted.remove(new Anchor(te.xCoord,te.yCoord,te.zCoord));
     }
 }

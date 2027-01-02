@@ -7,12 +7,15 @@ import java.util.Map;
 final class ChurnWindow {
     private static final int SIZE = 60, LIMIT = 4096;
     private final Map<Long, Hit> seen = new HashMap<>();
-    private int age, elapsed, streak, peak, busy;
-    private long suspect, total, previous;
+    private int age, streak, peak;
+    private Hit hits;
+    private long total, previous;
     private Long key, winner;
-    private boolean reload, overflow;
+    private boolean overflow;
     private static final class Hit {
-        int out = -100, count, last = -100;
+        int out = -100, count, last = -100, busy;
+        long cost;
+        Hit next;
     }
 
     void event(long pos, boolean load) {
@@ -25,7 +28,8 @@ final class ChurnWindow {
         }
         if (!load) { hit.out = age; return; }
         if (age - hit.out <= 6 && hit.last != age) {
-            reload = true;
+            hit.next = hits;
+            hits = hit;
             hit.last = age;
             if (++hit.count > peak) { peak = hit.count; winner = pos; }
         }
@@ -37,17 +41,17 @@ final class ChurnWindow {
         // Winsorise individual samples. An isolated GC or save cannot arm this detector.
         long cost = Math.min(nanos, 250000000L);
         total += cost;
-        if (reload) {
+        for (Hit h=hits; h!=null; h=h.next) {
             long near = Math.max(previous, cost);
-            if (near >= 40000000L) busy++;
-            suspect += near;
+            if (near >= 40000000L) h.busy++;
+            h.cost += near;
         }
-        previous = reload ? 0 : cost;
-        reload = false;
-        age++;
-        if (++elapsed < SIZE) return false;
-        boolean hot = peak >= 8 && busy >= 6 && total >= SIZE * 40000000L
-                && suspect >= SIZE * 15000000L;
+        previous = hits != null ? 0 : cost;
+        hits = null;
+        if (++age < SIZE) return false;
+        Hit top = seen.get(winner);
+        boolean hot = peak >= 8 && top.busy >= 6 && total >= SIZE * 40000000L
+                && top.cost >= SIZE * 15000000L;
         streak = hot ? (winner.equals(key) ? streak + 1 : 1) : 0;
         key = hot ? winner : null;
         clearWindow();
@@ -56,9 +60,10 @@ final class ChurnWindow {
 
     private void clearWindow() {
         seen.clear();
-        elapsed = peak = busy = age = 0;
-        suspect = total = previous = 0;
-        reload = overflow = false;
+        peak = age = 0;
+        total = previous = 0;
+        hits = null;
+        overflow = false;
         winner = null;
     }
 
