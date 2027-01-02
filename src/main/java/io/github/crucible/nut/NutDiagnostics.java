@@ -8,7 +8,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * Contains only bounded primitive results, never game data or futures.
  */
 public final class NutDiagnostics {
-    private static final String VERSION = "1.9.0-rc.1";
+    private static final String VERSION = "1.9.0-rc.2";
     private static volatile Window lastWindow;
     private static final AtomicReference<Saves> SAVES =
             new AtomicReference<>(new Saves(0, 0, 0, null));

@@ -40,7 +40,7 @@ public final class PrivateSleep {
         Set<Anchor> targets, permitted;
         Set<Ticket> tickets;
         long failures;
-        java.nio.file.attribute.FileTime ticketTime;
+        NBTTagCompound expectedTickets;
         boolean marked;
         void bind(WorldServer w) {
             instance=new WeakReference<>(w);
@@ -76,7 +76,7 @@ public final class PrivateSleep {
 
     private static boolean supported() {
         return version("personalspace","1.0.42") && version("Railcraft","9.17.39")
-                && version("serverutilities","2.5.12");
+                && version("serverutilities","2.5.12") && version("hodgepodge","2.7.229");
     }
 
     public static void sample(Chunk c,boolean load) {
@@ -194,7 +194,6 @@ public final class PrivateSleep {
             if (!supported()) { fail(s,id,"version"); return; }
             if (!safe(w,s)) { FMLLog.info("[NutSleep] dim=%d busy",id); return; }
             if (Files.exists(record(w),LinkOption.NOFOLLOW_LINKS)) { fail(s,id,"pending record"); return; }
-            s.ticketTime=Files.getLastModifiedTime(record(w).resolveSibling("forcedchunks.dat"),LinkOption.NOFOLLOW_LINKS);
             s.tickets=ForgeChunkManager.nutTickets(w);
             s.targets=anchors(w,s.tickets);
             s.failures=w.theChunkProviderServer.nutSaveErrors();
@@ -213,12 +212,30 @@ public final class PrivateSleep {
                 s.bind(null);
             } else fail(s,id,"detach cancelled");
         } catch (IOException failure) { fail(s,id,failure.getMessage()); }
-        finally { saving=null; s.targets=null; s.tickets=null; s.marked=false; }
+        finally { saving=null; s.targets=null; s.tickets=null; s.expectedTickets=null; s.marked=false; }
     }
 
     private static boolean reject(int id,String reason) {
         FMLLog.warning("[NutSleep] dim=%d veto: %s",id,reason);
         return false;
+    }
+
+    // Hodgepodge can deduplicate an identical write. A file timestamp cannot prove a save.
+    public static void submitted(WorldServer w,NBTTagCompound tickets) {
+        State s=saving;
+        if (s!=null && s.instance.get()==w) s.expectedTickets=(NBTTagCompound)tickets.copy();
+    }
+
+    // WorldDataSaver also retains failed writes outside vanilla's pending-IO counter.
+    private static boolean flushWorldData() {
+        try {
+            Class<?> type=Class.forName("com.mitchej123.hodgepodge.util.WorldDataSaver");
+            type.getMethod("flush").invoke(type.getField("INSTANCE").get(null));
+            return true;
+        } catch (ReflectiveOperationException | LinkageError | SecurityException failure) {
+            if (failure.getCause() instanceof InterruptedException) Thread.currentThread().interrupt();
+            return false;
+        }
     }
 
     // Called after save, write drain and Bukkit callbacks, before Forge unload.
@@ -227,6 +244,7 @@ public final class PrivateSleep {
         if (s==null || s.instance.get()!=w) return true;
         int id=w.provider.dimensionId;
         try {
+            if (s.expectedTickets==null || !flushWorldData()) return reject(id,"missing save or drain proof");
             if (!safe(w,s)) return reject(id,"world busy");
             if (s.failures!=w.theChunkProviderServer.nutSaveErrors()) return reject(id,"write failure");
             if (!s.tickets.equals(ForgeChunkManager.nutTickets(w)) || !s.targets.equals(anchors(w,s.tickets)))
@@ -234,9 +252,9 @@ public final class PrivateSleep {
             for (Object c:w.theChunkProviderServer.loadedChunks) if (((Chunk)c).isModified) return reject(id,"dirty after save");
             Path path=record(w);
             Path disk=path.resolveSibling("forcedchunks.dat");
-            if (!Files.isRegularFile(disk,LinkOption.NOFOLLOW_LINKS) || s.ticketTime.equals(Files.getLastModifiedTime(disk))) return reject(id,"ticket file unchanged");
+            if (!Files.isRegularFile(disk,LinkOption.NOFOLLOW_LINKS)) return reject(id,"missing ticket file");
             NBTTagCompound nbt=CompressedStreamTools.read(disk.toFile());
-            if (nbt==null) return reject(id,"missing NBT");
+            if (!s.expectedTickets.equals(nbt)) return reject(id,"submitted tickets differ on disk");
             NBTTagList groups=nbt.getTagList("TicketList",10);
             if (groups.tagCount()!=1 || !"Forge".equals(groups.getCompoundTagAt(0).getString("Owner"))) return reject(id,"unexpected owner");
             NBTTagList entries=groups.getCompoundTagAt(0).getTagList("Tickets",10);

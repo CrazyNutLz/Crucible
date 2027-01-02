@@ -883,6 +883,7 @@ public class ForgeChunkManager
                     net.minecraftforge.cauldron.configuration.WorldSaveBatch.takeTickets(worldServer);
             if (checks == null || !checks.unchanged(chunkLoaderData, forcedChunkData, ticketList))
                 CompressedStreamTools.write(forcedChunkData, chunkLoaderData);
+            if (io.github.crucible.nut.PrivateSleep.ENABLED) io.github.crucible.nut.PrivateSleep.submitted(worldServer, forcedChunkData);
         }
         catch (IOException e)
         {
