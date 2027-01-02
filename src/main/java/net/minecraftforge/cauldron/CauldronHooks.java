@@ -298,7 +298,8 @@ public class CauldronHooks {
 
         // These fields can be reloaded and the map itself is public. Read them
         // for every visit, in particular across a callback to isActiveBlockCoord.
-        if (!entry.tickNoPlayers && !world.isActiveBlockCoord(tileEntity.xCoord, tileEntity.zCoord)) return false;
+        if (!entry.tickNoPlayers && !world.isActiveBlockCoord(tileEntity.xCoord, tileEntity.zCoord)
+                && !(io.github.crucible.nut.PrivateSleep.ENABLED && io.github.crucible.nut.PrivateSleep.visiting(tileEntity, world))) return false;
         if (entry.tickInterval > 0 && due(world.getWorldInfo().getWorldTotalTime(), entry.tickInterval)) return true;
         return tileUnloading(tileEntity, world);
     }

@@ -16,3 +16,20 @@
          }
      }
  
+@@ -546,3 +548,16 @@
++    public static java.util.Set<Ticket> nutTickets(World world) {
++        Multimap<String, Ticket> map = tickets.get(world);
++        return map == null ? java.util.Collections.<Ticket>emptySet() : new java.util.HashSet<Ticket>(map.values());
++    }
++
++    // Only retire references belonging to the detached world, never the on-disk tickets.
++    public static void nutRetire(WorldServer old) {
++        if (DimensionManager.getWorld(old.provider.dimensionId) == old) return;
++        Multimap<String, Ticket> retired = tickets.remove(old);
++        if (retired != null) for (Ticket t : retired.values()) {
++            if (t.isPlayerTicket()) playerTickets.remove(t.getPlayerName(), t);
++        }
++    }
+     static void unloadWorld(World world)
+     {
+         // World save fires before this event so the chunk loading info will be done

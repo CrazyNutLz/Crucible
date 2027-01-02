@@ -1017,7 +1017,7 @@ public final class CraftServer implements Server {
                 getPluginManager().callEvent(event);
                 // A save listener may itself have requested a chunk. Do not
                 // notify Forge of removal while that callback is outstanding.
-                if (!DimensionManager.nutMayDetach(handle)) return false;
+                if (!DimensionManager.nutMayDetach(handle) || !io.github.crucible.nut.PrivateSleep.commit(handle)) return false;
             } catch (net.minecraft.world.MinecraftException ex) {
                 getLogger().log(Level.SEVERE, null, ex);
                 FMLLog.log(org.apache.logging.log4j.Level.ERROR, ex, "Failed to save world " + handle.getWorld().getName() + " while unloading it.");
