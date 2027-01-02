@@ -3,7 +3,6 @@ package io.github.crucible.nut;
 import cpw.mods.fml.common.FMLLog;
 import cpw.mods.fml.common.Loader;
 import cpw.mods.fml.common.ModContainer;
-import cpw.mods.fml.common.eventhandler.SubscribeEvent;
 import java.io.*;
 import java.lang.ref.WeakReference;
 import java.nio.file.*;
@@ -20,14 +19,14 @@ import net.minecraftforge.common.*;
 import net.minecraftforge.common.ForgeChunkManager.Ticket;
 import net.minecraftforge.common.chunkio.ChunkIOExecutor;
 import net.minecraftforge.common.util.FakePlayer;
-import net.minecraftforge.event.world.ChunkEvent;
 import io.github.crucible.nut.SleepRecord.Anchor;
 
 /** Main thread only. No ticket issuance, no change to world registration or tick cadence. */
 public final class PrivateSleep {
     private static final String MODE=System.getProperty("nut.privateSleep","off");
+    private static final boolean RECOVER="recover".equals(MODE);
     private static final boolean AUTO="auto".equals(MODE);
-    public static final boolean ENABLED=AUTO || "observe".equals(MODE);
+    public static final boolean ENABLED=RECOVER || AUTO || "observe".equals(MODE);
     private static final String PROVIDER="me.eigenraven.personalspace.world.PersonalWorldProvider";
     private static final String PASSIVE="mods.railcraft.common.blocks.machine.alpha.TileAnchorPassive";
     private static final Map<Integer,State> states=new HashMap<>();
@@ -60,7 +59,6 @@ public final class PrivateSleep {
             int id=Integer.parseInt(item.trim());
             if (id>1 && states.size()<128) states.put(id,new State());
         }
-        if (!states.isEmpty()) MinecraftForge.EVENT_BUS.register(new PrivateSleep());
         FMLLog.info("[NutSleep] mode=%s scoped=%d",MODE,states.size());
     }
 
@@ -81,13 +79,10 @@ public final class PrivateSleep {
                 && version("serverutilities","2.5.12");
     }
 
-    @SubscribeEvent public void loaded(ChunkEvent.Load event) { sample(event,true); }
-    @SubscribeEvent public void unloaded(ChunkEvent.Unload event) { sample(event,false); }
-    private static void sample(ChunkEvent e, boolean load) {
-        if (!(e.world instanceof WorldServer) || Thread.currentThread()!=MinecraftServer.getServer().primaryThread) return;
-        State s=states.get(e.world.provider.dimensionId);
-        if (s==null || s.instance.get()!=e.world || s.blocked || s.grace>0) return;
-        Chunk c=e.getChunk();
+    public static void sample(Chunk c,boolean load) {
+        if (!(c.worldObj instanceof WorldServer) || Thread.currentThread()!=MinecraftServer.getServer().primaryThread) return;
+        State s=states.get(c.worldObj.provider.dimensionId);
+        if (s==null || s.instance.get()!=c.worldObj || s.blocked || s.grace>0) return;
         s.detector.event(((long)c.xPosition<<32) ^ (c.zPosition & 0xffffffffL),load);
     }
 
@@ -172,7 +167,7 @@ public final class PrivateSleep {
                 || !w.playerEntities.isEmpty() || DimensionManager.getWorld(id)!=w || !eligible(w)
                 || DimensionManager.shouldLoadSpawn(id) || ChunkIOExecutor.nutHasPendingRead(w)
                 || ThreadedFileIOBase.threadedIOInstance.nutHasPendingWrites()
-                || !w.theChunkProviderServer.canSave()) return false;
+                || !w.nutEventsSettled() || !w.theChunkProviderServer.canSave()) return false;
         for (Object o:mc.getConfigurationManager().playerEntityList) {
             EntityPlayerMP p=(EntityPlayerMP)o;
             if (p.dimension==id || p.worldObj==w) return false;
@@ -278,7 +273,7 @@ public final class PrivateSleep {
         s.grace=60;
         if (candidate==s) candidate=null;
         if (saving==s) { s.cancelled=true; return; }
-        if (!AUTO || s.visiting!=0 || !supported()) return;
+        if (!(AUTO || RECOVER) || s.visiting!=0 || !supported()) return;
         try {
             Path path=record(w);
             if (!Files.exists(path,LinkOption.NOFOLLOW_LINKS)) return;
@@ -290,10 +285,29 @@ public final class PrivateSleep {
                 if (!passive(w.getTileEntity(a.x,a.y,a.z))) throw new IOException("Missing anchor");
             }
             s.targets=loc;
-            s.permitted=new HashSet<>(loc);
-            s.visiting=2;
+            s.visiting=-1;
             FMLLog.info("[NutSleep] dim=%d visit anchors=%d",id,loc.size());
         } catch (IOException | IllegalArgumentException failure) { fail(s,id,"recovery check"); }
+    }
+
+    // Watcher removal (including an immediate return teleport) can queue a just-loaded
+    // anchor for unload before it has ever been eligible to tick. Resolve only these
+    // existing chunks once, after admissions and immediately before the world tick.
+    public static void begin(int id, WorldServer w) {
+        State s=states.get(id);
+        if (s==null || s.visiting!=-1 || w==null || s.instance.get()!=w) return;
+        for (Anchor a:s.targets) {
+            if (w.theChunkProviderServer.getChunkIfLoaded(a.x>>4,a.z>>4)==null
+                    || !passive(w.getTileEntity(a.x,a.y,a.z))) {
+                s.visiting=0;
+                s.targets=null;
+                fail(s,id,"anchor changed during admission");
+                return;
+            }
+            w.theChunkProviderServer.loadChunk(a.x>>4,a.z>>4);
+        }
+        s.permitted=new HashSet<>(s.targets);
+        s.visiting=1;
     }
 
     public static boolean visiting(TileEntity te,World w) {

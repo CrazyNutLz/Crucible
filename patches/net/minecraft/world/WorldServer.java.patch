@@ -794,7 +794,7 @@
      }
  
      protected int func_152379_p()
-@@ -1069,4 +1413,59 @@
+@@ -1069,4 +1413,63 @@
                  this();
              }
          }
@@ -848,6 +848,10 @@
 +
 +    
 +
++    // Scheduled block ticks go through Anvil. In-flight block events do not.
++    public boolean nutEventsSettled() {
++        return pendingTickListEntriesThisTick.isEmpty() && field_147490_S[0].isEmpty() && field_147490_S[1].isEmpty();
++    }
 +    public boolean nutNoPendingWork()
 +    {
 +        return nutNoEntityWork() && pendingTickListEntriesHashSet.isEmpty() && pendingTickListEntriesTreeSet.isEmpty()

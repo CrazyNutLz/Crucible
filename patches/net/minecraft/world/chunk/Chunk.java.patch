@@ -278,7 +278,13 @@
      }
  
      public void removeTileEntity(int p_150805_1_, int p_150805_2_, int p_150805_3_)
-@@ -936,6 +1063,21 @@
+@@ -921,4 +1048,5 @@
+             this.worldObj.addLoadedEntities(this.entityLists[i]);
+         }
++        if (io.github.crucible.nut.PrivateSleep.ENABLED) io.github.crucible.nut.PrivateSleep.sample(this, true);
+         MinecraftForge.EVENT_BUS.post(new ChunkEvent.Load(this));
+     }
+@@ -936,6 +1064,22 @@
  
          for (int i = 0; i < this.entityLists.length; ++i)
          {
@@ -299,8 +305,9 @@
 +            // CraftBukkit end
              this.worldObj.unloadEntities(this.entityLists[i]);
          }
++        if (io.github.crucible.nut.PrivateSleep.ENABLED) io.github.crucible.nut.PrivateSleep.sample(this, false);
          MinecraftForge.EVENT_BUS.post(new ChunkEvent.Unload(this));
-@@ -952,11 +1094,15 @@
+@@ -952,11 +1096,15 @@
          int j = MathHelper.floor_double((p_76588_2_.maxY + World.MAX_ENTITY_RADIUS) / 16.0D);
          i = MathHelper.clamp_int(i, 0, this.entityLists.length - 1);
          j = MathHelper.clamp_int(j, 0, this.entityLists.length - 1);
@@ -318,7 +325,7 @@
              for (int l = 0; l < list1.size(); ++l)
              {
                  Entity entity1 = (Entity)list1.get(l);
-@@ -1015,7 +1161,7 @@
+@@ -1015,7 +1163,7 @@
                  return true;
              }
          }
@@ -327,7 +334,7 @@
          {
              return true;
          }
-@@ -1025,7 +1171,7 @@
+@@ -1025,7 +1173,7 @@
  
      public Random getRandomWithSeed(long p_76617_1_)
      {
@@ -336,7 +343,7 @@
      }
  
      public boolean isEmpty()
-@@ -1035,6 +1181,7 @@
+@@ -1035,6 +1183,7 @@
  
      public void populateChunk(IChunkProvider p_76624_1_, IChunkProvider p_76624_2_, int p_76624_3_, int p_76624_4_)
      {
@@ -344,7 +351,7 @@
          if (!this.isTerrainPopulated && p_76624_1_.chunkExists(p_76624_3_ + 1, p_76624_4_ + 1) && p_76624_1_.chunkExists(p_76624_3_, p_76624_4_ + 1) && p_76624_1_.chunkExists(p_76624_3_ + 1, p_76624_4_))
          {
              p_76624_1_.populate(p_76624_2_, p_76624_3_, p_76624_4_);
-@@ -1054,6 +1201,7 @@
+@@ -1054,6 +1203,7 @@
          {
              p_76624_1_.populate(p_76624_2_, p_76624_3_ - 1, p_76624_4_ - 1);
          }
@@ -352,7 +359,7 @@
      }
  
      public int getPrecipitationHeight(int p_76626_1_, int p_76626_2_)
-@@ -1091,7 +1239,7 @@
+@@ -1091,7 +1241,7 @@
      {
          if (this.isGapLightingUpdated && !this.worldObj.provider.hasNoSky && !p_150804_1_)
          {
@@ -361,7 +368,7 @@
          }
  
          this.field_150815_m = true;
-@@ -1104,7 +1252,8 @@
+@@ -1104,7 +1254,8 @@
  
      public boolean func_150802_k()
      {
@@ -371,7 +378,7 @@
      }
  
      public ChunkCoordIntPair getChunkCoordIntPair()
-@@ -1184,8 +1333,10 @@
+@@ -1184,8 +1335,10 @@
              if ((p_76607_2_ & 1 << l) != 0 && this.storageArrays[l] != null)
              {
                  nibblearray = this.storageArrays[l].getMetadataArray();
@@ -384,7 +391,7 @@
              }
          }
  
-@@ -1194,8 +1345,10 @@
+@@ -1194,8 +1347,10 @@
              if ((p_76607_2_ & 1 << l) != 0 && this.storageArrays[l] != null)
              {
                  nibblearray = this.storageArrays[l].getBlocklightArray();
@@ -397,7 +404,7 @@
              }
          }
  
-@@ -1206,8 +1359,10 @@
+@@ -1206,8 +1361,10 @@
                  if ((p_76607_2_ & 1 << l) != 0 && this.storageArrays[l] != null)
                  {
                      nibblearray = this.storageArrays[l].getSkylightArray();
@@ -410,7 +417,7 @@
                  }
              }
          }
-@@ -1229,8 +1384,8 @@
+@@ -1229,8 +1386,8 @@
                          nibblearray = this.storageArrays[l].createBlockMSBArray();
                      }
  
@@ -421,7 +428,7 @@
                  }
              }
              else if (p_76607_4_ && this.storageArrays[l] != null && this.storageArrays[l].getBlockMSBArray() != null)
-@@ -1523,4 +1678,22 @@
+@@ -1523,4 +1680,22 @@
              }
          }
      }
